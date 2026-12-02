@@ -14,7 +14,7 @@ vi.mock("@/app/_components/PortalShell", () => ({ PortalShell: ({ children }: { 
 
 const base: ItineraryAsset = { id: 123, name: "Training event", date: "2026-10-21", day: "Wednesday", time: "6:00 PM - 8:00 PM", guest_count: 20, rooms: ["VIP 1"], color: "#297025", food: ["Dessert Platter: 1"], drink_options: [], entertainment: [{ name: "Bowling", quantity: "2 lanes", time: "6 PM - 7 PM", duration: "1 hour" }], verification_status: "Needs review" };
 
-function render() { return renderToStaticMarkup(createElement(ItineraryEditor, { base, events: [{ id: base.id, name: base.name, date: base.date }], initialState: emptyAdminState(), initialUpdatedAt: null })); }
+function render(event = base, initialState = emptyAdminState()) { return renderToStaticMarkup(createElement(ItineraryEditor, { base: event, events: [{ id: event.id, name: event.name, date: event.date }], initialState, initialUpdatedAt: null })); }
 
 describe("itinerary save-in-flight editing lock", () => {
   beforeEach(() => { renderState.saving = false; });
@@ -38,5 +38,26 @@ describe("itinerary save-in-flight editing lock", () => {
     expect(html).not.toMatch(/<fieldset[^>]*class="admin-itinerary-edit-controls"[^>]*disabled/);
     expect(html).not.toMatch(/<select[^>]*disabled=""[^>]*name="eventId"/);
     expect(html).toMatch(/<button[^>]*type="submit">Open event<\/button>/);
+  });
+
+  it("allows Mini Golf quantity edits while keeping its source activity locked and untimed", () => {
+    const golf = { ...base, entertainment: [{ name: "Mini Golf", quantity: "20", time: "", duration: "" }] };
+    const html = render(golf);
+    expect(html.match(/<input[^>]*aria-label="Quantity 1"[^>]*>/)?.[0]).not.toContain("readOnly");
+    expect(html).toMatch(/<input[^>]*aria-label="Quantity 1"[^>]*value="20"/);
+    expect(html).toMatch(/<input[^>]*aria-label="Activity 1"[^>]*readOnly=""/);
+    expect(html).toContain("Itinerary quantity only · Contract: 20 · Untimed");
+    expect(html).not.toContain('aria-label="Time 1"');
+    expect(html).not.toContain('aria-label="Duration 1"');
+    expect(html).not.toContain("Remove activity 1");
+    expect(html).toContain("Display edits do not change Tripleseat");
+  });
+
+  it("reloads a saved golf override without replacing the source contract quantity", () => {
+    const golf = { ...base, entertainment: [{ name: "Mini Golf", quantity: "20", time: "", duration: "" }] };
+    const html = render(golf, { ...emptyAdminState(), itineraryEditsByEvent: { 123: { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: {}, miniGolfQuantityOverrides: [{ index: 0, name: "Mini Golf", quantity: "35" }], miniGolfSourceSignature: JSON.stringify([{ name: "Mini Golf", quantity: "20" }]) } } });
+    expect(html).toMatch(/<input[^>]*aria-label="Quantity 1"[^>]*value="35"/);
+    expect(html).toContain("Itinerary quantity only · Contract: 20 · Untimed");
+    expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Reset to source<\/button>/);
   });
 });

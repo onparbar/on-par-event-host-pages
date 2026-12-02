@@ -76,7 +76,7 @@ describe("December internal VIP holds in Kitchen", () => {
       { ...booking(), extras: ["Purchased extra"] }, { ...booking(), linkedTripleseatEventIds: ["corporate-source"] },
     ]) {
       const storage = await seeded(reservation);
-      const day = await getKitchenDay(reservation.operatingDate, { storage, adapter, floorPlanStorage, vipPrepClient: unavailable, persistSourceChanges: false });
+      const day = await getKitchenDay(reservation.operatingDate, { storage, adapter, floorPlanStorage, vipPrepClient: unavailable, persistSourceChanges: false, now: new Date(`${reservation.operatingDate}T12:00:00Z`) });
       expect(day.events).toHaveLength(1);
       await expect(getKitchenEventChecklist("vip-reservation-uuid", { storage })).resolves.toBeTruthy();
     }

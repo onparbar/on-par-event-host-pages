@@ -72,7 +72,7 @@ export default function ItineraryEditor({ base, events, initialState, initialUpd
         <button className="button-link" disabled={status === "saving"} type="submit">Open event</button>
       </form>
       {!base || !draft ? <p role="status">Select an available event. No different party is substituted for an unavailable event.</p> : <>
-        <p className="admin-local-preview-notice">Display edits do not change Tripleseat, seating reservations, kitchen quantities, or KDS orders. Date and source identity stay unchanged. Mini Golf keeps its contract quantity with no time.</p>
+        <p className="admin-local-preview-notice">Display edits do not change Tripleseat, seating reservations, kitchen quantities, or KDS orders. Date and source identity stay unchanged. Mini Golf quantity can be edited here and stays untimed. Changed source Mini Golf rows or quantities restore source counts until reviewed and saved again.</p>
         <p className="meta">{base.date} · Source event {base.id} · {dirty ? "Unsaved changes" : "No unsaved changes"}</p>
         <fieldset className="admin-itinerary-edit-controls" disabled={status === "saving"} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         <div className="admin-itinerary-fields">
@@ -87,14 +87,15 @@ export default function ItineraryEditor({ base, events, initialState, initialUpd
         <fieldset className="admin-itinerary-entertainment"><legend>Displayed entertainment</legend>
           {draft.entertainment.map((item, index) => {
             const miniGolf = /mini\s*golf/i.test(item.name);
+            const sourceGolf = miniGolf ? base.entertainment.filter((row) => /mini\s*golf/i.test(row.name))[draft.entertainment.slice(0, index).filter((row) => /mini\s*golf/i.test(row.name)).length] : undefined;
             const updateItem = (key: keyof typeof item, value: string) => {
               if (key === "name" && /mini\s*golf/i.test(value) && !miniGolf) { setMessage("Mini Golf is supplied by the contract and cannot be added manually here."); return; }
               update("entertainment", draft.entertainment.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: value } : row));
             };
             return <div className="admin-itinerary-activity" key={index}>
               <label>Activity<input aria-label={`Activity ${index + 1}`} readOnly={miniGolf} value={item.name} maxLength={120} onChange={(event) => updateItem("name", event.target.value)} /></label>
-              <label>Quantity<input aria-label={`Quantity ${index + 1}`} readOnly={miniGolf} value={item.quantity} maxLength={120} onChange={(event) => updateItem("quantity", event.target.value)} /></label>
-              {miniGolf ? <span className="meta">Contract quantity · Untimed</span> : <><label>Time<input aria-label={`Time ${index + 1}`} value={item.time} maxLength={120} onChange={(event) => updateItem("time", event.target.value)} /></label><label>Duration (hours)<input aria-label={`Duration ${index + 1}`} value={item.duration} maxLength={120} onChange={(event) => updateItem("duration", event.target.value)} /></label><button className="button-link" type="button" onClick={() => update("entertainment", draft.entertainment.filter((_, rowIndex) => rowIndex !== index))}>Remove activity {index + 1}</button></>}
+              <label>Quantity<input aria-label={`Quantity ${index + 1}`} value={item.quantity} maxLength={120} onChange={(event) => updateItem("quantity", event.target.value)} /></label>
+              {miniGolf ? <span className="meta">Itinerary quantity only · Contract: {sourceGolf?.quantity} · Untimed</span> : <><label>Time<input aria-label={`Time ${index + 1}`} value={item.time} maxLength={120} onChange={(event) => updateItem("time", event.target.value)} /></label><label>Duration (hours)<input aria-label={`Duration ${index + 1}`} value={item.duration} maxLength={120} onChange={(event) => updateItem("duration", event.target.value)} /></label><button className="button-link" type="button" onClick={() => update("entertainment", draft.entertainment.filter((_, rowIndex) => rowIndex !== index))}>Remove activity {index + 1}</button></>}
             </div>;
           })}
           <button className="button-link" type="button" onClick={() => update("entertainment", [...draft.entertainment, { name: "", quantity: "", time: "", duration: "" }])}>Add activity</button>

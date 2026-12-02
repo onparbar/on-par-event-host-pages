@@ -9,6 +9,7 @@ import {
   SupabaseKitchenStorage,
 } from "../storage";
 import type { KitchenChecklist, KitchenSourceEvent } from "../types";
+import { REDACTED_KBR_APPETIZER_EVENT } from "./fixtures/kbr-appetizer-331";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -770,6 +771,61 @@ describe("Supabase kitchen storage authentication", () => {
       numberOfPans: 2,
       panSize: "1/3",
     });
+  });
+
+  it("restores a saved 331-guest Appetizer Bar on read while preserving manual state", async () => {
+    const storage = createMemoryKitchenStorage();
+    const event = REDACTED_KBR_APPETIZER_EVENT;
+    const eventId = String(event.eventId);
+    const staleChecklist = generateKitchenChecklist(event);
+    staleChecklist.ruleVersion = "ope-kitchen-2026-11-13.1";
+    staleChecklist.sections = staleChecklist.sections.filter((section) => section.category !== "appetizer");
+    staleChecklist.warnings.push({
+      code: "GUEST_COUNT_OUT_OF_RANGE",
+      message: "Appetizer Bar is approved only through 250 guests.",
+      requiresReview: true,
+      scope: "event",
+    });
+    const dessert = staleChecklist.sections.flatMap((section) => section.rows)
+      .find((item) => item.key === "dessert-platter")!;
+    const savedReadinessKey = quantityAwareReadinessKey({
+      ...dessert,
+      itemKey: dessert.key,
+      ruleVersion: staleChecklist.ruleVersion,
+    });
+    await storage.saveEvent({ sourceEvent: event, checklist: staleChecklist });
+    await storage.saveManualAssignments(eventId, ["Diana"], ["Ryan"], "Diana", "Ryan", ["Mirrored buffet"]);
+    await storage.saveItemReadiness(eventId, savedReadinessKey, true);
+    await storage.saveItemPrepped(eventId, savedReadinessKey, true, "Diana", "2026-12-02T15:00:00Z");
+    await storage.saveItemCompletion(eventId, savedReadinessKey, true);
+
+    const [checklist] = (await storage.getDay(event.localDate, { staffPrep: true })).events;
+    expect(checklist.ruleVersion).toBe("ope-kitchen-2026-12-02.1");
+    expect(checklist.sections.flatMap((section) => section.rows)).toContainEqual(
+      expect.objectContaining({ key: "appetizer-tater-kegs", quantity: 588, numberOfPans: 1, panSize: "1/3" }),
+    );
+    expect(checklist.warnings.map((warning) => warning.code)).not.toContain("GUEST_COUNT_OUT_OF_RANGE");
+    expect(checklist.warnings.map((warning) => warning.code)).toContain("DEFINITE_STATUS_UNVERIFIED");
+    expect(checklist).toMatchObject({
+      foodRunnerOrBwa: "Diana",
+      foodRunners: ["Diana"],
+      pocs: ["Ryan"],
+      preppedBy: "Diana",
+      verifiedBy: "Ryan",
+      setup: ["Mirrored buffet"],
+      completedItemKeys: [savedReadinessKey],
+      preppedItemKeys: [savedReadinessKey],
+      finalCompletedItemKeys: [savedReadinessKey],
+      preppedItemDetails: {
+        [savedReadinessKey]: { employeeName: "Diana", preppedAt: "2026-12-02T15:00:00Z" },
+      },
+    });
+    // Persisted readiness is retained, but cannot approve a different rule version.
+    expect(savedReadinessKey).not.toBe(quantityAwareReadinessKey({
+      ...dessert,
+      itemKey: dessert.key,
+      ruleVersion: checklist.ruleVersion,
+    }));
   });
 
   it("restores the contracted Fry Platter on a saved staff sheet without a resync", async () => {

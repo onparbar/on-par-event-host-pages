@@ -3,10 +3,14 @@ import { itineraryDrinkLines } from "./presentation";
 import { normalizeEntertainmentDurationHours } from "@/lib/entertainment/duration";
 
 export type ItineraryEditFields = Partial<Pick<EventPlan, "name" | "time" | "guest_count" | "rooms" | "food" | "entertainment" | "special_instructions">> & { drinkLines?: string[] };
-export type ItineraryEdit = { updatedAt: string; sourceUpdatedAt: string | null; fields: ItineraryEditFields };
+export type ItineraryEdit = { updatedAt: string; sourceUpdatedAt: string | null; fields: ItineraryEditFields; miniGolfQuantityOverrides?: Array<{ index: number; name: string; quantity: string }>; miniGolfSourceSignature?: string };
 
 const editableKeys = ["name", "time", "guest_count", "rooms", "food", "entertainment", "special_instructions", "drinkLines"] as const;
 const isMiniGolf = (name: string) => /mini\s*golf/i.test(name);
+
+function miniGolfSourceSignature(items: readonly EventPlanEntertainmentItem[]) {
+  return JSON.stringify(items.filter((item) => isMiniGolf(item.name)).map(({ name, quantity }) => ({ name, quantity })));
+}
 
 function text(value: unknown, maximum = 500) {
   if (typeof value !== "string" || value.length > maximum) throw new Error("Itinerary text is invalid or too long.");
@@ -26,6 +30,20 @@ function entertainment(value: unknown): EventPlanEntertainmentItem[] {
     const name = text(row.name, 120);
     if (!name) throw new Error("Entertainment items need a name.");
     return { name, quantity: text(row.quantity, 120), time: isMiniGolf(name) ? "" : text(row.time, 120), duration: isMiniGolf(name) ? "" : normalizeEntertainmentDurationHours(text(row.duration, 120)) };
+  });
+}
+
+function miniGolfQuantities(value: unknown): NonNullable<ItineraryEdit["miniGolfQuantityOverrides"]> {
+  if (!Array.isArray(value) || value.length > 50) throw new Error("Invalid Mini Golf quantity overrides.");
+  const indexes = new Set<number>();
+  return value.map((item) => {
+    if (!item || typeof item !== "object") throw new Error("Invalid Mini Golf quantity override.");
+    const row = item as Record<string, unknown>;
+    const name = text(row.name, 120);
+    const index = row.index as number;
+    if (!isMiniGolf(name) || !Number.isSafeInteger(index) || index < 0 || index >= 50 || indexes.has(index)) throw new Error("Invalid Mini Golf quantity override.");
+    indexes.add(index);
+    return { index, name, quantity: text(row.quantity, 120) };
   });
 }
 
@@ -51,7 +69,10 @@ export function normalizeItineraryEdits(value: unknown): Record<string, Itinerar
       } else if (field === "entertainment") fields.entertainment = entertainment(edit.fields.entertainment);
       else fields[field] = lines(edit.fields[field]);
     }
-    return [key, { updatedAt: edit.updatedAt, sourceUpdatedAt: edit.sourceUpdatedAt, fields }];
+    const overrides = edit.miniGolfQuantityOverrides === undefined ? [] : miniGolfQuantities(edit.miniGolfQuantityOverrides);
+    const signature = overrides.length ? text(edit.miniGolfSourceSignature, 75000) : undefined;
+    if (overrides.length && !signature) throw new Error("Mini Golf quantity overrides need their source signature.");
+    return [key, { updatedAt: edit.updatedAt, sourceUpdatedAt: edit.sourceUpdatedAt, fields, ...(overrides.length ? { miniGolfQuantityOverrides: overrides, miniGolfSourceSignature: signature } : {}) }];
   }));
 }
 
@@ -59,26 +80,36 @@ export function applyItineraryEdit<T extends EventPlan>(plan: T, edit?: Itinerar
   if (!edit) return plan;
   const { drinkLines: _drinkLines, ...fields } = edit.fields;
   const result = { ...plan, ...fields, itinerary_edit: edit };
-  if (fields.entertainment) {
-    // Mini Golf is contract-counted, never scheduled or invented in an itinerary edit.
-    result.entertainment = [
+  if (fields.entertainment || edit.miniGolfQuantityOverrides?.length) {
+    // Require the full ordered source shape: same-name rows have no stable IDs.
+    // Source changes use fresh counts until staff reviews and saves a new override.
+    const overrides = edit.miniGolfSourceSignature === miniGolfSourceSignature(plan.entertainment) ? edit.miniGolfQuantityOverrides : undefined;
+    const golf = plan.entertainment.filter((item) => isMiniGolf(item.name)).map((item, index) => {
+      const override = overrides?.find((row) => row.index === index && row.name === item.name);
+      return { ...item, quantity: override?.quantity ?? item.quantity, time: "", duration: "" };
+    });
+    let golfIndex = 0;
+    result.entertainment = fields.entertainment ? [
       ...fields.entertainment.filter((item) => !isMiniGolf(item.name)).map((item) => ({ ...item, duration: normalizeEntertainmentDurationHours(item.duration) })),
-      ...plan.entertainment.filter((item) => isMiniGolf(item.name)).map((item) => ({ ...item, time: "", duration: "" })),
-    ];
+      ...golf,
+    ] : plan.entertainment.map((item) => isMiniGolf(item.name) ? golf[golfIndex++] : item);
   }
   return result;
 }
 
 export function buildItineraryEdit(base: ItineraryAsset, fields: Required<ItineraryEditFields>, now: string): ItineraryEdit | null {
   const normalized = normalizeItineraryEdits({ [base.id]: { fields, sourceUpdatedAt: base.source_updated_at ?? null, updatedAt: now } })[String(base.id)].fields;
-  const golfCounts = (items: readonly EventPlanEntertainmentItem[]) => items.filter((item) => isMiniGolf(item.name)).map(({ name, quantity }) => ({ name, quantity }));
-  if (JSON.stringify(golfCounts(base.entertainment)) !== JSON.stringify(golfCounts(normalized.entertainment ?? []))) throw new Error("Mini Golf must keep its contract quantity. Change the source booking rather than the itinerary.");
+  const sourceGolf = base.entertainment.filter((item) => isMiniGolf(item.name));
+  const editedGolf = (normalized.entertainment ?? []).filter((item) => isMiniGolf(item.name));
+  if (JSON.stringify(sourceGolf.map((item) => item.name)) !== JSON.stringify(editedGolf.map((item) => item.name))) throw new Error("Mini Golf activities cannot be added, removed, or renamed here. Only their displayed quantity can be edited.");
+  const miniGolfQuantityOverrides = editedGolf.flatMap((item, index) => item.quantity === sourceGolf[index].quantity ? [] : [{ index, name: item.name, quantity: item.quantity }]);
   const changes: ItineraryEditFields = {};
   for (const key of editableKeys) {
     const source = key === "drinkLines" ? itineraryDrinkLines({ ...base, ...normalized, itinerary_edit: undefined }) : base[key];
-    const comparableSource = key === "entertainment" ? entertainment(base.entertainment) : source;
-    if (JSON.stringify(comparableSource ?? []) !== JSON.stringify(normalized[key])) Object.assign(changes, { [key]: normalized[key] });
+    const comparableSource = key === "entertainment" ? entertainment(base.entertainment).filter((item) => !isMiniGolf(item.name)) : source;
+    const edited = key === "entertainment" ? normalized.entertainment?.filter((item) => !isMiniGolf(item.name)) : normalized[key];
+    if (JSON.stringify(comparableSource ?? []) !== JSON.stringify(edited)) Object.assign(changes, { [key]: edited });
   }
-  if (!Object.keys(changes).length) return null;
-  return normalizeItineraryEdits({ [base.id]: { fields: changes, sourceUpdatedAt: base.source_updated_at ?? null, updatedAt: now } })[String(base.id)];
+  if (!Object.keys(changes).length && !miniGolfQuantityOverrides.length) return null;
+  return normalizeItineraryEdits({ [base.id]: { fields: changes, miniGolfQuantityOverrides, miniGolfSourceSignature: miniGolfSourceSignature(base.entertainment), sourceUpdatedAt: base.source_updated_at ?? null, updatedAt: now } })[String(base.id)];
 }

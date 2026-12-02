@@ -346,12 +346,12 @@ export function getTacoBatchCount(
 export function getStartedGroupCount(
   guestCount: number,
   groupSize: number,
-  maxGuests: number,
+  maxGuests?: number,
 ): number | null {
   if (
     !Number.isInteger(guestCount) ||
     guestCount < 1 ||
-    guestCount > maxGuests
+    (maxGuests != null && guestCount > maxGuests)
   ) {
     return null;
   }
@@ -965,19 +965,10 @@ export function generateKitchenChecklist(
       ? getStartedGroupCount(
           guestCount,
           config.appetizer.guestsPerGroup,
-          config.appetizer.maxGuests,
         )
       : null;
 
-    if (validGuestCount(guestCount) && groupCount == null) {
-      barQuantitiesApproved = false;
-      addWarning(warnings, warningKeys, {
-        code: "GUEST_COUNT_OUT_OF_RANGE",
-        message: `Appetizer Bar is approved only through ${config.appetizer.maxGuests} guests.`,
-        requiresReview: true,
-        scope: "event",
-      });
-    } else if (groupCount != null) {
+    if (groupCount != null) {
       const taterKegQuantity =
         groupCount * config.appetizer.taterKegsPerGroup;
       const mozzarellaQuantity =

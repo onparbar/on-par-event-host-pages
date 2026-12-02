@@ -4,6 +4,7 @@ import { translateEventHostFoodAddOns } from "../addons";
 import { KITCHEN_RULE_CONFIG } from "../config";
 import { MOCK_KITCHEN_EVENTS } from "../fixtures";
 import { normalizeKitchenSelection } from "../normalize";
+import { REDACTED_KBR_APPETIZER_EVENT } from "./fixtures/kbr-appetizer-331";
 import {
   generateKitchenChecklist,
   getRequiredPanCount,
@@ -605,6 +606,14 @@ describe("Appetizer Bar", () => {
     [225, 9],
     [226, 10],
     [250, 10],
+    [251, 11],
+    [275, 11],
+    [276, 12],
+    [325, 13],
+    [326, 14],
+    [331, 14],
+    [350, 14],
+    [351, 15],
   ])(
     "calculates every approved 25-guest boundary at %i",
     (guestCount: number, groups: number) => {
@@ -642,31 +651,68 @@ describe("Appetizer Bar", () => {
         numberOfPans: null,
         panSize: null,
       });
+      expect(row(checklist, "sauce-bbq")).toMatchObject({
+        quantity: 1,
+        unit: "bowl",
+        numberOfPans: null,
+        panSize: null,
+      });
       expect(warningCodes(checklist)).not.toContain(
         "UNRESOLVED_SAUCE_QUANTITY",
       );
+      expect(warningCodes(checklist)).not.toContain(
+        "GUEST_COUNT_OUT_OF_RANGE",
+      );
+      expect(checklist.chafingDishes).toEqual({
+        bars: 0,
+        hotPlatters: guestCount > 200 ? 2 : 1,
+        total: guestCount > 200 ? 2 : 1,
+      });
     },
   );
 
-  it("does not extrapolate food quantities to 251 guests but still provides both sauce bowls", () => {
-    const checklist = generateKitchenChecklist(
-      packageEvent("Appetizer Bar", 251),
-    );
-    expect(warningCodes(checklist)).toContain(
-      "GUEST_COUNT_OUT_OF_RANGE",
-    );
-    expect(row(checklist, "sauce-marinara")).toMatchObject({
-      quantity: 1,
-      unit: "bowl",
+  it.each([null, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "still rejects an invalid Appetizer Bar guest count of %s",
+    (guestCount) => {
+      const checklist = generateKitchenChecklist(
+        sourceEvent(
+          [{ name: "The Full Course" }, { name: "Appetizer Bar" }],
+          { guestCount },
+        ),
+      );
+      expect(warningCodes(checklist)).toContain(
+        guestCount == null ? "MISSING_GUEST_COUNT" : "INVALID_GUEST_COUNT",
+      );
+      expect(checklist.sections.some((section) => section.category === "appetizer")).toBe(false);
+      expect(checklist.chafingDishes.bars).toBeNull();
+      expect(checklist.needsReview).toBe(true);
+    },
+  );
+
+  it("calculates the redacted 331-guest contract without clearing unrelated source warnings", () => {
+    const checklist = generateKitchenChecklist(REDACTED_KBR_APPETIZER_EVENT);
+    expect(checklist.ruleVersion).toBe("ope-kitchen-2026-12-02.1");
+    expect(checklist.packageMarkers).toEqual(["the-full-course"]);
+    expect(checklist.selectedBars).toEqual(["appetizer"]);
+    expect(row(checklist, "appetizer-tater-kegs").quantity).toBe(588);
+    expect(row(checklist, "appetizer-chicken-tenders").quantity).toBe(840);
+    expect(row(checklist, "appetizer-mozzarella-sticks").quantity).toBe(84);
+    expect(row(checklist, "dessert-platter").quantity).toBe(10);
+    expect(checklist.event).toMatchObject({
+      eventId: REDACTED_KBR_APPETIZER_EVENT.eventId,
+      bookingId: REDACTED_KBR_APPETIZER_EVENT.bookingId,
+      sourceUpdatedAt: REDACTED_KBR_APPETIZER_EVENT.sourceUpdatedAt,
     });
-    expect(row(checklist, "sauce-ranch")).toMatchObject({
-      quantity: 1,
-      unit: "bowl",
+    expect(checklist.normalizedSelections[0]).toMatchObject({
+      sourceId: REDACTED_KBR_APPETIZER_EVENT.selections[0].sourceId,
+      originalName: REDACTED_KBR_APPETIZER_EVENT.selections[0].name,
+      quantity: 331,
+      kinds: ["package:the-full-course", "bar:appetizer", "dessert"],
     });
-    expect(warningCodes(checklist)).not.toContain(
-      "UNRESOLVED_SAUCE_QUANTITY",
-    );
-    expect(checklist.chafingDishes.bars).toBeNull();
+    expect(warningCodes(checklist)).not.toContain("GUEST_COUNT_OUT_OF_RANGE");
+    expect(warningCodes(checklist)).toContain("DEFINITE_STATUS_UNVERIFIED");
+    expect(warningCodes(checklist)).toContain("UNRESOLVED_PREP_LEAD");
+    expect(checklist.needsReview).toBe(true);
   });
 
   it("matches the exact 44-guest Appetizer Bar pan setup", () => {

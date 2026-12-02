@@ -70,7 +70,6 @@ export type KitchenRuleConfig = {
     bbqBowlsPerBar: number;
   };
   appetizer: {
-    maxGuests: number;
     guestsPerGroup: number;
     taterKegsPerGroup: number;
     chickenTendersPerGroup: number;
@@ -282,7 +281,7 @@ export const KITCHEN_FOOD_DESCRIPTIONS: Readonly<
 };
 
 export const KITCHEN_RULE_CONFIG: KitchenRuleConfig = {
-  ruleVersion: "ope-kitchen-2026-11-13.1",
+  ruleVersion: "ope-kitchen-2026-12-02.1",
   foodReadyOffsetMinutes: 15,
   definiteStatuses: ["definite"],
   taco: {
@@ -308,7 +307,7 @@ export const KITCHEN_RULE_CONFIG: KitchenRuleConfig = {
     bbqBowlsPerBar: 1,
   },
   appetizer: {
-    maxGuests: 250,
+    // Approved 2026-12-02: continue the same started-25-guest formula above 250.
     guestsPerGroup: 25,
     taterKegsPerGroup: 42,
     chickenTendersPerGroup: 60,

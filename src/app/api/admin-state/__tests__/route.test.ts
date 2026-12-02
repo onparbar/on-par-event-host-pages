@@ -107,7 +107,7 @@ describe("admin-state live-sync route", () => {
   it("persists itinerary edits with the expected Admin revision and preserves other Admin state", async () => {
     hasAdminSession.mockReturnValue(true);
     const { PUT } = await import("../route");
-    const edit = { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: { food: ["Dessert Platter: 1"] } };
+    const edit = { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: { food: ["Dessert Platter: 1"] }, miniGolfQuantityOverrides: [{ index: 0, name: "Mini Golf", quantity: "35" }], miniGolfSourceSignature: JSON.stringify([{ name: "Mini Golf", quantity: "20" }]) };
     const state = { archivedAssetKeys: ["old.png"], archivedEventIds: [456], overlaysByAsset: {}, itineraryEditsByEvent: { 123: edit } };
     const response = await PUT(new Request("http://localhost/api/admin-state", { method: "PUT", body: JSON.stringify({ state, expectedUpdatedAt: "2026-10-21T14:00:00Z" }) }));
     expect(response.status).toBe(200);

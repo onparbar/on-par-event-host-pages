@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { ItineraryAsset } from "@/lib/event-plans/types";
 import { operationalEventFromPlan } from "@/lib/operations/event-context";
+import { applyItineraryEdit } from "@/lib/itineraries/edits";
 import ItinerariesClient, { ItineraryDashboard } from "../ItinerariesClient";
 
 const event: ItineraryAsset = { id: 123, name: "Training event", date: "2026-10-21", day: "Wednesday", time: "6:00 PM - 8:00 PM", guest_count: 20, rooms: ["VIP 1"], color: "#297025", food: ["Dessert Platter: 1"], drink_options: [], entertainment: [], verification_status: "Needs review" };
@@ -66,6 +67,21 @@ it("renders the explicit loaded itinerary before browser session preferences res
 });
 
 describe("printable itinerary card", () => {
+  it("prints the saved Mini Golf quantity override without timing or changing the source", () => {
+    const source = { ...event, entertainment: [{ name: "Mini Golf", quantity: "20 contract guests", time: "4 PM", duration: "2 hours" }] };
+    const current = applyItineraryEdit(source, { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: {}, miniGolfQuantityOverrides: [{ index: 0, name: "Mini Golf", quantity: "35 itinerary guests" }], miniGolfSourceSignature: JSON.stringify([{ name: "Mini Golf", quantity: "20 contract guests" }]) });
+    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: current, online: true }));
+    expect(html).toContain("Mini Golf");
+    expect(html).toContain("35 itinerary guests");
+    expect(html).not.toContain("20 contract guests");
+    expect(html).not.toContain("4 PM");
+    expect(html).not.toContain("2 hours");
+    expect(source.entertainment[0].quantity).toBe("20 contract guests");
+    const reset = renderToStaticMarkup(createElement(ItineraryDashboard, { event: source, online: true }));
+    expect(reset).toContain("20 contract guests");
+    expect(reset).not.toContain("35 itinerary guests");
+  });
+
   it("places saved Admin instructions in the printable card, retaining source-only notes separately", () => {
     const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, special_instructions: ["Source-only instruction"], itinerary_edit: { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: { special_instructions: ["Food ready at 5:45 PM", "Meet guests in VIP 1"] } } }, online: true }));
     expect(html).toContain("itinerary-admin-instructions");
