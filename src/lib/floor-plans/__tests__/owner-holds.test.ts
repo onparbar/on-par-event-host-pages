@@ -171,17 +171,29 @@ describe("December internal VIP hold floor-plan policy", () => {
     expect((await getFloorPlanDay(DATE, storage)).plan.events).toHaveLength(1);
   });
 
-  it.each<Partial<FloorPlanReservation>>([{ source: "manual" }, { lockedByUser: true }])("allocates the corporate VIP despite a protected December placeholder, retaining the original row and revision history %j", async (protection) => {
+  it.each<{ label: string; protection: Partial<FloorPlanReservation>; sourceMarker?: boolean }>([
+    { label: "manual row", protection: { source: "manual" } },
+    { label: "locked row", protection: { lockedByUser: true } },
+    { label: "Admin source marker only", protection: {}, sourceMarker: true },
+  ])("allocates the corporate VIP despite a protected December placeholder, retaining original history: $label", async ({ protection, sourceMarker }) => {
     sources(); const storage = new MemoryFloorPlanStorage(); const plan = document();
+    if (sourceMarker) plan.events[0].source.staffLayoutSavedAt = "2026-12-02T12:00:00Z";
     const corporate = { ...plan.events[1], tripleseatEventId: "93000001", name: "Redacted corporate event", guestCount: 10,
       contractedAreaIds: ["vip-1"], color: "#0033FF", source: { ...plan.events[1].source, rooms: ["VIP 1"] } };
     plan.events[1] = corporate;
     plan.reservations = [{ ...plan.reservations[0], ...protection }];
     const before = await storage.save(plan, "Seed protected December placeholder and contracted corporate VIP.");
+    const visibleBefore = await getFloorPlanDay(DATE, storage, { readOnly: true, vipPrepClient: { configured: false, fetchRange: vi.fn() } });
+    expect(visibleBefore.plan.events.map((event) => event.name)).toEqual([corporate.name]);
+    expect(visibleBefore.plan.reservations).toEqual([]);
+    expect(visibleBefore.floorPlanConflicts).toEqual([]);
+    expect(visibleBefore.validation).toContainEqual(expect.objectContaining({ eventId: corporate.id, code: "SEATING_CAPACITY", status: "Failed" }));
+    expect(await storage.get(DATE)).toEqual(before);
     const result = await generateFloorPlan(DATE, "fill-missing", storage, undefined, corporate.id);
     expect(result.plan.events.map((event) => event.name)).toEqual([corporate.name]);
     expect(result.plan.reservations).toContainEqual(expect.objectContaining({ floorPlanEventId: corporate.id, areaId: "vip-1", reservationType: "room" }));
     expect(result.floorPlanConflicts).toEqual([]);
+    expect(result.validation).toContainEqual(expect.objectContaining({ eventId: corporate.id, code: "SEATING_CAPACITY", status: "Passed" }));
     const after = await storage.get(DATE);
     expect(after?.reservations.find((row) => row.id === before.reservations[0].id)).toEqual(before.reservations[0]);
     expect(after?.events.find((event) => event.id === before.events[0].id)).toEqual(before.events[0]);

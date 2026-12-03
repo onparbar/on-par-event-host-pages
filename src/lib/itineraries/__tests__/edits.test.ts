@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ItineraryAsset } from "@/lib/event-plans/types";
-import { applyItineraryEdit, buildItineraryEdit, normalizeItineraryEdits } from "../edits";
+import { applyItineraryEdit, buildItineraryEdit, itineraryMiniGolfSourceChanged, normalizeItineraryEdits } from "../edits";
 import { itineraryDrinkLines, itineraryEntertainmentGroups } from "../presentation";
 
 const plan: ItineraryAsset = { id: 123, name: "Training event", date: "2026-10-21", day: "Wednesday", time: "6:00 PM - 8:00 PM", guest_count: 20, rooms: ["VIP 1"], color: "#297025", food: ["Chicken Tender Platter: 1"], drink_options: [], entertainment: [{ name: "Mini Golf", quantity: "20", time: "", duration: "" }], verification_status: "Needs review", source_updated_at: "2026-10-21T13:00:00Z" };
@@ -53,6 +53,20 @@ describe("Admin itinerary display edits", () => {
     expect(buildItineraryEdit(plan, fullFields(), now)).toBeNull();
     expect(buildItineraryEdit(plan, { ...fullFields(), food: edit.fields.food }, now)).toEqual(edit);
     expect(applyItineraryEdit(plan).itinerary_edit).toBeUndefined();
+  });
+
+  it("retains explicitly saved fields during unrelated saves even when the source caught up", () => {
+    const previous = buildItineraryEdit(plan, { ...fullFields(), name: "Admin title", food: [], drinkLines: [] }, now)!;
+    const source = { ...plan, name: "Admin title", food: [], source_updated_at: "2026-10-22T13:00:00Z" };
+    const saved = buildItineraryEdit(source, { ...fullFields(), name: "Admin title", food: [], drinkLines: [], rooms: ["VIP 2"] }, now, previous)!;
+    expect(saved.fields).toMatchObject({ name: "Admin title", food: [], drinkLines: [], rooms: ["VIP 2"] });
+    const nextSource = { ...source, name: "Changed contract title", food: ["New source item"], guest_count: 40 };
+    const current = applyItineraryEdit(nextSource, normalizeItineraryEdits({ 123: saved })["123"]);
+    expect(current.name).toBe("Admin title");
+    expect(current.food).toEqual([]);
+    expect(itineraryDrinkLines(current)).toEqual([]);
+    expect(current.guest_count).toBe(40);
+    expect(applyItineraryEdit(nextSource).name).toBe("Changed contract title");
   });
 
   it("displays saved drink lines exactly without injecting source defaults", () => {
@@ -112,11 +126,11 @@ describe("Admin itinerary display edits", () => {
     const saved = buildItineraryEdit(base, { ...fullFields(), entertainment: [{ ...plan.entertainment[0], quantity: "25" }, bowling, secondGolf] }, now)!;
     const current = applyItineraryEdit(base, saved);
     expect(current.entertainment).toEqual([{ ...plan.entertainment[0], quantity: "25" }, bowling, secondGolf]);
-    expect(applyItineraryEdit({ ...plan, entertainment: [] }, saved).entertainment).toEqual([]);
-    expect(applyItineraryEdit({ ...plan, entertainment: [{ ...plan.entertainment[0], name: "Mini Golf - 18 holes", quantity: "12" }] }, saved).entertainment[0].quantity).toBe("12");
+    expect(applyItineraryEdit({ ...plan, entertainment: [] }, saved).entertainment).toEqual([{ ...plan.entertainment[0], quantity: "25" }, secondGolf]);
+    expect(applyItineraryEdit({ ...plan, entertainment: [{ ...plan.entertainment[0], name: "Mini Golf - 18 holes", quantity: "12" }] }, saved).entertainment).toEqual([{ ...plan.entertainment[0], quantity: "25" }, secondGolf]);
   });
 
-  it("uses fresh source counts after any source golf removal, insertion, reorder, or quantity change", () => {
+  it("retains saved golf rows and counts after source removal, insertion, reorder, or quantity change without remapping", () => {
     const first = plan.entertainment[0];
     const second = { ...first, quantity: "10" };
     const base = { ...plan, entertainment: [first, second] };
@@ -124,10 +138,37 @@ describe("Admin itinerary display edits", () => {
     const reloaded = normalizeItineraryEdits(JSON.parse(JSON.stringify({ 123: saved })))["123"];
     expect(reloaded.miniGolfSourceSignature).toBe(JSON.stringify([{ name: "Mini Golf", quantity: "20" }, { name: "Mini Golf", quantity: "10" }]));
     for (const entertainment of [[second], [first], [second, first], [{ ...first, quantity: "30" }, second], [first, { ...second, quantity: "15" }], [{ ...first, quantity: "5" }, first, second]]) {
-      expect(applyItineraryEdit({ ...base, entertainment }, reloaded).entertainment).toEqual(entertainment);
+      const source = { ...base, entertainment };
+      expect(applyItineraryEdit(source, reloaded).entertainment).toEqual([{ ...first, quantity: "25" }, second]);
+      expect(itineraryMiniGolfSourceChanged(source, reloaded)).toBe(true);
+      expect(applyItineraryEdit(source).entertainment).toEqual(entertainment);
     }
     expect(applyItineraryEdit({ ...base, source_updated_at: "2026-10-22T13:00:00Z" }, reloaded).entertainment[0].quantity).toBe("25");
     expect(applyItineraryEdit(base, { ...reloaded, miniGolfSourceSignature: undefined }).entertainment).toEqual(base.entertainment);
+  });
+
+  it("keeps the original golf source anchor through unrelated saves and explicit later quantity edits", () => {
+    const saved = buildItineraryEdit(plan, { ...fullFields(), entertainment: [{ ...plan.entertainment[0], quantity: "35" }] }, now)!;
+    const source = { ...plan, entertainment: [{ name: "Mini Golf - new row", quantity: "50", time: "", duration: "" }], source_updated_at: "2026-10-22T13:00:00Z" };
+    const displayed = applyItineraryEdit(source, saved);
+    const fields = { ...fullFields(), name: "Admin title", entertainment: displayed.entertainment };
+    const resaved = buildItineraryEdit(source, fields, now, saved)!;
+    expect(resaved.miniGolfSourceSignature).toBe(golfSignature);
+    expect(resaved.miniGolfQuantityOverrides).toEqual(saved.miniGolfQuantityOverrides);
+    expect(applyItineraryEdit(source, resaved).entertainment).toEqual([{ ...plan.entertainment[0], quantity: "35" }]);
+    expect(itineraryMiniGolfSourceChanged(source, resaved)).toBe(true);
+    const changed = buildItineraryEdit(source, { ...fields, entertainment: [{ ...displayed.entertainment[0], quantity: "45" }] }, now, resaved)!;
+    expect(changed.miniGolfQuantityOverrides).toEqual([{ index: 0, name: "Mini Golf", quantity: "45" }]);
+    const explicitOriginal = buildItineraryEdit(source, { ...fields, entertainment: plan.entertainment }, now, changed)!;
+    expect(explicitOriginal.miniGolfQuantityOverrides).toEqual([{ index: 0, name: "Mini Golf", quantity: "20" }]);
+    expect(applyItineraryEdit(source, explicitOriginal).entertainment).toEqual(plan.entertainment);
+    expect(applyItineraryEdit(source).entertainment).toEqual(source.entertainment);
+  });
+
+  it.each(["invalid-json", "[]", JSON.stringify([{ name: "Bowling", quantity: "20" }]), JSON.stringify([{ name: "Mini Golf - different row", quantity: "20" }])])("does not invent or replace golf rows from invalid legacy anchors: %s", (miniGolfSourceSignature) => {
+    const invalid = { ...edit, miniGolfQuantityOverrides: [{ index: 0, name: "Mini Golf", quantity: "35" }], miniGolfSourceSignature };
+    expect(applyItineraryEdit(plan, invalid).entertainment).toEqual(plan.entertainment);
+    expect(itineraryMiniGolfSourceChanged(plan, invalid)).toBe(false);
   });
 
   it("does not allow an itinerary edit to add, remove, or rename source golf activities", () => {

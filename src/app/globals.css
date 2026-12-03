@@ -307,6 +307,11 @@
   display: none;
 }
 
+.floor-plan-event-card .floor-plan-source-status.is-unconfirmed {
+  display: inline-flex;
+  flex-shrink: 1;
+}
+
 .floor-plan-source-status {
   flex: 0 0 auto;
   padding: 3px 5px;
@@ -318,7 +323,8 @@
   text-transform: uppercase;
 }
 
-.floor-plan-source-status.is-closed {
+.floor-plan-source-status.is-closed,
+.floor-plan-source-status.is-unconfirmed {
   background: #fff4c9;
   color: #6c5200;
 }

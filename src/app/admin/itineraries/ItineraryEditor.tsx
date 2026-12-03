@@ -5,7 +5,7 @@ import { useState } from "react";
 import { PortalPageHeader, PortalShell } from "@/app/_components/PortalShell";
 import type { AdminState } from "@/lib/admin-types";
 import type { ItineraryAsset } from "@/lib/event-plans/types";
-import { applyItineraryEdit, buildItineraryEdit, type ItineraryEditFields } from "@/lib/itineraries/edits";
+import { applyItineraryEdit, buildItineraryEdit, itineraryMiniGolfSourceChanged, type ItineraryEditFields } from "@/lib/itineraries/edits";
 import { itineraryDrinkLines } from "@/lib/itineraries/presentation";
 import { normalizeEntertainmentDurationHours } from "@/lib/entertainment/duration";
 
@@ -30,12 +30,13 @@ export default function ItineraryEditor({ base, events, initialState, initialUpd
   const [message, setMessage] = useState("");
   const [conflict, setConflict] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(savedDraft);
+  const golfSourceChanged = Boolean(base && itineraryMiniGolfSourceChanged(base, state.itineraryEditsByEvent?.[String(base.id)]));
 
   async function save(reset = false) {
     if (!base || !draft) return;
     setStatus("saving"); setMessage("");
     try {
-      const edit = reset ? null : buildItineraryEdit(base, draft, new Date().toISOString());
+      const edit = reset ? null : buildItineraryEdit(base, draft, new Date().toISOString(), state.itineraryEditsByEvent?.[String(base.id)]);
       const edits = { ...state.itineraryEditsByEvent };
       if (edit) edits[String(base.id)] = edit;
       else delete edits[String(base.id)];
@@ -58,7 +59,7 @@ export default function ItineraryEditor({ base, events, initialState, initialUpd
     setDraft((current) => {
       if (!current || !base) return current;
       const next = { ...current, [key]: value };
-      if ((key === "guest_count" || key === "food") && JSON.stringify(current.drinkLines) === JSON.stringify(itineraryDrinkLines({ ...base, ...current, itinerary_edit: undefined }))) next.drinkLines = itineraryDrinkLines({ ...base, ...next, itinerary_edit: undefined });
+      if ((key === "guest_count" || key === "food") && !Object.hasOwn(state.itineraryEditsByEvent?.[String(base.id)]?.fields ?? {}, "drinkLines") && JSON.stringify(current.drinkLines) === JSON.stringify(itineraryDrinkLines({ ...base, ...current, itinerary_edit: undefined }))) next.drinkLines = itineraryDrinkLines({ ...base, ...next, itinerary_edit: undefined });
       return next;
     });
     setStatus("idle");
@@ -72,7 +73,8 @@ export default function ItineraryEditor({ base, events, initialState, initialUpd
         <button className="button-link" disabled={status === "saving"} type="submit">Open event</button>
       </form>
       {!base || !draft ? <p role="status">Select an available event. No different party is substituted for an unavailable event.</p> : <>
-        <p className="admin-local-preview-notice">Display edits do not change Tripleseat, seating reservations, kitchen quantities, or KDS orders. Date and source identity stay unchanged. Mini Golf quantity can be edited here and stays untimed. Changed source Mini Golf rows or quantities restore source counts until reviewed and saved again.</p>
+        <p className="admin-local-preview-notice">Display edits do not change Tripleseat, seating reservations, kitchen quantities, or KDS orders. Date and source identity stay unchanged. Saved Admin edits stay in place until you edit them again or choose Reset to source. Mini Golf quantity can be edited here and stays untimed.</p>
+        {golfSourceChanged ? <p role="alert">Needs review: source Mini Golf rows or quantities changed. Your saved Mini Golf rows and quantities are retained, not reassigned to new source rows. Compare the source contract before editing, or choose Reset to source to use its current rows.</p> : null}
         <p className="meta">{base.date} · Source event {base.id} · {dirty ? "Unsaved changes" : "No unsaved changes"}</p>
         <fieldset className="admin-itinerary-edit-controls" disabled={status === "saving"} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         <div className="admin-itinerary-fields">
@@ -95,7 +97,7 @@ export default function ItineraryEditor({ base, events, initialState, initialUpd
             return <div className="admin-itinerary-activity" key={index}>
               <label>Activity<input aria-label={`Activity ${index + 1}`} readOnly={miniGolf} value={item.name} maxLength={120} onChange={(event) => updateItem("name", event.target.value)} /></label>
               <label>Quantity<input aria-label={`Quantity ${index + 1}`} value={item.quantity} maxLength={120} onChange={(event) => updateItem("quantity", event.target.value)} /></label>
-              {miniGolf ? <span className="meta">Itinerary quantity only · Contract: {sourceGolf?.quantity} · Untimed</span> : <><label>Time<input aria-label={`Time ${index + 1}`} value={item.time} maxLength={120} onChange={(event) => updateItem("time", event.target.value)} /></label><label>Duration (hours)<input aria-label={`Duration ${index + 1}`} value={item.duration} maxLength={120} onChange={(event) => updateItem("duration", event.target.value)} /></label><button className="button-link" type="button" onClick={() => update("entertainment", draft.entertainment.filter((_, rowIndex) => rowIndex !== index))}>Remove activity {index + 1}</button></>}
+              {miniGolf ? <span className="meta">{golfSourceChanged ? "Saved Admin quantity · Source changed · Untimed" : <>Itinerary quantity only · Contract: {sourceGolf?.quantity} · Untimed</>}</span> : <><label>Time<input aria-label={`Time ${index + 1}`} value={item.time} maxLength={120} onChange={(event) => updateItem("time", event.target.value)} /></label><label>Duration (hours)<input aria-label={`Duration ${index + 1}`} value={item.duration} maxLength={120} onChange={(event) => updateItem("duration", event.target.value)} /></label><button className="button-link" type="button" onClick={() => update("entertainment", draft.entertainment.filter((_, rowIndex) => rowIndex !== index))}>Remove activity {index + 1}</button></>}
             </div>;
           })}
           <button className="button-link" type="button" onClick={() => update("entertainment", [...draft.entertainment, { name: "", quantity: "", time: "", duration: "" }])}>Add activity</button>

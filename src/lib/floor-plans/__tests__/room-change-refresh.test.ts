@@ -196,7 +196,7 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("reflows seats and food into VIP 1 while an occupied preferred wall remains with the other party", async () => {
+  it("retains the saved date layout when another party has a manual wall hold", async () => {
     const other = source(OTHER_ID, { rooms: ["VIP 2"], guestCount: 16 });
     const { storage, update } = setup([source(), other]);
     const initial = await generateFloorPlan(DATE, "fill-missing", storage);
@@ -212,11 +212,12 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     const rows = reservationsFor(refreshed.plan);
     expect(rows.map((row) => row.areaId)).not.toContain("vip1-conversation-wall");
     expect(rows.map((row) => row.areaId)).not.toContain(wall.areaId);
-    expect(rows).toContainEqual(expect.objectContaining({ areaId: "vip1-food-table" }));
+    expect(rows).toEqual(reservationsFor(saved));
     expect(reservationsFor(refreshed.plan, OTHER_ID)).toContainEqual(wall);
     expect(refreshed.sourceRefresh?.tripleseat).toBe("success");
-    expect(refreshed.sourceChanges).toContainEqual(expect.objectContaining({ eventId: event.id, field: "contractedArea", assignmentsReconciled: true }));
-    expect(refreshed.validation).toContainEqual(expect.objectContaining({ eventId: event.id, code: "SEATING_SEARCH", status: "Warning", blocking: false }));
+    expect(refreshed.sourceChanges).toContainEqual(expect.objectContaining({ eventId: event.id, field: "contractedArea", assignmentsReconciled: false }));
+    expect(refreshed.plan.status).toBe("Needs Review");
+    expect(refreshed.validation).toContainEqual(expect.objectContaining({ eventId: event.id, code: "SEATING_LOCATION", status: "Failed", blocking: true }));
   });
 
   it("retains the other party's occupied VIP room and marks an impossible room move for review", async () => {
@@ -258,7 +259,7 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     expect(refreshed.plan.reservations).toContainEqual(protectedAssignment);
     expect(refreshed.plan.status).toBe("Needs Review");
     expect(refreshed.validation).toContainEqual(expect.objectContaining({ eventId: event.id, code: "SEATING_LOCATION", status: "Failed", blocking: true }));
-    expect(reservationsFor(refreshed.plan)).toContainEqual(expect.objectContaining({ areaId: "vip1-food-table", reservationType: "food-table" }));
+    expect(reservationsFor(refreshed.plan)).toEqual(reservationsFor(saved.plan));
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -279,15 +280,15 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("invalidates approval after replacing generated room assignments without changing staff approval evidence", async () => {
+  it("invalidates approval after a source room change without replacing the approved layout", async () => {
     const { storage, update } = setup([source()]);
     const initial = await generateFloorPlan(DATE, "fill-missing", storage);
     const approved = await storage.save({ ...initial.plan, status: "Approved", approvedAt: `${DATE}T13:00:00Z`, approvedBy: "Redacted staff" }, "Approved fixture.");
     update([source(undefined, { rooms: ["VIP 1"], sourceUpdatedAt: `${DATE}T14:00:00Z` })]);
     const refreshed = await refreshFloorPlanSources(DATE, storage, approved.version);
     expect(refreshed.plan).toMatchObject({ status: "Updated After Approval", approvedAt: approved.approvedAt, approvedBy: approved.approvedBy });
-    expect(reservationsFor(refreshed.plan)).toContainEqual(expect.objectContaining({ areaId: "vip1-food-table", reservationType: "food-table" }));
-    expect(refreshed.sourceChanges).toContainEqual(expect.objectContaining({ field: "contractedArea", assignmentsReconciled: true }));
+    expect(refreshed.plan.reservations).toEqual(approved.reservations);
+    expect(refreshed.sourceChanges).toContainEqual(expect.objectContaining({ field: "contractedArea", assignmentsReconciled: false }));
   });
 
   it.each(["Main Dining", "VIP 1"])("repairs an already-refreshed stale %s setup on the next successful refresh", async (oldRoom) => {
@@ -400,7 +401,7 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("preserves explicit timing, placement overrides and custom geometry while changing generated room setup", async () => {
+  it("preserves the whole saved layout when explicit timing, placement or custom geometry exists", async () => {
     const { storage, update } = setup([source()]);
     const initial = await generateFloorPlan(DATE, "fill-missing", storage);
     const seats = reservationsFor(initial.plan).filter((row) => row.reservationType === "seating");
@@ -417,8 +418,7 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     const refreshed = await refreshFloorPlanSources(DATE, storage, saved.version);
 
     expect(refreshed.plan.reservations).toEqual(expect.arrayContaining([timing, placement, overlay]));
-    expect(reservationsFor(refreshed.plan)).toContainEqual(expect.objectContaining({ areaId: "vip-1", reservationType: "room" }));
-    expect(reservationsFor(refreshed.plan)).toContainEqual(expect.objectContaining({ areaId: "vip1-food-table", reservationType: "food-table" }));
+    expect(refreshed.plan.reservations).toEqual(saved.reservations);
     expect(refreshed.plan.status).toBe("Needs Review");
     expect(refreshed.validation).toContainEqual(expect.objectContaining({ code: "SEATING_LOCATION", status: "Failed", blocking: true }));
     expect(fetch).not.toHaveBeenCalled();

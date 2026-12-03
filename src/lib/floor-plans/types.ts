@@ -76,6 +76,10 @@ export type FloorPlanEventSource = {
   }>;
   reviewReasons: string[];
   lastTripleseatRefreshAt?: string;
+  /** A saved staff layout is not a target for background seating generation. */
+  staffLayoutSavedAt?: string;
+  /** Retained staff history is not evidence that the booking is still active. */
+  staffLayoutSourceUnconfirmed?: boolean;
   floorPlanChanges?: FloorPlanSourceChange[];
   seatingGenerationIssues?: Array<{ code: string; message: string; blocking: boolean }>;
 };

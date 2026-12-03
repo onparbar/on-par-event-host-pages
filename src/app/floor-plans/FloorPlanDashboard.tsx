@@ -84,6 +84,7 @@ function statusTone(status: FloorPlanDocument["status"]) {
 }
 
 function eventStatusClass(event: FloorPlanEvent) {
+  if (event.source.staffLayoutSourceUnconfirmed) return "is-unconfirmed";
   if (event.fullBuyout) return "is-full-buyout";
   const status = event.status.toLowerCase();
   if (status.includes("closed")) return "is-closed";
@@ -306,6 +307,7 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
   const [entertainmentMode, setEntertainmentMode] = useState(false);
   const mapImageRef = useRef<HTMLImageElement | null>(null);
   const floorPlanLoadSequence = useRef(0);
+  const floorPlanActionSequence = useRef(0);
   const requestedPlanDate = useRef(date);
   requestedPlanDate.current = date;
 
@@ -535,6 +537,10 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
     ) {
       return;
     }
+    const actionDate = date;
+    const attempt = ++floorPlanActionSequence.current;
+    const loadSequence = floorPlanLoadSequence.current;
+    const actionIsCurrent = () => attempt === floorPlanActionSequence.current && loadSequence === floorPlanLoadSequence.current && requestedPlanDate.current === actionDate;
     setRequestState("saving");
     setMessage(
       action === "refresh-event"
@@ -548,7 +554,7 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
             : `${action[0].toUpperCase()}${action.slice(1)} in progress…`,
     );
     try {
-      const next = await floorPlanRequest(date, {
+      const next = await floorPlanRequest(actionDate, {
         ...(action === "generate" && plan
           ? floorPlanGenerationRequest(plan, generation?.mode ?? generationMode, generation?.selectedEventId)
           : { action, ...(plan ? { expectedVersion: plan.version } : {}) }),
@@ -556,6 +562,8 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
         ...(action === "refresh-event" && activeEvent ? { selectedEventId: activeEvent.id } : {}),
         ...(action === "approve" ? { acknowledgeWarnings: warningCount > 0 } : {}),
       });
+      if (!actionIsCurrent()) return;
+      if (next.date !== actionDate || next.plan.eventDate !== actionDate) throw new Error("The saved floor plan date could not be verified. Reload the selected date.");
       setPayload(next);
       setUndoStack([]);
       setRedoStack([]);
@@ -585,6 +593,7 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
               : `Floor plan ${action === "generate" ? "generated for the entire date" : `${action}d`} and saved as version ${next.plan.version}.`,
       );
     } catch (error) {
+      if (!actionIsCurrent()) return;
       if (error instanceof FloorPlanSaveConflict) setSaveConflict(true);
       setRequestState("error");
       setMessage(error instanceof Error ? error.message : "Floor-plan action failed.");
@@ -1010,7 +1019,7 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
                     style={{ "--event-color": event.color } as React.CSSProperties}
                     type="button"
                   >
-                    <span className="floor-plan-event-card-title"><strong style={{ color: event.color }}>{event.name}</strong><span className={`floor-plan-source-status ${eventStatusClass(event)}`}>{event.fullBuyout ? "Full buyout" : event.status}</span></span>
+                    <span className="floor-plan-event-card-title"><strong style={{ color: event.color }}>{event.name}</strong><span className={`floor-plan-source-status ${eventStatusClass(event)}`}>{event.source.staffLayoutSourceUnconfirmed ? "Unconfirmed saved layout" : event.fullBuyout ? "Full buyout" : event.status}</span></span>
                     <span>{event.guestCount} guests · {eventTime(event)}</span>
                     <span>{event.source.rooms.join(", ") || "Contracted section missing"}</span>
                     <span>{event.source.entertainment.map((item) => `${item.name} ${item.quantity}`).join(" · ") || "No entertainment listed"}</span>

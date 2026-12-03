@@ -54,7 +54,7 @@ export async function reconcileDecemberOwnerHoldDrafts(storage: FloorPlanStorage
     try {
       const saved = await storage.get(date);
       if (!saved || !saved.events.some((event) => isDecemberOwnerHoldFloorPlanEvent(event, date))) continue;
-      if (!["Draft", "Needs Review", "Conflict"].includes(saved.status) || saved.approvedAt || saved.approvedBy || saved.reservations.some(isProtectedFloorPlanAssignment)) {
+      if (!["Draft", "Needs Review", "Conflict"].includes(saved.status) || saved.approvedAt || saved.approvedBy || saved.events.some((event) => event.source.staffLayoutSavedAt) || saved.reservations.some(isProtectedFloorPlanAssignment)) {
         results.push({ date, status: "skipped", removedHolds: 0, message: "Staff-edited or approved work was preserved." });
         continue;
       }

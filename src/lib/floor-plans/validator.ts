@@ -92,6 +92,7 @@ export function validateFloorPlan(
       item("DATE_MATCH", event.id, "Day and date", "Passed", `${event.name} is attached to ${plan.eventDate}.`, false),
     );
     const detailsComplete =
+      !event.source.staffLayoutSourceUnconfirmed &&
       Boolean(event.name) &&
       event.guestCount > 0 &&
       !event.source.reviewReasons.some((reason) =>
@@ -104,7 +105,9 @@ export function validateFloorPlan(
         event.id,
         "Event details match BEO",
         detailsComplete ? "Passed" : "Failed",
-        detailsComplete
+        event.source.staffLayoutSourceUnconfirmed
+          ? "The current source does not confirm this booking. Its saved staff layout is retained for review, not approved as an active reservation."
+          : detailsComplete
           ? "Event name, guest count, and time are present."
           : "A verified BEO event name, guest count, or time is missing.",
       ),

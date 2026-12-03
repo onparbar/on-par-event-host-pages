@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminAssetOverlay } from "@/lib/admin-types";
@@ -8,7 +9,7 @@ const hooks = vi.hoisted(() => ({
   callbackIndex: 0, callbacks: [] as Array<{ value: unknown; deps: readonly unknown[] }>,
   effectIndex: 0, deps: [] as Array<readonly unknown[]>, pending: [] as Array<{ index: number; effect: () => unknown }>, cleanups: [] as unknown[],
 }));
-const context = vi.hoisted(() => ({ clearEvent: vi.fn(), selectEvent: vi.fn() }));
+const context = vi.hoisted(() => ({ clearEvent: vi.fn(), selectEvent: vi.fn(), requestedDate: null as string | null }));
 const highlights = vi.hoisted(() => ({ dirty: false, canEdit: true, canSave: false, status: "idle", message: "Loaded", validation: "", save: vi.fn() }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -34,7 +35,7 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
 }));
 vi.mock("@/app/_components/PortalShell", () => ({ PortalShell: "portal-shell", PortalState: "portal-state", PortalStatusBadge: "portal-status-badge" }));
 vi.mock("@/app/_components/EventContext", () => ({
-  useEventContext: () => ({ ...context, ready: true, preferredEventId: null, requestedDate: null }), EventSelectionBridge: "event-selection-bridge",
+  useEventContext: () => ({ ...context, ready: true, preferredEventId: null }), EventSelectionBridge: "event-selection-bridge",
 }));
 vi.mock("../FloorPlanDayHighlights", () => ({ default: "day-highlights" }));
 vi.mock("../FloorPlanSpecialHighlightsEditor", () => ({
@@ -92,6 +93,7 @@ function defer() {
 
 beforeEach(() => {
   hooks.states = []; hooks.refs = []; hooks.callbacks = []; hooks.deps = []; hooks.pending = []; hooks.cleanups = [];
+  context.requestedDate = null;
   vi.clearAllMocks(); vi.stubGlobal("window", { confirm: vi.fn(() => true), addEventListener: vi.fn(), removeEventListener: vi.fn() });
   Object.assign(highlights, { dirty: false, canEdit: true, canSave: false, status: "idle", message: "Loaded", validation: "" });
 });
@@ -124,6 +126,20 @@ describe("independent toolbar highlight save", () => {
 });
 
 describe("Admin floor-plan date request isolation", () => {
+  it.each([false, true])("marks an unconfirmed saved layout with a visible warning even when fullBuyout is %s", async (fullBuyout) => {
+    const saved = payload(FIRST);
+    saved.plan.events[0].fullBuyout = fullBuyout;
+    saved.plan.events[0].source.staffLayoutSourceUnconfirmed = true;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(saved))); render(); effects();
+    const nodes = await settle();
+    const badge = nodes.find((item) => item.type === "span" && item.props.className?.startsWith("floor-plan-source-status"))!;
+    expect(text(badge.props.children)).toBe("Unconfirmed saved layout");
+    expect(badge.props.className).toContain("is-unconfirmed");
+    expect(badge.props.className).not.toContain("is-definite"); expect(badge.props.className).not.toContain("is-full-buyout");
+    const css = readFileSync(new URL("../../globals.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.floor-plan-event-card \.floor-plan-source-status\.is-unconfirmed\s*\{\s*display:\s*inline-flex/);
+  });
+
   it("hides the old party and map immediately, before the next date's GET effect starts", async () => {
     const first = defer(), second = defer(), fetch = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     vi.stubGlobal("fetch", fetch); render(); effects(); first.resolve(Response.json(payload(FIRST)));
@@ -171,5 +187,38 @@ describe("Admin floor-plan date request isolation", () => {
     const current = await settle(); expect(visibleDate(current)).toBeNull(); expect(text(current)).not.toContain(`Party ${FIRST}`);
     expect(text(current)).toContain("The floor plan date could not be verified. Reload the selected date.");
     expect(current.some((item) => item.type === "portal-state" && item.props.title === "Floor plan unavailable")).toBe(true);
+  });
+
+  it.each(["save", "refresh"].flatMap((action) => ["success", "failure"].map((result) => ({ action, result }))))("ignores a late $action $result after the event context changes date", async ({ action, result }) => {
+    const pending = defer();
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(payload(FIRST))).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(Response.json(payload(SECOND)));
+    vi.stubGlobal("fetch", fetch); render(); effects(); await settle();
+    if (action === "save") {
+      render().find((item) => item.type === "input" && item.props["aria-label"] === `Event name and highlight color for Party ${FIRST}`)!
+        .props.onChange!({ target: { value: "#445566" } });
+    }
+    render().find((item) => item.type === "button" && text(item.props.children) === (action === "save" ? "Save floor plan" : "Sync Live from Tripleseat"))!.props.onClick!();
+    await settle();
+    context.requestedDate = SECOND; render(); effects(); render(); effects();
+    expect(visibleDate(await settle())).toBe(SECOND);
+    if (result === "success") {
+      const old = payload(FIRST); old.plan.version = 99; pending.resolve(Response.json(old));
+    } else pending.reject(new Error("Old action failed"));
+    const nodes = await settle();
+    expect(visibleDate(nodes)).toBe(SECOND);
+    expect(text(nodes)).toContain("Version 6 loaded from Event Host.");
+    expect(text(nodes)).not.toContain("Old action failed"); expect(text(nodes)).not.toContain("saved as version 99");
+    expect(nodes.find((item) => item.type === "fieldset")!.props.disabled).toBe(false);
+  });
+
+  it.each(["payload", "plan"])("keeps the current plan when an action returns the wrong %s date", async (mismatch) => {
+    const wrong = payload(SECOND); if (mismatch === "payload") wrong.date = FIRST; else wrong.plan.eventDate = FIRST;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(payload(FIRST))).mockResolvedValueOnce(Response.json(wrong)));
+    render(); effects(); await settle();
+    render().find((item) => item.type === "button" && text(item.props.children) === "Sync Live from Tripleseat")!.props.onClick!();
+    const nodes = await settle();
+    expect(visibleDate(nodes)).toBe(FIRST); expect(text(nodes)).toContain(`Party ${FIRST}`);
+    expect(text(nodes)).toContain("The saved floor plan date could not be verified.");
   });
 });

@@ -209,6 +209,11 @@ export default function AdminClient({
   const savedRevisionRef = useRef(initialUpdatedAt);
   const saveQueueRef = useRef(Promise.resolve());
   const saveBlockedRef = useRef(false);
+  const savedStateRef = useRef(JSON.stringify(initialState));
+  const draftStateRef = useRef(JSON.stringify(adminState));
+  const pendingSavesRef = useRef(0);
+  const allowUnloadRef = useRef(false);
+  draftStateRef.current = JSON.stringify(adminState);
   const [evidenceEventId, setEvidenceEventId] = useState<number | null>(null);
   const [evidence, setEvidence] = useState<AdminContractEvidence | null>(null);
   const [evidenceState, setEvidenceState] = useState<EvidenceState>("idle");
@@ -258,15 +263,21 @@ export default function AdminClient({
   }
 
   useEffect(() => {
-    if (adminState === initialState || saveBlockedRef.current) {
+    if (saveBlockedRef.current) {
+      return;
+    }
+    if (draftStateRef.current === savedStateRef.current && pendingSavesRef.current === 0) {
+      setSaveState((current) => current === "saving" ? "saved" : current);
       return;
     }
 
     setSaveState("saving");
+    const signature = JSON.stringify(adminState);
     const timeoutId = window.setTimeout(() => {
+      pendingSavesRef.current++;
       saveQueueRef.current = saveQueueRef.current.then(async () => {
-        if (saveBlockedRef.current) return;
         try {
+          if (saveBlockedRef.current) return;
           const response = await fetch("/api/admin-state", {
             method: "PUT",
             headers: {
@@ -284,18 +295,37 @@ export default function AdminClient({
             throw new Error(payload.error ?? "Unable to save admin changes. Local edits are retained.");
           }
           savedRevisionRef.current = payload.record.updatedAt;
-
-          setSaveState("saved");
-          window.setTimeout(() => setSaveState("idle"), 1400);
+          savedStateRef.current = signature;
+          setSaveState(draftStateRef.current === signature && pendingSavesRef.current === 1 ? "saved" : "saving");
         } catch (error) {
           setSaveError(error instanceof Error ? error.message : "Save failed; local edits retained.");
           setSaveState("error");
+        } finally {
+          pendingSavesRef.current--;
         }
       });
     }, 500);
 
     return () => window.clearTimeout(timeoutId);
   }, [adminState, initialState]);
+
+  function hasUnsavedAdminChanges() {
+    return pendingSavesRef.current > 0 || draftStateRef.current !== savedStateRef.current;
+  }
+
+  function beforeNavigate() {
+    return !hasUnsavedAdminChanges() || window.confirm("Admin changes have not finished saving. Leave this page and discard unsaved changes?");
+  }
+
+  useEffect(() => {
+    function beforeUnload(event: BeforeUnloadEvent) {
+      if (allowUnloadRef.current || !hasUnsavedAdminChanges()) return;
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, []);
 
   useEffect(() => {
     if (evidenceEventId === null) {
@@ -330,7 +360,9 @@ export default function AdminClient({
   }, [evidenceEventId]);
 
   async function handleLogout() {
+    if (!beforeNavigate()) return;
     await fetch("/api/admin-session", { method: "DELETE" });
+    allowUnloadRef.current = true;
     window.location.reload();
   }
 
@@ -370,6 +402,7 @@ export default function AdminClient({
 
   return (
     <PortalShell
+      beforeNavigate={beforeNavigate}
       mainClassName="page admin-page"
       onLock={() => void handleLogout()}
       blocked={evidenceEventId !== null}
@@ -380,6 +413,11 @@ export default function AdminClient({
         aria-hidden={evidenceEventId !== null ? true : undefined}
         className="admin-dashboard-content"
         inert={evidenceEventId !== null ? true : undefined}
+        onClickCapture={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          const link = (event.target as HTMLElement).closest("a[href]");
+          if (link && link.getAttribute("target") !== "_blank" && !link.hasAttribute("download") && !beforeNavigate()) event.preventDefault();
+        }}
       >
       <PortalPageHeader
         aside={
@@ -412,7 +450,7 @@ export default function AdminClient({
         title="Admin Dashboard"
       />
       {saveState === "error" ? <section className="checklist-meta-card" role="alert"><strong>{saveError}</strong><p>Your local edits have been retained. Review them before reloading.</p><button type="button" onClick={() => {
-        if (window.confirm("Discard unsaved Admin changes and reload the latest saved state?")) window.location.reload();
+        if (window.confirm("Discard unsaved Admin changes and reload the latest saved state?")) { allowUnloadRef.current = true; window.location.reload(); }
       }}>Reload latest and review</button></section> : null}
 
         {localPreview ? (

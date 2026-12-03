@@ -21,6 +21,7 @@ export function isProtectedFloorPlanAssignment(row: FloorPlanReservation) {
 export function withoutDecemberOwnerHoldFloorPlanEvents(plan: FloorPlanDocument): FloorPlanDocument {
   const removedIds = new Set(plan.events.filter((event) =>
     isDecemberOwnerHoldFloorPlanEvent(event, plan.eventDate) &&
+    !event.source.staffLayoutSavedAt &&
     !plan.reservations.some((row) => row.floorPlanEventId === event.id && isProtectedFloorPlanAssignment(row)),
   ).map((event) => event.id));
   if (!removedIds.size) return plan;

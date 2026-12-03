@@ -383,7 +383,7 @@ function createPlan(date: string, events: FloorPlanEvent[]) {
 
 function sourceChanged(previous: FloorPlanEvent, current: FloorPlanEvent) {
   const sourceFacts = (event: FloorPlanEvent) => {
-    const { floorPlanChanges: _changes, seatingGenerationIssues: _issues, lastTripleseatRefreshAt: _refreshedAt, onParBooking, ...source } = event.source;
+    const { floorPlanChanges: _changes, seatingGenerationIssues: _issues, lastTripleseatRefreshAt: _refreshedAt, staffLayoutSavedAt: _staffLayoutSavedAt, onParBooking, ...source } = event.source;
     if (!onParBooking) return source;
     const { refreshedAt: _refreshed, ...bookingFacts } = onParBooking;
     return { ...source, onParBooking: bookingFacts };
@@ -409,6 +409,21 @@ function sourceChanged(previous: FloorPlanEvent, current: FloorPlanEvent) {
     fullBuyout: current.fullBuyout,
     beoLastModifiedAt: current.beoLastModifiedAt,
   });
+}
+
+async function savedStaffLayoutAt(plan: FloorPlanDocument | null, storage: FloorPlanStorage) {
+  if (!plan) return null;
+  const marker = plan.events.map((event) => event.source.staffLayoutSavedAt).find((value) => value && Number.isFinite(Date.parse(value)));
+  if (marker) return marker;
+  if (plan.approvedAt || ["Approved", "Updated After Approval", "Completed", "Archived"].includes(plan.status)) return plan.updatedAt;
+  if (plan.reservations.some((row) => isProtectedFloorPlanAssignment(row) || row.customGeometry)) return plan.updatedAt;
+  try {
+    const revision = (await storage.revisions(plan.id)).find((entry) => entry.description.startsWith("Saved floor-plan edits."));
+    return revision?.changedAt ?? null;
+  } catch {
+    // An unavailable audit trail cannot prove that a saved layout is untouched.
+    return plan.updatedAt;
+  }
 }
 
 function contractSeatingChanges(previous: FloorPlanEvent, current: FloorPlanEvent): FloorPlanSourceChange[] {
@@ -442,14 +457,16 @@ export function reservationsForReconciledFloorPlanEvents(
   const retainedByAssignment = new Map<string, FloorPlanReservation>();
   for (const reservation of saved.reservations) {
     const savedEvent = savedEventsById.get(reservation.floorPlanEventId);
+    const staffLayout = Boolean(savedEvent?.source.staffLayoutSavedAt);
     if (
+      !staffLayout &&
       savedEvent &&
       !reservationAllowedForFloorPlanEvent(savedEvent, reservation)
     ) {
       continue;
     }
     const compatible = (candidate: FloorPlanEvent) =>
-      reservationAllowedForFloorPlanEvent(candidate, {
+      staffLayout || reservationAllowedForFloorPlanEvent(candidate, {
         ...reservation,
         floorPlanEventId: candidate.id,
       });
@@ -472,7 +489,11 @@ export function reservationsForReconciledFloorPlanEvents(
             compatible(candidate),
         )
       : [];
-    const event =
+    if (staffLayout && exactEvents.length !== 1) {
+      retainedByAssignment.set(`${reservation.floorPlanEventId}:staff:${reservation.id}`, reservation);
+      continue;
+    }
+    const event = staffLayout ? exactEvents[0] :
       exactEvents.find(containsReservationArea) ??
       aliasEvents.find(containsReservationArea) ??
       exactEvents[0] ??
@@ -490,9 +511,11 @@ export function reservationsForReconciledFloorPlanEvents(
     };
     const retainPreviousInterval = !followsChangedEvent && event.source.floorPlanChanges?.some((change) =>
       change.field === "eventTime" && change.assignmentsReconciled === false);
-    const current = retainPreviousInterval ? retained : reservationForCurrentFloorPlanEvent(event, retained);
+    const current = retainPreviousInterval ? retained : staffLayout
+      ? timingSource === "staff-override" ? retained : { ...retained, startAt: event.startAt, endAt: event.endAt }
+      : reservationForCurrentFloorPlanEvent(event, retained);
     if (!current) continue;
-    const key = current.reservationType === "custom"
+    const key = staffLayout || current.reservationType === "custom"
       ? `${event.id}:custom:${current.id}`
       : `${event.id}:${current.areaId}:${current.reservationType}`;
     const existing = retainedByAssignment.get(key);
@@ -570,6 +593,7 @@ export function floorPlanEventsWithSavedIdentity(
 export function projectVipFloorPlanReservations(plan: FloorPlanDocument) {
   const reservations = [...plan.reservations];
   for (const event of plan.events) {
+    if (event.source.staffLayoutSavedAt) continue;
     if (!event.tripleseatEventId.startsWith("vip-") || !event.source.onParBooking) continue;
     for (const areaId of event.source.onParBookingAreaIds ?? event.contractedAreaIds) {
       if (!["vip-1", "vip-2"].includes(areaId)) continue;
@@ -588,7 +612,10 @@ async function reconciledPlan(date: string, storage: FloorPlanStorage, options: 
     storage.get(date),
     sourceEventsForDate(date, options),
   ]);
-  const saved = savedDocument ? withoutDecemberOwnerHoldFloorPlanEvents(savedDocument) : null;
+  const staffLayoutSavedAt = await savedStaffLayoutAt(savedDocument, storage);
+  const saved = savedDocument ? withoutDecemberOwnerHoldFloorPlanEvents(staffLayoutSavedAt
+    ? { ...savedDocument, events: savedDocument.events.map((event) => ({ ...event, source: { ...event.source, staffLayoutSavedAt } })) }
+    : savedDocument) : null;
   const finish = (plan: FloorPlanDocument) => ({ ...projectVipFloorPlanReservations(plan), sourceWarnings: sourceResult.warnings });
   if (saved?.events.some((event, index) => saved.events.findIndex((candidate) => candidate.id === event.id) !== index)) {
     sourceResult.warnings.push("Saved floor-plan event identities are duplicated. Canonical booking identities are shown; ambiguous historical staff assignments require review.");
@@ -628,8 +655,10 @@ async function reconciledPlan(date: string, storage: FloorPlanStorage, options: 
     saved?.events ?? [],
   ).map((event) => {
     const previous = saved?.events.find((candidate) => candidate.id === event.id);
-    if (!previous) return event;
-    const changes = contractSeatingChanges(previous, event);
+    if (!previous) return staffLayoutSavedAt ? { ...event, source: { ...event.source, staffLayoutSavedAt } } : event;
+    const changes = contractSeatingChanges(previous, event).map((change) => staffLayoutSavedAt
+      ? { ...change, assignmentsReconciled: false, message: `${change.message} Saved Admin assignments were retained; use an explicit Generate or Rework action to change seating.` }
+      : change);
     const floorPlanChanges = changes.length ? [
       ...(previous.source.floorPlanChanges ?? []).filter((change) =>
         (change.field === "contractedArea" || change.field === "guestCount" || change.field === "eventTime") &&
@@ -637,11 +666,22 @@ async function reconciledPlan(date: string, storage: FloorPlanStorage, options: 
       ...changes,
     ] : previous.source.floorPlanChanges;
     return { ...event, source: { ...event.source,
+      ...(staffLayoutSavedAt ? { staffLayoutSavedAt } : {}),
       ...(previous.source.lastTripleseatRefreshAt ? { lastTripleseatRefreshAt: previous.source.lastTripleseatRefreshAt } : {}),
       ...(floorPlanChanges?.length ? { floorPlanChanges } : {}),
       ...(previous.source.seatingGenerationIssues?.length ? { seatingGenerationIssues: previous.source.seatingGenerationIssues } : {}),
     } };
   });
+  if (staffLayoutSavedAt) for (const previous of saved?.events ?? []) {
+    if (currentEvents.some((event) => event.id === previous.id)) continue;
+    const message = `${previous.name}: the current source no longer confirms this saved event identity. Staff assignments were retained for review; no replacement tables were chosen.`;
+    sourceResult.warnings.push(message);
+    currentEvents.push({ ...previous, status: "Unconfirmed", source: { ...previous.source, staffLayoutSavedAt, staffLayoutSourceUnconfirmed: true,
+      reviewReasons: [...new Set([...previous.source.reviewReasons, message])],
+      floorPlanChanges: [...(previous.source.floorPlanChanges ?? []).filter((change) => change.field !== "assignments"),
+        { eventId: previous.id, field: "assignments", previousValue: "Saved staff layout", currentValue: "Source identity needs review", message, assignmentsReconciled: false }],
+    } });
+  }
   if (!saved) {
     if (!currentEvents.length && sourceResult.warnings.length) throw new Error(sourceResult.warnings.join(" "));
     return finish(createPlan(date, currentEvents));
@@ -687,7 +727,8 @@ async function reconciledPlan(date: string, storage: FloorPlanStorage, options: 
     ...saved,
     events: eventsWithSeatingAttention,
     reservations: retainedReservations,
-    status: floorPlanStatusAfterSourceChange(saved.status, changed),
+    status: staffLayoutSavedAt && changed && !["Approved", "Updated After Approval", "Completed", "Archived"].includes(saved.status)
+      ? "Needs Review" : floorPlanStatusAfterSourceChange(saved.status, changed),
   });
 }
 
@@ -828,9 +869,17 @@ async function generateFloorPlanFromStoredSources(
   storage: FloorPlanStorage,
   selectedEventId?: string,
   refreshedTripleseatAt?: string,
-) {
+  background = false,
+): Promise<FloorPlanDayPayload & { generationSkipped?: boolean }> {
   const savedBeforeGeneration = await storage.get(date);
+  const keepStaffLayout = async () => {
+    const day = await getFloorPlanDay(date, storage, { readOnly: true });
+    return { ...day, generationSkipped: true, warnings: [...day.warnings,
+      "Saved Admin floor-plan edits were retained. Use an explicit Generate or Rework action to change seating."] };
+  };
+  if (background && await savedStaffLayoutAt(savedBeforeGeneration, storage)) return keepStaffLayout();
   let plan = await reconciledPlan(date, storage);
+  if (background && plan.events.some((event) => event.source.staffLayoutSavedAt)) return keepStaffLayout();
   let refreshReconciled = false;
   if (selectedEventId) {
     const selected = plan.events.find((event) => event.id === selectedEventId);
@@ -872,13 +921,16 @@ async function generateFloorPlanFromStoredSources(
   }
   const availablePlan = projectDecemberOwnerHoldFloorPlanVisibility(plan);
   if (!availablePlan.events.length) throw new Error("No Tripleseat event plan is available for this date.");
+  if (availablePlan.events.some((event) => event.source.staffLayoutSourceUnconfirmed && (!selectedEventId || selectedEventId === event.id))) {
+    throw new Error("A saved booking is no longer confirmed by its current source. Existing staff assignments were retained; resolve the booking identity before generating new reservations.");
+  }
   const hiddenReservations = plan.reservations.filter((row) => !availablePlan.reservations.some((candidate) => candidate.id === row.id));
   // A refresh has already tried joint placement for the changed events.
   // A subsequent fill must not reflow unaffected parties to repair a failed move.
   const proposal = generateFloorPlanReservationProposal(refreshReconciled
     ? { ...availablePlan, status: "Updated After Approval" } : availablePlan, mode, selectedEventId);
   const unresolvedRefresh = new Set(!selectedEventId && mode === "fill-missing"
-    ? plan.events.filter((event) => event.source.floorPlanChanges?.some((change) => change.assignmentsReconciled === false)).map((event) => event.id)
+    ? plan.events.filter((event) => !event.source.staffLayoutSavedAt && event.source.floorPlanChanges?.some((change) => change.assignmentsReconciled === false)).map((event) => event.id)
     : []);
   if (unresolvedRefresh.size) {
     proposal.reservations = [...proposal.reservations.filter((row) => !unresolvedRefresh.has(row.floorPlanEventId)),
@@ -1000,7 +1052,14 @@ export async function maintainTwoWeekFloorPlanHorizon(
         date,
         "fill-missing",
         storage,
+        undefined,
+        undefined,
+        true,
       );
+      if (generated.generationSkipped) {
+        results.push({ date, status: "skipped", eventCount: generated.plan.events.length, planStatus: generated.plan.status, warnings: generated.warnings });
+        continue;
+      }
       const validated = await validateAndSaveFloorPlan(date, storage);
       const warnings = [...new Set([...generated.warnings, ...validated.warnings])];
       results.push({
@@ -1047,6 +1106,11 @@ export async function ensureConfirmedContractFloorPlanWindow(
         storage.get(date),
         reconciledPlan(date, storage),
       ]);
+      if (await savedStaffLayoutAt(saved, storage)) {
+        results.push({ date, status: "skipped", eventCount: current.events.length, planStatus: current.status,
+          message: "Saved Admin floor-plan edits were retained; seating generation requires an explicit Admin action." });
+        continue;
+      }
       const hasConfirmedEvent = (plan: FloorPlanDocument | null) =>
         Boolean(
           plan?.events.some((event) =>
@@ -1114,10 +1178,13 @@ export async function ensureConfirmedContractFloorPlanWindow(
         date,
         "fill-missing",
         storage,
+        undefined,
+        undefined,
+        true,
       );
       results.push({
         date,
-        status: "generated",
+        status: generated.generationSkipped ? "skipped" : "generated",
         eventCount: generated.plan.events.length,
         planStatus: generated.plan.status,
       });
@@ -1410,14 +1477,14 @@ export async function saveFloorPlanEdits(
   const plan = savedEventsNeeded.length
     ? { ...reconciled, events: [...reconciled.events, ...savedEventsNeeded] }
     : reconciled;
+  const staffLayoutSavedAt = new Date().toISOString();
   const events = plan.events.map((event) => {
     const candidate = requestedEvents
       .map(asRecord)
       .find((row) => sourceValue(row, "id") === event.id);
     const color = sourceValue(candidate ?? null, "color");
-    return color && isHexColor(color)
-      ? { ...event, color: color.toUpperCase() }
-      : event;
+    return { ...event, ...(color && isHexColor(color) ? { color: color.toUpperCase() } : {}),
+      source: { ...event.source, staffLayoutSavedAt } };
   });
   if (
     events.filter((event) => !isDecemberOwnerHoldFloorPlanEvent(event, date)).some((event, index, visibleEvents) =>
@@ -1550,7 +1617,7 @@ export async function approveFloorPlan(
 
 /** Replace only affected automatic seating, and keep the prior layout if no complete replacement fits. */
 function reconcileContractAssignments(saved: FloorPlanDocument | null, plan: FloorPlanDocument, selectedEventId?: string): FloorPlanDocument {
-  if (!saved || ["Completed", "Archived"].includes(plan.status)) return plan;
+  if (!saved || ["Completed", "Archived"].includes(plan.status) || plan.events.some((event) => event.source.staffLayoutSavedAt)) return plan;
   const conflictedEvents = new Set(detectFloorPlanConflicts(plan).flatMap((conflict) => conflict.eventIds));
   const pending = plan.events.flatMap((event) => {
     const previous = saved.events.find((candidate) => candidate.id === event.id);

@@ -60,4 +60,17 @@ describe("itinerary save-in-flight editing lock", () => {
     expect(html).toContain("Itinerary quantity only · Contract: 20 · Untimed");
     expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Reset to source<\/button>/);
   });
+
+  it("retains a saved golf row after a source replacement and makes the difference explicit", () => {
+    const golf = { ...base, entertainment: [{ name: "Mini Golf - new contract row", quantity: "50", time: "", duration: "" }] };
+    const html = render(golf, { ...emptyAdminState(), itineraryEditsByEvent: { 123: { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: {}, miniGolfQuantityOverrides: [{ index: 0, name: "Mini Golf", quantity: "35" }], miniGolfSourceSignature: JSON.stringify([{ name: "Mini Golf", quantity: "20" }]) } } });
+    expect(html).toMatch(/<input[^>]*aria-label="Activity 1"[^>]*value="Mini Golf"/);
+    expect(html).toMatch(/<input[^>]*aria-label="Quantity 1"[^>]*value="35"/);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Needs review: source Mini Golf rows or quantities changed");
+    expect(html).toContain("retained, not reassigned to new source rows");
+    expect(html).toContain("Saved Admin quantity · Source changed · Untimed");
+    expect(html).not.toContain("Contract: 50");
+    expect(html).toContain("Saved Admin edits stay in place until you edit them again or choose Reset to source");
+  });
 });
