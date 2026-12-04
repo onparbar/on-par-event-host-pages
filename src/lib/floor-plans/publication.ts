@@ -28,9 +28,10 @@ export async function loadFloorPlanPublicationWindow(
   requestedDate?: string | null,
 ) {
   const dates = floorPlanPublicationDates(startDate, requestedDate);
-  const plans = await Promise.all(
-    dates.map((date) => storage.get(date).catch(() => null)),
-  );
+  const plans: (FloorPlanDocument | null)[] = [];
+  for (let offset = 0; offset < dates.length; offset += 4) {
+    plans.push(...await Promise.all(dates.slice(offset, offset + 4).map((date) => storage.get(date).catch(() => null))));
+  }
   return plans
     .filter(
       (plan): plan is FloorPlanDocument => Boolean(plan?.events.length),

@@ -164,6 +164,8 @@ export type FloorPlanRevision = {
   newValue: FloorPlanDocument;
 };
 
+export type FloorPlanRevisionSummary = Omit<FloorPlanRevision, "previousValue" | "newValue">;
+
 export type FloorPlanValidationStatus =
   | "Passed"
   | "Warning"
@@ -220,6 +222,7 @@ export type FloorPlanDayPayload = {
   entertainmentConflicts: EntertainmentConflict[];
   validation: FloorPlanValidationItem[];
   revisions: FloorPlanRevision[];
+  revisionSummaries?: FloorPlanRevisionSummary[];
   persistence: "database" | "memory";
   sourceMode: "live" | "mock";
   warnings: string[];

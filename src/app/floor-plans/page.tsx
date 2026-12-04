@@ -1,11 +1,7 @@
 import { loadAdminState } from "@/lib/admin-state";
-import { isPreviewReviewOnly } from "@/lib/operations/preview-review";
 import { todayInEntertainmentTimeZone } from "@/lib/entertainment/time";
 import { floorPlans, floorPlanSpecialPages } from "@/lib/events";
-import {
-  ensureConfirmedContractFloorPlanWindow,
-  loadLiveFloorPlanPublicationWindow,
-} from "@/lib/floor-plans/service";
+import { loadLiveFloorPlanPublicationWindow } from "@/lib/floor-plans/service";
 import { getFloorPlanStorage } from "@/lib/floor-plans/storage";
 import { staffFloorPlanDocument, staffFloorPlanPayload } from "@/lib/floor-plans/staff-publication";
 import { floorPlanPublicationDates } from "@/lib/floor-plans/publication";
@@ -28,7 +24,6 @@ export default async function FloorPlansPage({ searchParams }: { searchParams: P
   const params = await searchParams;
   const requestedDate = typeof params.date === "string" ? params.date : null;
   const storage = getFloorPlanStorage();
-  if (!isPreviewReviewOnly()) await ensureConfirmedContractFloorPlanWindow(today, storage);
   const [adminState, publications] = await Promise.all([
     loadAdminState(),
     loadLiveFloorPlanPublicationWindow(today, storage, requestedDate, undefined, planningMonth),

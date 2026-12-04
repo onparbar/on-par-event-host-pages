@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MemoryFloorPlanStorage } from "../storage";
 import {
   loadFloorPlanPublicationWindow,
@@ -52,6 +52,26 @@ function plan(
 }
 
 describe("floor-plan publication window", () => {
+  it("bounds each Admin overview to four outstanding reads even across simultaneous users", async () => {
+    const storage = new MemoryFloorPlanStorage();
+    await storage.save(plan("2026-08-05"), "Saved pending plan.");
+    const savedGet = storage.get.bind(storage);
+    let active = 0, peak = 0;
+    const read = vi.spyOn(storage, "get").mockImplementation(async (date) => {
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      active--;
+      return savedGet(date);
+    });
+    const save = vi.spyOn(storage, "save");
+    const users = await Promise.all(Array.from({ length: 10 }, () => loadFloorPlanPublicationWindow("2026-08-04", storage)));
+    expect(peak).toBeLessThanOrEqual(40);
+    expect(peak).toBeGreaterThan(4);
+    expect(read).toHaveBeenCalledTimes(150);
+    expect(users.every((entries) => entries.length === 1 && entries[0].eventDate === "2026-08-05")).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("includes all December planning dates without extending the ordinary upcoming window", () => {
     const dates = floorPlanPublicationDates("2026-10-27", null, "2026-12");
     expect(dates.filter((date) => date.startsWith("2026-12-"))).toHaveLength(31);

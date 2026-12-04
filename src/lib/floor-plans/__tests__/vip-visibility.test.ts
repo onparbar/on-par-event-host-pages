@@ -95,7 +95,9 @@ describe("pre-arrival On Par Bookings floor-plan visibility", () => {
     expect(publications[0].plan.reservations).toHaveLength(1);
     expect(fetchRange.mock.calls).toEqual([["2026-10-26", "2026-11-09"], [DATE, DATE]]);
     expect(await storage.get(DATE)).toBeNull();
-    expect(sourceRead).toHaveBeenCalledTimes(1);
+    expect(sourceRead.mock.calls).toEqual([
+      [{ startDate: "2026-10-26", endDate: "2026-11-09" }], [{ startDate: DATE, endDate: DATE }],
+    ]);
   });
 
   it("keeps colliding legacy hashes as distinct canonical floor events and refuses ambiguous saved identity reuse", async () => {

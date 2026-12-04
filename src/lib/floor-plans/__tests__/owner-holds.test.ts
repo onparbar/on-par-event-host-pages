@@ -230,11 +230,11 @@ describe("December internal VIP hold floor-plan policy", () => {
     expect((await storage.get(DATE))?.reservations).toContainEqual(saved.reservations[0]);
   });
 
-  it("sanitizes the publication fallback when the detailed day cannot be read", async () => {
+  it("sanitizes the publication fallback when the detailed source cannot be decoded", async () => {
     sources(); const storage = new MemoryFloorPlanStorage(); const plan = document(); plan.reservations[0].source = "manual";
     await storage.save(plan, "Seed saved draft.");
-    const get = storage.get.bind(storage); let reads = 0;
-    vi.spyOn(storage, "get").mockImplementation(async (date) => { if (date === DATE && ++reads > 1) throw new Error("Detailed read unavailable"); return get(date); });
+    const eventPlans = createMemoryEventPlanStorage(); setEventPlanStorageForTests(eventPlans);
+    vi.spyOn(eventPlans, "plansForWindow").mockResolvedValue([{ eventDate: DATE, active: true, sourceSnapshot: null }] as unknown as Awaited<ReturnType<typeof eventPlans.plansForWindow>>);
     const publications = await loadLiveFloorPlanPublicationWindow(DATE, storage, DATE, { configured: false, fetchRange: vi.fn() });
     expect(publications).toHaveLength(1);
     expect(publications[0].payload).toBeNull();

@@ -1200,7 +1200,7 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
                 <section><h3>Verification checklist</h3><div className="floor-plan-validation-list">{activeEventValidation.map((entry) => <div className={`is-${entry.status.toLowerCase().replace(" ", "-")}`} key={`${entry.code}:${entry.eventId}`}><span>{entry.status}</span><p><strong>{entry.label}</strong>{entry.message}</p></div>)}</div></section>
               </div>
             ) : <p className="floor-plan-empty-copy">Select an event to review BEO details and validation.</p>}
-            {payload.revisions.length ? <details className="floor-plan-history"><summary>Revision history ({payload.revisions.length})</summary>{payload.revisions.slice(0, 12).map((revision) => <div key={revision.id}><strong>Version {revision.version}</strong><span>{new Date(revision.changedAt).toLocaleString()}</span><p>{revision.description}</p></div>)}</details> : null}
+            {(payload.revisionSummaries ?? payload.revisions).length ? <details className="floor-plan-history"><summary>Revision history ({(payload.revisionSummaries ?? payload.revisions).length})</summary>{(payload.revisionSummaries ?? payload.revisions).slice(0, 12).map((revision) => <div key={revision.id}><strong>Version {revision.version}</strong><span>{new Date(revision.changedAt).toLocaleString()}</span><p>{revision.description}</p></div>)}</details> : null}
           </aside>
         </div>
       ) : (

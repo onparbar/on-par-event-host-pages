@@ -8,6 +8,9 @@ const {
   hasAdminSession,
   refreshFloorPlanEvent,
   refreshFloorPlanSources,
+  getFloorPlanStorage,
+  revisionSummaries,
+  revisions,
 } = vi.hoisted(() => ({
   cookies: vi.fn(),
   generateFloorPlan: vi.fn(),
@@ -16,10 +19,14 @@ const {
   hasAdminSession: vi.fn(),
   refreshFloorPlanEvent: vi.fn(),
   refreshFloorPlanSources: vi.fn(),
+  getFloorPlanStorage: vi.fn(),
+  revisionSummaries: vi.fn(),
+  revisions: vi.fn(),
 }));
 
 vi.mock("next/headers", () => ({ cookies }));
 vi.mock("@/lib/admin-auth", () => ({ hasAdminSession }));
+vi.mock("@/lib/floor-plans/storage", () => ({ getFloorPlanStorage }));
 vi.mock("@/lib/floor-plans/service", () => ({
   approveFloorPlan,
   generateFloorPlan,
@@ -37,6 +44,8 @@ describe("floor-plan live-sync route", () => {
     vi.clearAllMocks();
     vi.stubEnv("NODE_ENV", "production");
     cookies.mockResolvedValue({ get: vi.fn() });
+    getFloorPlanStorage.mockReturnValue({ revisionSummaries, revisions });
+    revisionSummaries.mockResolvedValue([]);
     refreshFloorPlanSources.mockResolvedValue({
       date: "2026-08-06",
       plan: { eventDate: "2026-08-06", events: [], reservations: [], status: "Conflict" },
@@ -148,6 +157,48 @@ describe("floor-plan live-sync route", () => {
 
     expect(response.status).toBe(401);
     expect(getFloorPlanDay).not.toHaveBeenCalled();
+    expect(getFloorPlanStorage).not.toHaveBeenCalled();
+    expect(revisionSummaries).not.toHaveBeenCalled();
+  });
+
+  it("returns lightweight revision metadata on an authenticated read without requesting full history or write projections", async () => {
+    hasAdminSession.mockReturnValue(true);
+    const storage = getFloorPlanStorage(); getFloorPlanStorage.mockClear();
+    getFloorPlanDay.mockResolvedValueOnce({ plan: { id: "synthetic-plan" }, revisions: [], warnings: [] });
+    const summary = { id: "revision-1", floorPlanId: "synthetic-plan", version: 4, changedAt: "2026-08-06T15:00:00Z", changedBy: "synthetic-admin", description: "Saved floor-plan edits." };
+    revisionSummaries.mockResolvedValueOnce([summary]);
+    const response = await GET(new Request("https://example.test/api/floor-plans?date=2026-08-06"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(getFloorPlanStorage).toHaveBeenCalledOnce();
+    expect(getFloorPlanDay).toHaveBeenCalledExactlyOnceWith("2026-08-06", storage, { readOnly: true, includeRevisions: false });
+    expect(revisionSummaries).toHaveBeenCalledExactlyOnceWith("synthetic-plan");
+    expect(revisions).not.toHaveBeenCalled();
+    const body = await response.json();
+    expect(body.revisions).toEqual([]);
+    expect(body.revisionSummaries).toEqual([summary]);
+    expect(JSON.stringify(body)).not.toMatch(/previousValue|newValue/);
+  });
+
+  it("keeps the saved plan readable if optional audit metadata is unavailable", async () => {
+    hasAdminSession.mockReturnValue(true);
+    getFloorPlanDay.mockResolvedValueOnce({ plan: { id: "synthetic-plan" }, revisions: [] });
+    revisionSummaries.mockRejectedValueOnce(new Error("Synthetic audit metadata unavailable"));
+    const response = await GET(new Request("https://example.test/api/floor-plans?date=2026-08-06"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ plan: { id: "synthetic-plan" }, revisions: [], revisionSummaries: [] });
+    expect(revisions).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to full snapshots when a custom storage has no metadata method", async () => {
+    hasAdminSession.mockReturnValue(true);
+    getFloorPlanStorage.mockReturnValueOnce({ revisions });
+    getFloorPlanDay.mockResolvedValueOnce({ plan: { id: "synthetic-plan" }, revisions: [] });
+    const response = await GET(new Request("https://example.test/api/floor-plans?date=2026-08-06"));
+    expect(response.status).toBe(200);
+    expect(revisionSummaries).not.toHaveBeenCalled();
+    expect(revisions).not.toHaveBeenCalled();
+    expect(await response.json()).toEqual({ plan: { id: "synthetic-plan" }, revisions: [] });
   });
 
   it("rejects cross-origin floor-plan mutations", async () => {

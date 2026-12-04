@@ -30,31 +30,42 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
   const scope = ready && selectedEvent && WORKSPACE_PATHS.has(pathname) && (pathname !== "/floor-plans" || requestedEventId) ? `${selectedEvent.eventId}|${selectedEvent.date}` : null;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  const visitRef = useRef({ scope });
+  if (visitRef.current.scope !== scope) visitRef.current = { scope };
+  const visit = visitRef.current;
   const [snapshot, setSnapshot] = useState<{ scope: string; payload: WorkspacePayload } | null>(null);
   const [state, setState] = useState<WorkspaceContextValue["state"]>("loading");
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => new Date());
-  const actionInFlight = useRef<string | null>(null);
+  const actionInFlight = useRef<{ visit: typeof visit } | null>(null);
+  const refreshInFlight = useRef<{ scope: string; controller: AbortController } | null>(null);
   const requestSequence = useRef(0);
   const payload = snapshot?.scope === scope ? snapshot.payload : null;
   const endpoint = scope && selectedEvent ? `/api/events/${encodeURIComponent(selectedEvent.eventId)}/workspace?date=${encodeURIComponent(selectedEvent.date)}` : null;
 
   const refresh = useCallback(async () => {
-    if (!endpoint || !scope || actionInFlight.current === scope || !navigator.onLine) return;
+    if (!endpoint || !scope || visitRef.current !== visit || actionInFlight.current?.visit === visit || !navigator.onLine || document.visibilityState !== "visible" || refreshInFlight.current?.scope === scope) return;
+    refreshInFlight.current?.controller.abort();
+    const controller = new AbortController();
+    refreshInFlight.current = { scope, controller };
     const sequence = ++requestSequence.current;
     try {
-      const response = await fetch(endpoint, { cache: "no-store" });
+      const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
       const body = await response.json();
-      if (scopeRef.current !== scope || sequence !== requestSequence.current) return;
+      if (controller.signal.aborted || visitRef.current !== visit || scopeRef.current !== scope || sequence !== requestSequence.current) return;
       if (!response.ok) throw new Error(body.error || "Unable to load saved event progress.");
       setSnapshot({ scope, payload: body }); setState("saved"); setError((current) => current.startsWith("Another staff") ? current : "");
     } catch (cause) {
-      if (scopeRef.current === scope && sequence === requestSequence.current) { setError(cause instanceof Error ? cause.message : "Event progress is unavailable."); setState("error"); }
+      if (!controller.signal.aborted && visitRef.current === visit && scopeRef.current === scope && sequence === requestSequence.current) { setError(cause instanceof Error ? cause.message : "Event progress is unavailable."); setState("error"); }
+    } finally {
+      if (refreshInFlight.current?.controller === controller) refreshInFlight.current = null;
     }
-  }, [endpoint, scope]);
+  }, [endpoint, scope, visit]);
 
   useEffect(() => {
-    setState("loading"); setError(""); void refresh();
+    setState("loading"); setError("");
+    if (!scope) return;
+    void refresh();
     const onRefresh = () => { if (document.visibilityState === "visible") void refresh(); };
     const timer = window.setInterval(onRefresh, 15_000);
     const clock = window.setInterval(() => setNow(new Date()), 1_000);
@@ -64,24 +75,30 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
     window.addEventListener("event-host:checklist-updated", onChecklist);
     window.addEventListener("focus", onRefresh); window.addEventListener("online", onRefresh);
     document.addEventListener("visibilitychange", onRefresh);
-    return () => { entertainment?.close(); window.clearInterval(timer); window.clearInterval(clock); window.removeEventListener("event-host:checklist-updated", onChecklist); window.removeEventListener("focus", onRefresh); window.removeEventListener("online", onRefresh); document.removeEventListener("visibilitychange", onRefresh); };
-  }, [refresh]);
+    return () => {
+      if (refreshInFlight.current?.scope === scope) { refreshInFlight.current.controller.abort(); refreshInFlight.current = null; }
+      entertainment?.close(); window.clearInterval(timer); window.clearInterval(clock); window.removeEventListener("event-host:checklist-updated", onChecklist); window.removeEventListener("focus", onRefresh); window.removeEventListener("online", onRefresh); document.removeEventListener("visibilitychange", onRefresh);
+    };
+  }, [refresh, scope]);
 
   const act = useCallback(async (action: Omit<WorkspaceAction, "expectedUpdatedAt" | "expectedSourceFingerprint" | "employeeName">) => {
-    if (!endpoint || !scope || !payload || actionInFlight.current === scope) return;
+    if (!endpoint || !scope || !payload || visitRef.current !== visit || actionInFlight.current?.visit === visit) return;
     if (!staffName.trim()) { setError("Select your staff name before recording an action."); return; }
-    actionInFlight.current = scope; ++requestSequence.current; setState("saving"); setError("");
+    const pendingAction = { visit };
+    actionInFlight.current = pendingAction; ++requestSequence.current;
+    refreshInFlight.current?.controller.abort(); refreshInFlight.current = null;
+    setState("saving"); setError("");
     try {
       const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...action, employeeName: staffName, expectedUpdatedAt: payload.record?.updatedAt ?? null, expectedSourceFingerprint: payload.sourceFingerprint }) });
       const body = await response.json();
-      if (scopeRef.current !== scope) return;
+      if (visitRef.current !== visit || actionInFlight.current !== pendingAction) return;
       if (!response.ok) throw new Error(response.status === 409 ? "Another staff member saved an update. Progress has been refreshed; check it and try your action again." : body.error || "Unable to save this action.");
       setSnapshot({ scope, payload: body }); setState("saved");
       window.dispatchEvent(new CustomEvent("event-host:workspace-updated", { detail: { eventId: body.event.id, record: body.record } }));
     } catch (cause) {
-      if (scopeRef.current === scope) { setState("error"); setError(cause instanceof Error ? cause.message : "Unable to save this action."); }
-    } finally { if (actionInFlight.current === scope) actionInFlight.current = null; }
-  }, [endpoint, scope, payload, staffName]);
+      if (visitRef.current === visit && actionInFlight.current === pendingAction) { setState("error"); setError(cause instanceof Error ? cause.message : "Unable to save this action."); }
+    } finally { if (actionInFlight.current === pendingAction) actionInFlight.current = null; }
+  }, [endpoint, scope, payload, staffName, visit]);
 
   // Reload stale revisions without silently replaying a staff action.
   useEffect(() => { if (state === "error" && error.startsWith("Another staff")) void refresh(); }, [state, error, refresh]);
@@ -170,15 +187,21 @@ export function EventWorkspaceRequests() {
   useEffect(() => {
     if (!id || !kitchenId) return;
     let active = true;
+    let controller: AbortController | null = null;
     setError("");
-    const load = async () => { const sequence = ++historySequence.current; try {
-      const response = await fetch(`/api/kitchen/events/${encodeURIComponent(kitchenId)}/food-delivery`, { cache: "no-store" });
-      const body = await response.json(); if (!active || sequence !== historySequence.current) return;
+    const load = async () => {
+      if (!active || controller || !navigator.onLine || document.visibilityState !== "visible") return;
+      const requestController = new AbortController(); controller = requestController;
+      const sequence = ++historySequence.current; try {
+      const response = await fetch(`/api/kitchen/events/${encodeURIComponent(kitchenId)}/food-delivery`, { cache: "no-store", signal: requestController.signal });
+      const body = await response.json(); if (!active || requestController.signal.aborted || sequence !== historySequence.current) return;
       if (!response.ok) throw new Error(body.error || "Request history unavailable.");
       setHistory({ eventId: id, deliveries: body.deliveries }); setError("");
-    } catch (cause) { if (active && sequence === historySequence.current) setError(cause instanceof Error ? cause.message : "Request history unavailable."); } };
+    } catch (cause) { if (active && !requestController.signal.aborted && sequence === historySequence.current) setError(cause instanceof Error ? cause.message : "Request history unavailable."); }
+    finally { if (controller === requestController) controller = null; } };
     void load(); const timer = window.setInterval(() => void load(), 15_000);
-    return () => { active = false; window.clearInterval(timer); };
+    window.addEventListener("focus", load); window.addEventListener("online", load); document.addEventListener("visibilitychange", load);
+    return () => { active = false; controller?.abort(); window.clearInterval(timer); window.removeEventListener("focus", load); window.removeEventListener("online", load); document.removeEventListener("visibilitychange", load); };
   }, [id, kitchenId]);
   if (!workspace?.payload) return null;
   return <FoodRequestsDisclosure foodCount={workspace.payload.event.food.length} deliveries={history && history.eventId === id ? history.deliveries : null} error={error}><ul>{workspace.payload.event.food.map((item) => <li key={item}>{item}</li>)}</ul><p>Opening this tab does not order the included food. VIP booked food awaits explicit customer arrival confirmation.</p>

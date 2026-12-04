@@ -27,11 +27,10 @@ export default async function AdminFloorPlansPage({
 
   const today = todayInEntertainmentTimeZone();
   const requestedDate = (await searchParams).date ?? "";
-  const publicationPlans = await loadFloorPlanPublicationWindow(today);
   const initialDate = isValidEntertainmentDate(requestedDate)
     ? requestedDate
     : nearestFloorPlanDate(
-        publicationPlans,
+        await loadFloorPlanPublicationWindow(today),
         today,
         floorPlans.find((plan) => plan.date >= today)?.date ?? today,
       );

@@ -4,6 +4,7 @@ import { decodeFloorPlanReservationState, encodeFloorPlanReservationState } from
 import type {
   FloorPlanDocument,
   FloorPlanRevision,
+  FloorPlanRevisionSummary,
 } from "./types";
 
 const DEFAULT_SUPABASE_URL = "https://tmnstuthbllnoqgepotn.supabase.co";
@@ -21,6 +22,8 @@ export interface FloorPlanStorage {
     description: string,
   ): Promise<FloorPlanDocument>;
   revisions(planId: string): Promise<FloorPlanRevision[]>;
+  lastStaffLayoutSave?(planId: string): Promise<string | null>;
+  revisionSummaries?(planId: string): Promise<FloorPlanRevisionSummary[]>;
 }
 
 /** Bind every read/write in a reviewed action to the version the tablet saw. */
@@ -40,6 +43,8 @@ export function floorPlanStorageAtVersion(storage: FloorPlanStorage, expectedVer
       return saved;
     },
     revisions: (planId) => storage.revisions(planId),
+    ...(storage.lastStaffLayoutSave ? { lastStaffLayoutSave: (planId: string) => storage.lastStaffLayoutSave!(planId) } : {}),
+    ...(storage.revisionSummaries ? { revisionSummaries: (planId: string) => storage.revisionSummaries!(planId) } : {}),
   };
 }
 
@@ -61,17 +66,18 @@ export class SupabaseFloorPlanStorage implements FloorPlanStorage {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  private async rpc<T>(name: string, body: Record<string, unknown>) {
+  private async request<T>(path: string, init: RequestInit) {
     const secret = getSupabaseSecret(this.env);
     if (!secret) throw new Error("Floor-plan database access is not configured.");
     const baseUrl = (this.env.SUPABASE_URL?.trim() || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
     const headers = new Headers({ apikey: secret, "content-type": "application/json" });
     if (isJwt(secret)) headers.set("authorization", `Bearer ${secret}`);
-    const response = await this.fetchImpl(`${baseUrl}/rest/v1/rpc/${name}`, {
-      method: "POST",
+    const readOnly = init.method === "GET" || path === "rpc/event_host_floor_plan_document" || path === "rpc/event_host_floor_plan_revisions";
+    const response = await this.fetchImpl(`${baseUrl}/rest/v1/${path}`, {
+      ...init,
       headers,
-      body: JSON.stringify(body),
       cache: "no-store",
+      ...(readOnly ? { signal: AbortSignal.timeout(10000) } : {}),
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null) as { code?: string } | null;
@@ -80,6 +86,10 @@ export class SupabaseFloorPlanStorage implements FloorPlanStorage {
       throw new Error(`Floor-plan database request failed (${response.status}).`);
     }
     return response.json() as Promise<T>;
+  }
+
+  private rpc<T>(name: string, body: Record<string, unknown>) {
+    return this.request<T>(`rpc/${name}`, { method: "POST", body: JSON.stringify(body) });
   }
 
   async get(date: string) {
@@ -106,6 +116,24 @@ export class SupabaseFloorPlanStorage implements FloorPlanStorage {
       previousValue: revision.previousValue ? decodeFloorPlanReservationState(revision.previousValue) : null,
       newValue: decodeFloorPlanReservationState(revision.newValue),
     }));
+  }
+
+  async lastStaffLayoutSave(planId: string) {
+    const query = new URLSearchParams({
+      select: "changed_at", floor_plan_id: `eq.${planId}`,
+      description: "like.Saved floor-plan edits.%", order: "version.desc", limit: "1",
+    });
+    const rows = await this.request<{ changed_at: string }[]>(`event_host_floor_plan_revisions?${query}`, { method: "GET" });
+    if (!Array.isArray(rows) || rows.length > 1 || rows.some((row) => !row || typeof row.changed_at !== "string" || !Number.isFinite(Date.parse(row.changed_at)))) {
+      throw new Error("Saved floor-plan layout metadata could not be verified.");
+    }
+    return rows[0]?.changed_at ?? null;
+  }
+
+  async revisionSummaries(planId: string): Promise<FloorPlanRevisionSummary[]> {
+    const query = new URLSearchParams({ select: "id,floor_plan_id,version,changed_at,changed_by,description", floor_plan_id: `eq.${planId}`, order: "version.desc" });
+    const rows = await this.request<{ id: string; floor_plan_id: string; version: number; changed_at: string; changed_by: string; description: string }[]>(`event_host_floor_plan_revisions?${query}`, { method: "GET" });
+    return rows.map((row) => ({ id: row.id, floorPlanId: row.floor_plan_id, version: row.version, changedAt: row.changed_at, changedBy: row.changed_by, description: row.description }));
   }
 }
 
@@ -146,6 +174,14 @@ export class MemoryFloorPlanStorage implements FloorPlanStorage {
 
   async revisions(planId: string) {
     return clone(this.history.get(planId) ?? []);
+  }
+
+  async lastStaffLayoutSave(planId: string) {
+    return this.history.get(planId)?.find((revision) => revision.description.startsWith("Saved floor-plan edits."))?.changedAt ?? null;
+  }
+
+  async revisionSummaries(planId: string): Promise<FloorPlanRevisionSummary[]> {
+    return clone((this.history.get(planId) ?? []).map(({ previousValue: _previous, newValue: _next, ...summary }) => summary));
   }
 }
 

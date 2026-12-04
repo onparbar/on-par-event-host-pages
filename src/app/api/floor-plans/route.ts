@@ -17,6 +17,7 @@ import {
 import { staffFloorPlanPayload } from "@/lib/floor-plans/staff-publication";
 import type { FloorPlanGenerationMode } from "@/lib/floor-plans/types";
 import { StaleSaveError } from "@/lib/stale-save";
+import { getFloorPlanStorage } from "@/lib/floor-plans/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -42,7 +43,10 @@ export async function GET(request: Request) {
   if (!hasAdminSession(await cookies())) return unauthorized();
   const date = new URL(request.url).searchParams.get("date") ?? "";
   try {
-    return NextResponse.json(await getFloorPlanDay(date), { headers: { "Cache-Control": "private, no-store" } });
+    const storage = getFloorPlanStorage();
+    const payload = await getFloorPlanDay(date, storage, { readOnly: true, includeRevisions: false });
+    const revisionSummaries = await storage.revisionSummaries?.(payload.plan.id).catch(() => []);
+    return NextResponse.json({ ...payload, ...(revisionSummaries ? { revisionSummaries } : {}) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return safeError(error);
   }

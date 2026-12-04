@@ -20,7 +20,7 @@ import {
 } from "@/lib/entertainment/time";
 import { TRIPLESEAT_RECONNECT_WARNING, type EntertainmentReservation, type SourceRefreshResult } from "@/lib/entertainment/types";
 import { buildEventPlan } from "@/lib/event-plans/domain";
-import { getEventPlanStorage } from "@/lib/event-plans/storage";
+import { getEventPlanStorage, type EventPlanStorage, type EventPlanWindow, type StoredEventPlan } from "@/lib/event-plans/storage";
 import { syncEventPlanWindow, syncSingleEventPlan, type EventPlanSyncOptions } from "@/lib/event-plans/sync";
 import type {
   EventPlan,
@@ -80,6 +80,7 @@ import {
   type FloorPlanEvent,
   type FloorPlanGenerationMode,
   type FloorPlanReservation,
+  type FloorPlanRevision,
   type FloorPlanStatus,
   type FloorPlanSourceChange,
 } from "./types";
@@ -215,10 +216,10 @@ function vipEventPlan(reservation: VipPrepReservation): EventPlan {
   };
 }
 
-type FloorPlanReadOptions = { vipPrepClient?: Pick<VipPrepClient, "configured" | "fetchRange">; readOnly?: boolean; refreshedTripleseatAt?: string };
+type FloorPlanReadOptions = { vipPrepClient?: Pick<VipPrepClient, "configured" | "fetchRange">; readOnly?: boolean; refreshedTripleseatAt?: string; includeRevisions?: boolean; eventPlanStorage?: Pick<EventPlanStorage, "plansForWindow" | "getSyncState"> };
 
 async function sourceEventsForDate(date: string, options: FloorPlanReadOptions = {}) {
-  const eventPlanStorage = getEventPlanStorage();
+  const eventPlanStorage = options.eventPlanStorage ?? getEventPlanStorage();
   const vipPrepClient = options.vipPrepClient ?? new VipPrepClient();
   let stored: Awaited<ReturnType<typeof eventPlanStorage.plansForWindow>> = [];
   let sourceWindowWasSynchronized = false;
@@ -418,6 +419,7 @@ async function savedStaffLayoutAt(plan: FloorPlanDocument | null, storage: Floor
   if (plan.approvedAt || ["Approved", "Updated After Approval", "Completed", "Archived"].includes(plan.status)) return plan.updatedAt;
   if (plan.reservations.some((row) => isProtectedFloorPlanAssignment(row) || row.customGeometry)) return plan.updatedAt;
   try {
+    if (storage.lastStaffLayoutSave) return await storage.lastStaffLayoutSave(plan.id);
     const revision = (await storage.revisions(plan.id)).find((entry) => entry.description.startsWith("Saved floor-plan edits."));
     return revision?.changedAt ?? null;
   } catch {
@@ -799,7 +801,7 @@ async function floorPlanDay(
     floorPlanConflicts,
     entertainmentConflicts: entertainment.conflicts,
     validation,
-    revisions: await storage.revisions(effectivePlan.id).catch(() => []),
+    revisions: options.includeRevisions === false ? [] : await storage.revisions(effectivePlan.id).catch(() => []),
     persistence: storage.persistence,
     sourceMode: entertainment.sourceMode,
     warnings: [...warnings, ...entertainment.warnings, ...visiblePlan.events.flatMap((event) => (event.source.seatingGenerationIssues ?? []).map((issue) => issue.message))],
@@ -815,6 +817,51 @@ export async function getFloorPlanDay(
   return (await floorPlanDay(date, storage, options)).payload;
 }
 
+function publicationReadStorage(storage: FloorPlanStorage): FloorPlanStorage {
+  const documents = new Map<string, Promise<FloorPlanDocument | null>>();
+  const history = new Map<string, Promise<FloorPlanRevision[]>>();
+  const staffSaves = new Map<string, Promise<string | null>>();
+  async function readOnce<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>) {
+    if (!cache.has(key)) cache.set(key, load());
+    return structuredClone(await cache.get(key)!);
+  }
+  return {
+    persistence: storage.persistence,
+    get: (date) => readOnce(documents, date, () => storage.get(date)),
+    revisions: (id) => readOnce(history, id, () => storage.revisions(id)),
+    ...(storage.lastStaffLayoutSave ? {
+      lastStaffLayoutSave: (id: string) => readOnce(staffSaves, id, () => storage.lastStaffLayoutSave!(id)),
+    } : {}),
+    async save(plan, description) {
+      const saved = await storage.save(plan, description);
+      documents.delete(plan.eventDate); history.delete(plan.id); staffSaves.delete(plan.id);
+      return saved;
+    },
+  };
+}
+
+async function mapPublicationDates<T, R>(values: readonly T[], load: (value: T) => Promise<R>) {
+  const result = new Array<R>(values.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, values.length) }, async () => {
+    while (next < values.length) {
+      const index = next++;
+      result[index] = await load(values[index]);
+    }
+  }));
+  return result;
+}
+
+function publicationSourceRanges(ranges: readonly { from: string; to: string }[]) {
+  const merged: EventPlanWindow[] = [];
+  for (const range of [...ranges].sort((left, right) => left.from.localeCompare(right.from))) {
+    const previous = merged.at(-1);
+    if (previous && range.from <= previous.endDate) previous.endDate = previous.endDate > range.to ? previous.endDate : range.to;
+    else merged.push({ startDate: range.from, endDate: range.to });
+  }
+  return merged;
+}
+
 /** Load the overview plus an exact requested date, including unsaved VIP-only dates. */
 export async function loadLiveFloorPlanPublicationWindow(
   today: string,
@@ -823,24 +870,49 @@ export async function loadLiveFloorPlanPublicationWindow(
   vipPrepClient: Pick<VipPrepClient, "configured" | "fetchRange"> = new VipPrepClient(),
   planningMonth?: string | null,
 ) {
+  storage = publicationReadStorage(storage);
   const dates = floorPlanPublicationDates(today, requestedDate, planningMonth);
   const endDate = addCalendarDays(today, 14);
   const month = planningMonth ? floorPlanPlanningMonthRange(planningMonth) : null;
   const ranges = [{ from: today, to: endDate }, ...(month ? [{ from: month.startDate, to: month.endDate }] : [])];
   if (requestedDate && isValidEntertainmentDate(requestedDate) && !ranges.some((range) => range.from <= requestedDate && range.to >= requestedDate)) ranges.push({ from: requestedDate, to: requestedDate });
-  const [savedPlans, refreshed] = await Promise.all([
-    Promise.all(dates.map((date) => storage.get(date).catch(() => null))),
+  const sources = getEventPlanStorage();
+  const [savedPlans, refreshed, sourceSnapshots, sourceSync] = await Promise.all([
+    mapPublicationDates(dates, (date) => storage.get(date).catch(() => null)),
     vipPrepClient.configured ? Promise.all(ranges.map(async (range) => {
       try { return { ...range, payload: await vipPrepClient.fetchRange(range.from, range.to), error: false }; }
       catch { return { ...range, payload: null, error: true }; }
     })) : [],
+    mapPublicationDates(publicationSourceRanges(ranges), async (range) => {
+      try { return { ...range, rows: await sources.plansForWindow(range), error: false }; }
+      catch { return { ...range, rows: [] as StoredEventPlan[], error: true }; }
+    }),
+    sources.getSyncState().then((state) => ({ state, error: false }), () => ({ state: null, error: true })),
   ]);
   const liveVipDates = new Set(refreshed.flatMap((entry) => entry.payload?.reservations.filter((reservation) => isActiveVipPrepReservation(reservation) && !isDecemberOwnerHoldVip({
     operatingDate: reservation.operatingDate, eventName: reservation.eventName, sourceEventId: vipPrepExternalId(reservation),
     linkedTripleseatEventIds: reservation.linkedTripleseatEventIds, foodCount: reservation.foodPrep.length, extraCount: reservation.extras.length,
   })).map((reservation) => reservation.operatingDate) ?? []));
   const savedByDate = new Map(savedPlans.filter((plan): plan is FloorPlanDocument => Boolean(plan)).map((plan) => [plan.eventDate, plan]));
-  const projectionDates = dates.filter((date) => Boolean(savedByDate.get(date)?.events.length) || liveVipDates.has(date) || date === requestedDate);
+  const sourceDates = new Set(sourceSnapshots.flatMap((entry) => entry.rows.filter((row) => row.active).map((row) => row.eventDate)));
+  const confirmedDates = new Set(dates.filter((date) => {
+    const range = sourceSnapshots.find((entry) => entry.startDate <= date && entry.endDate >= date);
+    const state = range && !range.error && !sourceSync.error ? sourceSync.state : null;
+    return confirmedContractEventPlanSourcesForDate(date, state?.lastSuccessfulSyncAt,
+      state ? { startDate: state.windowStart, endDate: state.windowEnd } : null).length > 0;
+  }));
+  const projectionDates = dates.filter((date) => Boolean(savedByDate.get(date)?.events.length) || liveVipDates.has(date) || sourceDates.has(date) || confirmedDates.has(date) || date === requestedDate);
+  const cachedSources: Pick<EventPlanStorage, "plansForWindow" | "getSyncState"> = {
+    async plansForWindow(window) {
+      const range = sourceSnapshots.find((entry) => entry.startDate <= window.startDate && entry.endDate >= window.endDate);
+      if (!range || range.error) throw new Error("Floor-plan source snapshots are unavailable.");
+      return structuredClone(range.rows.filter((row) => row.eventDate >= window.startDate && row.eventDate <= window.endDate));
+    },
+    async getSyncState() {
+      if (sourceSync.error) throw new Error("Floor-plan source sync state is unavailable.");
+      return structuredClone(sourceSync.state);
+    },
+  };
   const cachedClient: Pick<VipPrepClient, "configured" | "fetchRange"> = {
     configured: vipPrepClient.configured,
     async fetchRange(from, to) {
@@ -850,16 +922,16 @@ export async function loadLiveFloorPlanPublicationWindow(
       return { ...range.payload, from, to, reservations, reservationCount: reservations.length };
     },
   };
-  const publications = await Promise.all(projectionDates.map(async (date) => {
+  const publications = await mapPublicationDates(projectionDates, async (date) => {
     try {
-      const payload = await getFloorPlanDay(date, storage, { vipPrepClient: cachedClient, readOnly: true });
+      const payload = await getFloorPlanDay(date, storage, { vipPrepClient: cachedClient, readOnly: true, includeRevisions: false, eventPlanStorage: cachedSources });
       return payload.plan.events.length ? { plan: payload.plan, payload } : null;
     } catch {
       const saved = savedByDate.get(date);
       const plan = saved ? projectDecemberOwnerHoldFloorPlanVisibility(saved) : null;
       return plan?.events.length ? { plan, payload: null } : null;
     }
-  }));
+  });
   return publications.filter((publication): publication is NonNullable<typeof publication> => publication !== null);
 }
 
