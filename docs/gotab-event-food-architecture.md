@@ -60,6 +60,9 @@ The integration uses a separate open $0 tab for each dispatch batch. A live acce
 
 ## KDS routing
 
+- KDS banner text belongs to the GoTab zone, not the product or tab name. Three distinct configured spots preserve the banner category: `GOTAB_EVENT_FOOD_SPOT_UUID` for initial contract/VIP food (`EVENT FOOD`), `GOTAB_EVENT_SPOT_UUID` for actual add-ons (`EVENT ADD-ON`), and `GOTAB_EVENT_REFILL_SPOT_UUID` for refills (`EVENT REFILL`).
+- The worker selects from the saved request's authoritative source type and source record ID, never preview text. VIP records beginning `addon:` are actual add-ons; other VIP preorder rows are initial food. Corrections/cancellations retain their existing route and handling.
+- All three zones must retain equivalent menu access, operating schedules and effective station routing. Do not globally rename the existing add-on zone or replay already-sent tickets. Mock payload checks do not replace physical KDS confirmation.
 - Expo receives full event context.
 - Each food product maps to exactly one prep station: Fryer, Grill, Cold Prep, or Expo fallback.
 - The dedicated Event Food spot is responsible for routing into the Event Kitchen station group.

@@ -26,6 +26,7 @@ const mapping: EventFoodProductMapping = {
 const env = {
   GOTAB_API_ACCESS_ID: "synthetic-id", GOTAB_API_ACCESS_SECRET: "synthetic-secret",
   GOTAB_LOCATION_UUID: "synthetic-location", GOTAB_EVENT_SPOT_UUID: "synthetic-spot",
+  GOTAB_EVENT_FOOD_SPOT_UUID: "synthetic-food-spot", GOTAB_EVENT_REFILL_SPOT_UUID: "synthetic-refill-spot",
   GOTAB_EVENT_CUSTOMER_PHONE: "+12025550141", GOTAB_WEBHOOK_SECRET: "synthetic-webhook",
   EVENT_KDS_ENABLED: "true", EVENT_KDS_DRY_RUN: "false", EVENT_KDS_DEFAULT_PREP_LEAD_MINUTES: "60", EVENT_HOST_REVIEW_ONLY: "false",
 };

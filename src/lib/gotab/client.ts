@@ -429,6 +429,7 @@ export class GoTabClient {
     serverName?: string | null;
     selectedPanSize?: "1/3" | "1/2" | null;
     sourceType?: "EVENT_HOST_ADDON" | "REFILL" | "VIP_ADDON" | "TRIPLESEAT_CONTRACT" | "CORRECTION" | "CANCELLATION";
+    sourceRecordId?: string;
   }): Promise<GoTabEventFoodTabResult> {
     if (
       !input.externalId.trim() ||
@@ -440,6 +441,18 @@ export class GoTabClient {
     }
     if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) {
       throw new GoTabApiError("response", "The Event Food quantity is invalid.");
+    }
+    if (input.sourceType === "VIP_ADDON" && !input.sourceRecordId?.trim()) {
+      throw new GoTabApiError("response", "The VIP food source could not be verified. No order was sent.");
+    }
+    const spotUuid = input.sourceType === "REFILL"
+      ? this.configuration.eventRefillSpotUuid
+      : input.sourceType === "TRIPLESEAT_CONTRACT" ||
+          (input.sourceType === "VIP_ADDON" && !input.sourceRecordId!.startsWith("addon:"))
+        ? this.configuration.eventFoodSpotUuid
+        : this.configuration.eventSpotUuid;
+    if (!spotUuid?.trim()) {
+      throw new GoTabApiError("response", "The Event Food banner route is not configured. No order was sent.");
     }
     const employeeId = input.serverName?.trim()
       ? await this.resolveEventFoodEmployeeId(input.serverName)
@@ -453,7 +466,7 @@ export class GoTabClient {
     const payload = {
       externalId: input.externalId,
       openTab: true,
-      spotUuid: this.configuration.eventSpotUuid,
+      spotUuid,
       phoneNumber: this.configuration.eventCustomerPhone,
       name: input.ticketName.slice(0, 80),
       ...(employeeId ? { employeeId } : {}),

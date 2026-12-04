@@ -14,6 +14,8 @@ const configured = {
   GOTAB_API_ACCESS_SECRET: "secret",
   GOTAB_LOCATION_UUID: "location",
   GOTAB_EVENT_SPOT_UUID: "spot",
+  GOTAB_EVENT_FOOD_SPOT_UUID: "food-spot",
+  GOTAB_EVENT_REFILL_SPOT_UUID: "refill-spot",
   GOTAB_EVENT_CUSTOMER_PHONE: "+19377056024",
   GOTAB_WEBHOOK_SECRET: "webhook",
   EVENT_KDS_ENABLED: "false",
@@ -46,5 +48,23 @@ describe("GoTab server configuration", () => {
       EVENT_KDS_ENABLED: "true",
       EVENT_KDS_DRY_RUN: "false",
     }).dispatchAllowed).toBe(true);
+  });
+
+  it.each(["GOTAB_EVENT_FOOD_SPOT_UUID", "GOTAB_EVENT_REFILL_SPOT_UUID"])("blocks incomplete banner routes when %s is missing", (name) => {
+    const env = { ...configured, EVENT_KDS_ENABLED: "true", EVENT_KDS_DRY_RUN: "false", [name]: "" };
+    expect(getGoTabConfigurationStatus(env)).toMatchObject({ configured: false, dispatchAllowed: false });
+    expect(getGoTabConfigurationStatus(env).missingEnvironmentVariables).toContain(name);
+    expect(() => requireGoTabConfiguration(env)).toThrow(`Missing ${name}`);
+  });
+
+  it.each([
+    ["GOTAB_EVENT_SPOT_UUID", "GOTAB_EVENT_FOOD_SPOT_UUID"],
+    ["GOTAB_EVENT_SPOT_UUID", "GOTAB_EVENT_REFILL_SPOT_UUID"],
+    ["GOTAB_EVENT_FOOD_SPOT_UUID", "GOTAB_EVENT_REFILL_SPOT_UUID"],
+  ])("blocks shared spots for %s and %s", (first, second) => {
+    const status = getGoTabConfigurationStatus({ ...configured, [first]: "shared", [second]: "shared" });
+    expect(status).toMatchObject({ configured: false, dispatchAllowed: false });
+    expect(status.invalidEnvironmentVariables).toContain(first);
+    expect(status.invalidEnvironmentVariables).toContain(second);
   });
 });

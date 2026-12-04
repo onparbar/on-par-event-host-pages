@@ -14,6 +14,8 @@ const configuration = {
   apiAccessSecret: "redacted-secret",
   locationUuid: "location-2",
   eventSpotUuid: "spot",
+  eventFoodSpotUuid: "food-spot",
+  eventRefillSpotUuid: "refill-spot",
   eventCustomerPhone: "+19377056024",
   webhookSecret: "webhook",
   enabled: false,
@@ -181,6 +183,67 @@ describe("GoTab server client", () => {
       modifiers: [],
     });
     expect(body).not.toHaveProperty("payments");
+  });
+
+  it.each([
+    { sourceType: "TRIPLESEAT_CONTRACT" as const, sourceRecordId: "beef", expectedSpot: "food-spot" },
+    { sourceType: "EVENT_HOST_ADDON" as const, sourceRecordId: "addon:dessert-platter:1", expectedSpot: "spot" },
+    { sourceType: "REFILL" as const, sourceRecordId: "refill:beef:1", expectedSpot: "refill-spot" },
+    { sourceType: "VIP_ADDON" as const, sourceRecordId: "dessert-platter", expectedSpot: "food-spot" },
+    { sourceType: "VIP_ADDON" as const, sourceRecordId: "addon:dessert-platter:1", expectedSpot: "spot" },
+    { sourceType: "CORRECTION" as const, sourceRecordId: "correction:1", expectedSpot: "spot" },
+    { sourceType: "CANCELLATION" as const, sourceRecordId: "cancellation:1", expectedSpot: "spot" },
+    { sourceType: undefined, sourceRecordId: undefined, expectedSpot: "spot" },
+  ])("selects the configured banner spot for $sourceType / $sourceRecordId", async ({ sourceType, sourceRecordId, expectedSpot }) => {
+    const fetchImpl = vi.fn(async (url: string) => url.endsWith("/api/oauth/token")
+      ? json({ token: "server-token", expiresIn: 86400 })
+      : json({ data: { tabUuid: "tab-banner", status: "OPEN", orders: [{ orderId: "order-banner" }] } }));
+    const client = new GoTabClient(configuration, fetchImpl as typeof fetch);
+    await client.createEventFoodTab({
+      externalId: "saved-stable-id",
+      ticketName: "Original Event Name",
+      productUuid: "prd_verified",
+      quantity: 4,
+      itemName: "Beef",
+      itemNotes: {},
+      selectedPanSize: "1/3",
+      sourceType,
+      sourceRecordId,
+    });
+    const orderRequest = (fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>).find(([url]) => url.endsWith("/tabs"))?.[1];
+    const body = JSON.parse(String(orderRequest?.body));
+    expect(body).toEqual({
+      externalId: "saved-stable-id",
+      openTab: true,
+      spotUuid: expectedSpot,
+      phoneNumber: configuration.eventCustomerPhone,
+      name: "Original Event Name",
+      items: [{
+        externalId: "saved-stable-id",
+        quantity: 4,
+        product: { productUuid: "prd_verified" },
+        name: sourceType === "REFILL" ? "REFILL-Beef 1/3 PANS" : "EVENT-Beef 1/3 PANS",
+        modifiers: [],
+      }],
+    });
+  });
+
+  it.each([undefined, "", "   "])("does not authenticate or create a VIP order without a verified source record (%s)", async (sourceRecordId) => {
+    const fetchImpl = vi.fn();
+    const client = new GoTabClient(configuration, fetchImpl as typeof fetch);
+    await expect(client.createEventFoodTab({ externalId: "vip:saved-id", ticketName: "VIP Event", productUuid: "prd_verified", quantity: 1, itemName: "Beef", itemNotes: {}, sourceType: "VIP_ADDON", sourceRecordId })).rejects.toThrow("VIP food source could not be verified");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { sourceType: "TRIPLESEAT_CONTRACT" as const, field: "eventFoodSpotUuid" },
+    { sourceType: "REFILL" as const, field: "eventRefillSpotUuid" },
+    { sourceType: "EVENT_HOST_ADDON" as const, field: "eventSpotUuid" },
+  ])("does not fall back to a different banner when $field is missing", async ({ sourceType, field }) => {
+    const fetchImpl = vi.fn();
+    const client = new GoTabClient({ ...configuration, [field]: "" }, fetchImpl as typeof fetch);
+    await expect(client.createEventFoodTab({ externalId: "saved-id", ticketName: "Event", productUuid: "prd_verified", quantity: 1, itemName: "Beef", itemNotes: {}, sourceType })).rejects.toThrow("banner route is not configured");
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("rejects a successful GoTab response that stayed pending", async () => {

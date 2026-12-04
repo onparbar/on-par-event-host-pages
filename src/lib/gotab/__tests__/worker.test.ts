@@ -18,6 +18,8 @@ function environment(overrides: Record<string, string> = {}) {
     GOTAB_API_ACCESS_SECRET: "access-secret",
     GOTAB_LOCATION_UUID: "location-uuid",
     GOTAB_EVENT_SPOT_UUID: "spot-uuid",
+    GOTAB_EVENT_FOOD_SPOT_UUID: "initial-food-spot-uuid",
+    GOTAB_EVENT_REFILL_SPOT_UUID: "refill-spot-uuid",
     GOTAB_EVENT_CUSTOMER_PHONE: "+19377056024",
     GOTAB_WEBHOOK_SECRET: "webhook-secret",
     EVENT_KDS_ENABLED: "false",
@@ -38,7 +40,7 @@ describe("GoTab dispatch worker", () => {
     const storage = {
       claimDueDispatches: vi.fn().mockImplementation(async (_workerId, _limit, requestIds) =>
         requestIds ? [fresh].filter((row) => requestIds.includes(row.request_id)) : backlog.slice(0, 25)),
-      getDispatchRequestContext: vi.fn().mockResolvedValue({ event_id: "event-1", source_record_id: "addon:wings" }),
+      getDispatchRequestContext: vi.fn().mockResolvedValue({ event_id: "event-1", source_type: "REFILL", source_record_id: "addon:wings" }),
       getKitchenFoodRunner: vi.fn().mockResolvedValue(null),
       finishDispatch: vi.fn().mockResolvedValue(undefined),
     };
@@ -58,6 +60,40 @@ describe("GoTab dispatch worker", () => {
     const result = await processGoTabDispatches({ storage: storage as never, workerId: "staff-worker", requestIds: [], env: environment() });
     expect(storage.claimDueDispatches).toHaveBeenCalledWith("staff-worker", 25, []);
     expect(result.claimed).toBe(0);
+  });
+
+  it.each([
+    { sourceType: "TRIPLESEAT_CONTRACT", sourceRecordId: "taco-beef", requestType: "EVENT_HOST_ADDON" },
+    { sourceType: "EVENT_HOST_ADDON", sourceRecordId: "addon:wings", requestType: "TRIPLESEAT_CONTRACT" },
+    { sourceType: "REFILL", sourceRecordId: "refill:wings", requestType: undefined },
+    { sourceType: "CORRECTION", sourceRecordId: "correction:wings", requestType: "REFILL" },
+    { sourceType: "CANCELLATION", sourceRecordId: "cancellation:wings", requestType: "TRIPLESEAT_CONTRACT" },
+  ])("uses the saved request context for $sourceType instead of a missing or forged preview category", async ({ sourceType, sourceRecordId, requestType }) => {
+    const createEventFoodTab = vi.fn().mockResolvedValue({ tabUuid: "tab-1", orderUuid: "order-1", itemUuid: "item-1" });
+    const storage = {
+      claimDueDispatches: vi.fn().mockResolvedValue([{
+        id: "category-dispatch", request_id: "category-request", idempotency_key: "unchanged-idempotency-key",
+        action: "DISPATCH", status: "SENDING", attempt_count: 1,
+        sanitized_payload: {
+          eventName: "Redacted Event", product: "Wings", gotabProductUuid: "prd_wings", quantity: 2,
+          selectedPanSize: "1/2", requestType,
+        },
+      }]),
+      getDispatchRequestContext: vi.fn().mockResolvedValue({ event_id: "event-1", source_type: sourceType, source_record_id: sourceRecordId }),
+      getContractFoodDispatchDecision: vi.fn().mockResolvedValue({ allowed: true, reason: "CANONICAL" }),
+      getKitchenFoodRunner: vi.fn().mockResolvedValue("Brooke"),
+      finishDispatch: vi.fn().mockResolvedValue(undefined),
+    };
+    const result = await processGoTabDispatches({
+      storage: storage as never, client: { createEventFoodTab },
+      env: environment({ EVENT_KDS_ENABLED: "true", EVENT_KDS_DRY_RUN: "false" }),
+    });
+    expect(result).toMatchObject({ sent: 1, held: 0 });
+    expect(createEventFoodTab).toHaveBeenCalledWith(expect.objectContaining({
+      externalId: "unchanged-idempotency-key", sourceType, sourceRecordId,
+      ticketName: "Redacted Event", productUuid: "prd_wings", itemName: "Wings", quantity: 2,
+      selectedPanSize: "1/2", serverName: "Brooke",
+    }));
   });
 
   it("holds a duplicate contract item before any GoTab write", async () => {
@@ -151,7 +187,7 @@ describe("GoTab dispatch worker", () => {
         action: "DISPATCH", status: "SENDING", attempt_count: 1,
         sanitized_payload: { eventName: "Training event", product: "Wings", gotabProductUuid: "prd_wings", quantity: 1 },
       }]),
-      getDispatchRequestContext: vi.fn().mockResolvedValue({ event_id: "event-1", source_record_id: "addon:1" }),
+      getDispatchRequestContext: vi.fn().mockResolvedValue({ event_id: "event-1", source_type: "EVENT_HOST_ADDON", source_record_id: "addon:1" }),
       finishDispatch: vi.fn().mockResolvedValue(undefined),
     };
     const result = await processGoTabDispatches({ storage: storage as never, client: { createEventFoodTab }, env: environment({ EVENT_KDS_ENABLED: "true", EVENT_KDS_DRY_RUN: "false" }) });
@@ -172,7 +208,7 @@ describe("GoTab dispatch worker", () => {
         action: "DISPATCH", status: "SENDING", attempt_count: 1,
         sanitized_payload: { eventName: "Training event", product: "Wings", gotabProductUuid: "prd_wings", quantity: 1 },
       }]),
-      getDispatchRequestContext: vi.fn().mockResolvedValue({ event_id: "event-1", source_record_id: "addon:1" }),
+      getDispatchRequestContext: vi.fn().mockResolvedValue({ event_id: "event-1", source_type: "EVENT_HOST_ADDON", source_record_id: "addon:1" }),
       finishDispatch: vi.fn().mockResolvedValue(undefined),
     };
     const result = await processGoTabDispatches({ storage: storage as never, client: { createEventFoodTab }, env: environment({ EVENT_KDS_ENABLED: "true", EVENT_KDS_DRY_RUN: "false" }) });
@@ -219,6 +255,7 @@ describe("GoTab dispatch worker", () => {
         }]),
         getDispatchRequestContext: vi.fn().mockResolvedValue({
           event_id: "vip-event-host-kds-retest-20260923",
+          source_type: "VIP_ADDON",
           source_record_id: "platter-chicken-tenders",
           food_service_time: "2026-09-23T17:30:00Z",
         }),
@@ -243,6 +280,9 @@ describe("GoTab dispatch worker", () => {
       expect(result.sent).toBe(1);
       expect(vipPrepClient.fetchRange).not.toHaveBeenCalled();
       expect(createEventFoodTab).toHaveBeenCalledOnce();
+      expect(createEventFoodTab).toHaveBeenCalledWith(expect.objectContaining({
+        sourceType: "VIP_ADDON", sourceRecordId: "platter-chicken-tenders",
+      }));
     } finally {
       vi.useRealTimers();
     }
@@ -265,6 +305,7 @@ describe("GoTab dispatch worker", () => {
         }]),
         getDispatchRequestContext: vi.fn().mockResolvedValue({
           event_id: "vip-event-host-kds-test-20260923",
+          source_type: "VIP_ADDON",
           source_record_id: "platter-chicken-tenders",
           food_service_time: "2026-09-23T17:30:00Z",
         }),
@@ -303,7 +344,7 @@ describe("GoTab dispatch worker", () => {
       }]),
       finishDispatch: vi.fn().mockResolvedValue(undefined),
       getDispatchRequestContext: vi.fn().mockResolvedValue({
-        event_id: "event-1", source_record_id: "refill:1", food_service_time: "2026-09-23T18:00:00Z",
+        event_id: "event-1", source_type: "REFILL", source_record_id: "refill:1", food_service_time: "2026-09-23T18:00:00Z",
       }),
     };
 
@@ -354,7 +395,7 @@ describe("GoTab dispatch worker", () => {
       }]),
       finishDispatch: vi.fn().mockResolvedValue(undefined),
       getDispatchRequestContext: vi.fn().mockResolvedValue({
-        event_id: "event-2", source_record_id: "addon:1", food_service_time: "2026-09-23T18:00:00Z",
+        event_id: "event-2", source_type: "VIP_ADDON", source_record_id: "addon:1", food_service_time: "2026-09-23T18:00:00Z",
       }),
     };
 
@@ -382,6 +423,8 @@ describe("GoTab dispatch worker", () => {
       quantity: 2,
       serverName: foodRunner,
       selectedPanSize: "1/2",
+      sourceType: "VIP_ADDON",
+      sourceRecordId: "addon:1",
     }));
     expect(storage.getKitchenFoodRunner).toHaveBeenCalledWith("event-2");
   });
@@ -404,7 +447,7 @@ describe("GoTab dispatch worker", () => {
         },
       }]),
       getDispatchRequestContext: vi.fn().mockResolvedValue({
-        event_id: "vip-1", source_record_id: "platter-wings", food_service_time: "2026-09-23T18:00:00Z",
+        event_id: "vip-1", source_type: "VIP_ADDON", source_record_id: "platter-wings", food_service_time: "2026-09-23T18:00:00Z",
       }),
       getVipCheckin: vi.fn().mockResolvedValue(null),
       finishDispatch: vi.fn().mockResolvedValue(undefined),
@@ -435,7 +478,7 @@ describe("GoTab dispatch worker", () => {
         },
       }]),
       getDispatchRequestContext: vi.fn().mockResolvedValue({
-        event_id: "event-staff", source_record_id: "addon:1", food_service_time: "2026-10-20T18:00:00Z",
+        event_id: "event-staff", source_type: "REFILL", source_record_id: "addon:1", food_service_time: "2026-10-20T18:00:00Z",
       }),
       getKitchenFoodRunner: vi.fn().mockRejectedValue(new Error("Kitchen staff lookup failed.")),
       finishDispatch: vi.fn(),
@@ -471,7 +514,7 @@ describe("GoTab dispatch worker", () => {
         },
       }]),
       getDispatchRequestContext: vi.fn().mockResolvedValue({
-        event_id: "vip-2", source_record_id: "platter-wings", food_service_time: "2026-09-23T18:00:00Z",
+        event_id: "vip-2", source_type: "VIP_ADDON", source_record_id: "platter-wings", food_service_time: "2026-09-23T18:00:00Z",
       }),
       getVipCheckin: vi.fn().mockResolvedValue({ reservation_id: "2", booking_date: "2026-09-23" }),
       getVipInitialFoodRelease: vi.fn().mockResolvedValue({ status: "PENDING" }),
@@ -494,7 +537,7 @@ describe("GoTab dispatch worker", () => {
     });
   });
 
-  it("sends a checked-in VIP's food to GoTab with its saved ticket details", async () => {
+  it.each(["platter-wings", "addon:wings"])("sends a checked-in VIP's food with authoritative source record %s", async (sourceRecordId) => {
     const currentReservation = { ...vipPrepPayload.reservations[0], id: "3", operatingDate: "2026-09-23", startAt: "2026-09-23T22:00:00Z", endAt: "2026-09-24T00:00:00Z" };
     const checkedIn = { reservation_id: "3", booking_date: "2026-09-23", employee_name: "Tina", checked_in_at: "2026-09-23T20:00:00Z" };
     const createEventFoodTab = vi.fn().mockResolvedValue({
@@ -520,7 +563,7 @@ describe("GoTab dispatch worker", () => {
         },
       }]),
       getDispatchRequestContext: vi.fn().mockResolvedValue({
-        event_id: "vip-3", source_record_id: "platter-wings", food_service_time: "2026-09-23T18:00:00Z",
+        event_id: "vip-3", source_type: "VIP_ADDON", source_record_id: sourceRecordId, food_service_time: "2026-09-23T18:00:00Z",
       }),
       getVipCheckin: vi.fn().mockResolvedValue(checkedIn),
       getVipInitialFoodRelease: vi.fn().mockResolvedValue({ status: "PENDING" }),
@@ -541,6 +584,8 @@ describe("GoTab dispatch worker", () => {
       ticketName: "Redacted VIP",
       serverName: "Brooke",
       quantity: 2,
+      sourceType: "VIP_ADDON",
+      sourceRecordId,
       itemNotes: expect.objectContaining({
         eventArea: "VIP 2", notes: "Reservation time: 6:00 PM",
       }),

@@ -9,6 +9,7 @@ const { synchronizeVipBookingFoodToEventFood } = await import("../sync-event-foo
 const reservation = vipPrepPayload.reservations[0];
 const env = { GOTAB_API_ACCESS_ID: "test-id", GOTAB_API_ACCESS_SECRET: "test-secret", GOTAB_LOCATION_UUID: "test-location",
   GOTAB_EVENT_SPOT_UUID: "test-spot", GOTAB_EVENT_CUSTOMER_PHONE: "+15555550100", GOTAB_WEBHOOK_SECRET: "test-webhook",
+  GOTAB_EVENT_FOOD_SPOT_UUID: "test-food-spot", GOTAB_EVENT_REFILL_SPOT_UUID: "test-refill-spot",
   EVENT_KDS_ENABLED: "false", EVENT_KDS_DRY_RUN: "true", EVENT_KDS_DEFAULT_PREP_LEAD_MINUTES: "60" };
 
 function sourceStorage() {

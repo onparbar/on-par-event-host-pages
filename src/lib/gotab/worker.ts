@@ -57,10 +57,14 @@ export async function processGoTabDispatches(options?: {
   for (const dispatch of dispatches) {
     let vipDispatch = false;
     let eventId: string;
+    let sourceType: string;
+    let sourceRecordId: string;
     try {
       const context = await storage.getDispatchRequestContext(dispatch.request_id);
       if (!context) throw new Error("The saved food request was not found.");
       eventId = context.event_id;
+      sourceType = context.source_type;
+      sourceRecordId = context.source_record_id;
       if (context.source_type === "TRIPLESEAT_CONTRACT") {
         const decision = await storage.getContractFoodDispatchDecision({
           requestId: dispatch.request_id,
@@ -249,7 +253,6 @@ export async function processGoTabDispatches(options?: {
     const selectedPanSize = payload?.selectedPanSize === "1/3" || payload?.selectedPanSize === "1/2"
       ? payload.selectedPanSize
       : null;
-    const sourceType = typeof payload?.requestType === "string" ? payload.requestType : undefined;
     if (!ticketName || !productUuid || !product || !Number.isSafeInteger(quantity) || quantity < 1) {
       await storage.finishDispatch(dispatch.id, { status: "HELD", lastError: "The saved Event Food payload is incomplete." });
       summary.held += 1;
@@ -283,7 +286,8 @@ export async function processGoTabDispatches(options?: {
         itemNotes: payload,
         serverName: foodRunner,
         selectedPanSize,
-        sourceType: sourceType as "EVENT_HOST_ADDON" | "REFILL" | "VIP_ADDON" | "TRIPLESEAT_CONTRACT" | "CORRECTION" | "CANCELLATION" | undefined,
+        sourceType: sourceType as "EVENT_HOST_ADDON" | "REFILL" | "VIP_ADDON" | "TRIPLESEAT_CONTRACT" | "CORRECTION" | "CANCELLATION",
+        sourceRecordId,
       });
       accepted = result;
       await storage.finishDispatch(dispatch.id, {

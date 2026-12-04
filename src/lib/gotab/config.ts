@@ -5,6 +5,8 @@ export const GOTAB_REQUIRED_ENVIRONMENT_VARIABLES = [
   "GOTAB_API_ACCESS_SECRET",
   "GOTAB_LOCATION_UUID",
   "GOTAB_EVENT_SPOT_UUID",
+  "GOTAB_EVENT_FOOD_SPOT_UUID",
+  "GOTAB_EVENT_REFILL_SPOT_UUID",
   "GOTAB_EVENT_CUSTOMER_PHONE",
   "GOTAB_WEBHOOK_SECRET",
   "EVENT_KDS_ENABLED",
@@ -20,6 +22,8 @@ export type GoTabConfiguration = {
   apiAccessSecret: string;
   locationUuid: string;
   eventSpotUuid: string;
+  eventFoodSpotUuid: string;
+  eventRefillSpotUuid: string;
   eventCustomerPhone: string;
   webhookSecret: string;
   enabled: boolean;
@@ -89,6 +93,12 @@ export function getGoTabConfigurationStatus(
   ) {
     invalidEnvironmentVariables.push("EVENT_KDS_DEFAULT_PREP_LEAD_MINUTES");
   }
+  const spotVariables = ["GOTAB_EVENT_SPOT_UUID", "GOTAB_EVENT_FOOD_SPOT_UUID", "GOTAB_EVENT_REFILL_SPOT_UUID"] as const;
+  for (const name of spotVariables) {
+    if (value(env, name) && spotVariables.some((other) => other !== name && value(env, other) === value(env, name))) {
+      invalidEnvironmentVariables.push(name);
+    }
+  }
 
   const configured =
     missingEnvironmentVariables.length === 0 &&
@@ -118,6 +128,8 @@ export function requireGoTabConfiguration(
     apiAccessSecret: value(env, "GOTAB_API_ACCESS_SECRET"),
     locationUuid: value(env, "GOTAB_LOCATION_UUID"),
     eventSpotUuid: value(env, "GOTAB_EVENT_SPOT_UUID"),
+    eventFoodSpotUuid: value(env, "GOTAB_EVENT_FOOD_SPOT_UUID"),
+    eventRefillSpotUuid: value(env, "GOTAB_EVENT_REFILL_SPOT_UUID"),
     eventCustomerPhone: value(env, "GOTAB_EVENT_CUSTOMER_PHONE"),
     webhookSecret: value(env, "GOTAB_WEBHOOK_SECRET"),
     enabled: status.enabled,
