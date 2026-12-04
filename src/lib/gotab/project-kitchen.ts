@@ -45,7 +45,7 @@ function mappingKey(row: ProjectableKitchenRow) {
     ? "THIRD_PAN"
     : row.panSize === "1/2"
       ? "HALF_PAN"
-      : row.unit.toLowerCase().includes("pretzel plate")
+      : row.unit.toLowerCase().includes("pretzel plate") || (row.key === "addon:dessert-platter" && row.unit.toLowerCase() === "platters")
         ? "TRAY"
         : row.unit.toLowerCase().includes("bowl")
           ? "BOWL"
