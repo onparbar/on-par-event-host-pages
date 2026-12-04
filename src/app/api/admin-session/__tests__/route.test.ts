@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADMIN_COOKIE_NAME, createAdminSessionValue, hasAdminSession } from "@/lib/admin-auth";
+import { staffingPrivateRequest } from "@/lib/staffing/security";
 import { DELETE, POST } from "../route";
 
 vi.mock("server-only", () => ({}));
@@ -28,13 +29,118 @@ beforeEach(() => {
   vi.stubEnv("SUPABASE_SECRET_KEY", serviceKey);
   vi.stubEnv("VERCEL", "");
   vi.stubGlobal("fetch", fetchMock);
+  vi.spyOn(console, "error").mockImplementation(() => {});
   fetchMock.mockReset();
   fetchMock.mockImplementation(async () => Response.json(true));
 });
 
 afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+describe("Admin sign-in protection deadline", () => {
+  beforeEach(() => {
+    vi.stubEnv("EVENT_HOST_STAFFING_ADMIN_PASSPHRASE", "4464");
+  });
+
+  function simulatedDeadlines() {
+    vi.useFakeTimers();
+    return vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("synthetic deadline", "TimeoutError")), milliseconds);
+      return controller.signal;
+    });
+  }
+
+  it("allows a six-second counter response without retrying or changing the password", async () => {
+    const timeout = simulatedDeadlines();
+    fetchMock.mockImplementationOnce(async (_input, init) => new Promise<Response>((resolve, reject) => {
+      setTimeout(() => resolve(Response.json(true)), 6000);
+      init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+    }));
+
+    const pending = POST(request({ passphrase: "4464" }));
+    await vi.advanceTimersByTimeAsync(6000);
+    const response = await pending;
+
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(15000);
+    expect(response.status).toBe(200);
+    expect(response.cookies.get(ADMIN_COOKIE_NAME)).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("still fails closed after fifteen seconds and logs no request or secret", async () => {
+    simulatedDeadlines();
+    fetchMock.mockImplementationOnce(async (_input, init) => new Promise<Response>((_resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+    }));
+    let settled = false;
+    const pending = POST(request({ passphrase: "4464" })).then((response) => {
+      settled = true;
+      return response;
+    });
+    await vi.advanceTimersByTimeAsync(14999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const response = await pending;
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "Admin sign-in is temporarily unavailable." });
+    expect(response.cookies.get(ADMIN_COOKIE_NAME)).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith("Admin sign-in protection failed.", { reason: "timeout" });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(serviceKey);
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("4464");
+  });
+
+  it("keeps ordinary staffing storage requests on their existing five-second deadline", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await staffingPrivateRequest("event_host_standalone_staffing_state?select=version&limit=0");
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(5000);
+  });
+
+  it.each([401, 403, 404, 429, 500, 503])("does not retry or bypass a counter HTTP %i failure", async (status) => {
+    fetchMock.mockResolvedValueOnce(new Response("synthetic private response", { status }));
+    const response = await POST(request({ passphrase: "4464" }));
+    expect(response.status).toBe(503);
+    expect(response.cookies.get(ADMIN_COOKIE_NAME)).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith("Admin sign-in protection failed.", { reason: "unavailable" });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("synthetic private response");
+  });
+
+  it("does not retry a network failure or log its raw error", async () => {
+    fetchMock.mockRejectedValueOnce(new Error(`synthetic private transport error ${serviceKey}`));
+    const response = await POST(request({ passphrase: "4464" }));
+    expect(response.status).toBe(503);
+    expect(response.cookies.get(ADMIN_COOKIE_NAME)).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith("Admin sign-in protection failed.", { reason: "unavailable" });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(serviceKey);
+  });
+
+  it.each(["not json", "null", "{}", "\"true\""])("fails closed for an invalid counter response %s", async (body) => {
+    fetchMock.mockResolvedValueOnce(new Response(body));
+    const response = await POST(request({ passphrase: "4464" }));
+    expect(response.status).toBe(503);
+    expect(response.cookies.get(ADMIN_COOKIE_NAME)).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the fifteen-minute throttle when the counter denies access", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(false));
+    const response = await POST(request({ passphrase: "4464" }));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("900");
+    expect(response.cookies.get(ADMIN_COOKIE_NAME)).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(console.error).not.toHaveBeenCalled();
+  });
 });
 
 describe.each([

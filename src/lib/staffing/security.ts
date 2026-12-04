@@ -29,7 +29,8 @@ export async function staffingPrivateRequest(path: string, init: RequestInit = {
   if (/^eyJ[^.]*\.[^.]+\.[^.]+$/.test(secret)) headers.set("authorization", `Bearer ${secret}`);
   else headers.delete("authorization");
   return fetch(`${origin}/rest/v1/${path}`, {
-    ...init, headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+    ...init, headers, cache: "no-store", redirect: "error",
+    signal: AbortSignal.timeout(path === "rpc/record_event_host_staffing_admin_attempt" ? 15000 : 5000),
   });
 }
 

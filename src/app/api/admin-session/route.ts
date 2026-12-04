@@ -43,7 +43,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Too many sign-in attempts. Wait 15 minutes and try again." },
           { status: 429, headers: { "retry-after": "900" } });
       }
-    } catch {
+    } catch (error) {
+      console.error("Admin sign-in protection failed.", {
+        reason: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "unavailable",
+      });
       return NextResponse.json({ error: "Admin sign-in is temporarily unavailable." }, { status: 503 });
     }
     if (typeof body?.passphrase !== "string" || body.passphrase.length > 256 || !isValidAdminPassphrase(body.passphrase)) {
