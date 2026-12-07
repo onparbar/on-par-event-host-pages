@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isSameOriginOperationalRequest, operationalAccessDenied } from "@/lib/operational-access";
 import { isValidEntertainmentDate } from "@/lib/entertainment/time";
 import { loadEventWorkspace, saveEventWorkspaceAction } from "@/lib/operations/workspace-storage";
-import { WorkspaceValidationError, type WorkspaceAction } from "@/lib/operations/workspace";
+import { MAX_WORKSPACE_ACTOR_LENGTH, WorkspaceValidationError, type WorkspaceAction } from "@/lib/operations/workspace";
 import { StaleSaveError } from "@/lib/stale-save";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,7 @@ function validAction(value: unknown): value is WorkspaceAction {
   return ["ACK_REMINDER", "START_ACTIVITY", "COMPLETE_ACTIVITY", "FOOD_OUT", "FULFILL_REQUEST"].includes(action.action ?? "") &&
     typeof action.expectedSourceFingerprint === "string" && /^[A-Za-z0-9]{1,32}$/.test(action.expectedSourceFingerprint) &&
     (action.expectedUpdatedAt === null || typeof action.expectedUpdatedAt === "string" && Number.isFinite(Date.parse(action.expectedUpdatedAt))) &&
-    (action.employeeName === undefined || typeof action.employeeName === "string" && action.employeeName.length <= 120) &&
+    (action.employeeName === undefined || typeof action.employeeName === "string" && action.employeeName.length <= MAX_WORKSPACE_ACTOR_LENGTH) &&
     (action.activityId === undefined || typeof action.activityId === "string" && action.activityId.length <= 2000) &&
     (action.requestId === undefined || typeof action.requestId === "string" && /^[A-Za-z0-9-]{1,160}$/.test(action.requestId)) &&
     (action.reminderId === undefined || typeof action.reminderId === "string" && action.reminderId.length <= 2500);

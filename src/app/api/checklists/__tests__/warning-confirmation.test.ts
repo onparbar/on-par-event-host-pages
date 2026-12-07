@@ -90,6 +90,28 @@ describe("explicit contract-warning closeout confirmation", () => {
     expect(Number.isFinite(Date.parse(evidence.completedAt))).toBe(true);
   });
 
+  it("records the full assigned team over 120 characters without overwriting an earlier BWA or changing the KDS requester limit", async () => {
+    const { state, fingerprint } = fixture();
+    const team = ["Assigned Alexandra ".repeat(4).trim(), "Assigned Jordan ".repeat(4).trim()].join(", ");
+    expect(team.length).toBeGreaterThan(120);
+    const before = structuredClone(state);
+    const response = await submit(state, { completionActor: team, warningConfirmation: { sourceFingerprint: fingerprint } });
+    expect(response.status).toBe(200);
+    const saved = vi.mocked(saveChecklist).mock.calls[0][0].checklist;
+    expect(saved.bwa).toBe(before.bwa);
+    expect(saved.taskEvidence![CHECKLIST_CLOSEOUT_CONFIRMATION_KEY].employeeName).toBe(team);
+    expect(saved.taskEvidence!["shift-lead-checkout"]).toEqual(before.taskEvidence!["shift-lead-checkout"]);
+    expect(synchronizeChecklistFoodAddOns).toHaveBeenCalledExactlyOnceWith(String(event.id), state.food);
+  });
+
+  it.each(["a".repeat(2001), "Assigned Alex\nJordan", "Assigned Alex\u0000", 12])("rejects invalid completion attribution before saving or ordering: %j", async (completionActor) => {
+    const { state, fingerprint } = fixture();
+    const response = await submit(state, { completionActor, warningConfirmation: { sourceFingerprint: fingerprint } });
+    expect(response.status).toBe(400);
+    expect(saveChecklist).not.toHaveBeenCalled();
+    expect(synchronizeChecklistFoodAddOns).not.toHaveBeenCalled();
+  });
+
   it.each([null, true, [], {}, { sourceFingerprint: 2 }, { sourceFingerprint: " " }, { sourceFingerprint: "a", contractWarnings: ["client warning"] }])("rejects malformed confirmation before saving or ordering: %j", async (warningConfirmation) => {
     const { state } = fixture();
     const response = await submit(state, { warningConfirmation });

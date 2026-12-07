@@ -8,7 +8,6 @@ import { addCalendarDays, isValidEntertainmentDate } from "@/lib/entertainment/t
 import type { OperationalEventSummary } from "@/lib/operations/command-center";
 import { eventSelectionHref } from "@/lib/operations/staff-workspace";
 import { EventSelectionBridge, useEventContext } from "./EventContext";
-import { StaffNameSelect } from "./StaffNameSelect";
 import { EventStaffingPicker } from "./EventStaffingPicker";
 
 type EventCard = Omit<OperationalEventSummary, "attention" | "hostAssigned">;
@@ -27,19 +26,15 @@ export function EventCommandCenter({ events, initialNow, assignedStaffByEvent = 
   sourceWarning?: string;
 }) {
   const router = useRouter();
-  const { preferredEventId, requestedDate, selectedEvent, staffName, openStaffEvent } = useEventContext();
+  const { preferredEventId, requestedDate, selectedEvent, openStaffEvent } = useEventContext();
   const today = easternDateValue(new Date(initialNow));
   const date = requestedDate && isValidEntertainmentDate(requestedDate) ? requestedDate : today;
   const through = addCalendarDays(today, 6);
   const [search, setSearch] = useState("");
-  const [openingId, setOpeningId] = useState<string | null>(null);
   const [staffingId, setStaffingId] = useState<string | null>(null);
   const staffingTrigger = useRef<HTMLButtonElement | null>(null);
-  const [employee, setEmployee] = useState(staffName);
   const selected = events.find((item) => item.event.eventId === preferredEventId && (!requestedDate || item.event.date === requestedDate));
-  const opening = events.find((item) => eventKey(item) === openingId);
-  useEffect(() => { setEmployee(staffName); }, [staffName]);
-  useEffect(() => { setOpeningId(null); setStaffingId(null); }, [date]);
+  useEffect(() => { setStaffingId(null); }, [date]);
   const term = search.trim().toLocaleLowerCase("en-US");
   const groups = new Map<string, EventCard[]>();
   const seen = new Set<string>();
@@ -95,7 +90,7 @@ export function EventCommandCenter({ events, initialNow, assignedStaffByEvent = 
           </dl>
           <p className="event-command-freshness">Source refreshed: {timestampLabel(item.sourceSyncedAt)} · Source updated: {timestampLabel(item.sourceUpdatedAt)}</p>
           <div className="event-command-links">
-            <button className="button" onClick={() => { setOpeningId(eventKey(item)); setEmployee(staffName); }} type="button">Open Event</button>
+            <button className="button" onClick={() => openStaffEvent(item.event)} type="button">Open Event</button>
             {alert ? <button className="event-command-staffing-alert" type="button" aria-expanded={pickerOpen} aria-controls={pickerOpen ? pickerId : undefined} aria-label={`${alert}: ${item.event.eventName}`} onClick={(event) => togglePicker(event.currentTarget)}>{alert}</button> : null}
           </div>
           {pickerOpen ? <EventStaffingPicker id={pickerId} eventId={item.event.eventId} date={item.event.date}
@@ -121,15 +116,6 @@ export function EventCommandCenter({ events, initialNow, assignedStaffByEvent = 
         <label className="staff-event-search">Search event name<input onChange={(event) => setSearch(event.target.value)} placeholder="Search displayed events…" type="search" value={search} /></label>
       </div>
       {sourceWarning ? <p className="event-command-attention" role="status">{sourceWarning}</p> : null}
-      {opening ? (
-        <section aria-labelledby="staff-event-opening-title" className="staff-event-opening">
-          <div><span className="portal-event-context-label">Open Event</span><h3 id="staff-event-opening-title">{opening.event.eventName}</h3><p>{formatEventDate(opening.event.date)} · {opening.event.time || "Time needs review"} · {opening.event.area || "Area needs review"}</p></div>
-          <StaffNameSelect id="open-event-employee" onChange={setEmployee} value={employee} />
-          <button className="button" disabled={!employee} onClick={() => openStaffEvent(opening.event, employee)} type="button">Open My Event</button>
-          <button className="secondary" onClick={() => setOpeningId(null)} type="button">Cancel</button>
-          <p className="staff-identity-note">Your name identifies your workspace only. No code or login is needed, and this does not check in a VIP or send food.</p>
-        </section>
-      ) : null}
       {outsideWeek ? <section aria-label="Selected date outside this week" className="event-command-day">
         <h3>Selected date outside this week</h3>
         <h4 className="event-command-day-date">{formatEventDate(date)}</h4>

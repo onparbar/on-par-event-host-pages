@@ -10,6 +10,7 @@ const hooks = vi.hoisted(() => ({
   stateIndex: 0, refIndex: 0, states: [] as any[], refs: [] as { current: any }[],
   effects: [] as (() => unknown)[], timers: [] as (() => Promise<void>)[],
   staffName: "Brooke", preferredEventId: null as string | null,
+  workspacePayload: null as null | { event: { id: number; date: string; source_event_id?: string }; assignedStaffNames?: string[] },
 }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(),
   useMemo: (read: () => unknown) => read(),
@@ -31,6 +32,7 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
 vi.mock("@/app/_components/EventContext", () => ({ EventSelectionBridge: () => null,
   useEventContext: () => ({ preferredEventId: hooks.preferredEventId, ready: true, selectEvent: vi.fn(), clearEvent: vi.fn(), staffName: hooks.staffName }) }));
 vi.mock("@/app/_components/PortalShell", () => ({ PortalPageHeader: () => null, PortalShell: () => null, PortalStatusBadge: () => null }));
+vi.mock("@/app/_components/EventWorkspace", () => ({ useEventWorkspace: () => ({ payload: hooks.workspacePayload }) }));
 
 const event: ChecklistEvent = { id: 77, name: "Redacted event", date: "2026-11-03", dateLabel: "Tuesday, November 3", day: "Tuesday", time: "5:00 PM - 8:00 PM",
   rooms: ["VIP 1"], guest_count: 20, color: "#18332F", food: ["1 × Wing Platter"], drink_options: [], entertainment: [], verification_status: "Verified",
@@ -86,25 +88,78 @@ function acceptFetch() {
 beforeEach(() => {
   hooks.states = []; hooks.refs = []; hooks.timers = []; hooks.effects = [];
   hooks.stateIndex = 0; hooks.refIndex = 0; hooks.staffName = "Brooke"; hooks.preferredEventId = null;
+  hooks.workspacePayload = null;
   initialRecords = events.map(initialRecord);
   vi.stubGlobal("window", { dispatchEvent: vi.fn(), location: { reload: vi.fn() }, setTimeout: vi.fn((callback) => { hooks.timers.push(callback); return hooks.timers.length; }), clearTimeout: vi.fn() });
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe("simplified add-on explicit submission", () => {
-  it("shows assigned staff suggestions without using them as saved names or completion evidence", () => {
+  it("attributes new tasks to the full event team, ignoring stale personal preference while preserving manual BWA and earlier evidence", () => {
+    hooks.staffName = "Unrelated remembered person";
+    const before = structuredClone(initialRecords![0]);
+    const fetch = acceptFetch();
+    const tree = render("checklist", { "77": ["Assigned Alex", "Assigned Jordan"] });
+    const task = findElement(tree, (element) => element.type === "label" && treeText(element).includes("Confirm 2 copies of the contract"))!;
+    const checkbox = task.props.children[0];
+    expect(checkbox.props.disabled).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+    checkbox.props.onChange({ target: { checked: true } });
+    expect(currentState().taskEvidence!["tripleseat-contract-printed"].employeeName).toBe("Assigned Alex, Assigned Jordan");
+    expect(currentState().taskEvidence!["shift-lead-checkout"]).toEqual(before.taskEvidence!["shift-lead-checkout"]);
+    expect(currentState().bwa).toBe("Saved BWA");
+    expect(initialRecords![0]).toEqual(before);
+  });
+
+  it("uses exact matching live workspace assignments, including an empty team, without reviving older prop or personal names", () => {
+    initialRecords = [{ ...initialRecord(event), bwa: "" }];
+    hooks.staffName = "Old personal name";
+    const prefills = { "77": ["Old assigned team"] };
+    hooks.workspacePayload = { event: { id: 77, date: event.date }, assignedStaffNames: ["Current Alex", "Current Jordan"] };
+    let tree = render("checklist", prefills);
+    expect(findElement(tree, (element) => element.props?.label === "BWA")!.props.value).toBe("Current Alex, Current Jordan");
+    expect(currentState().bwa).toBe("");
+    hooks.workspacePayload = { event: { id: 77, date: event.date }, assignedStaffNames: [] };
+    tree = render("checklist", prefills);
+    expect(findElement(tree, (element) => element.props?.label === "BWA")!.props.value).toBe("");
+    const task = findElement(tree, (element) => element.type === "label" && treeText(element).includes("Confirm 2 copies of the contract"))!;
+    expect(task.props.children[0].props.disabled).toBe(true);
+    expect(currentState().taskEvidence!["tripleseat-contract-printed"]).toBeUndefined();
+    hooks.workspacePayload = { event: { id: 88, date: event.date }, assignedStaffNames: ["Different event team"] };
+    tree = render("checklist", prefills);
+    expect(findElement(tree, (element) => element.props?.label === "BWA")!.props.value).toBe("Old assigned team");
+  });
+
+  it("keeps an unassigned event open with a blank actor and never modifies submitted history", () => {
+    initialRecords = [{ ...initialRecord(event), bwa: "" }];
+    hooks.staffName = "Old personal name";
+    const fetch = acceptFetch();
+    let tree = render("checklist");
+    expect(findElement(tree, (element) => element.props?.label === "BWA")!.props.value).toBe("");
+    const task = findElement(tree, (element) => element.type === "label" && treeText(element).includes("Confirm 2 copies of the contract"))!;
+    expect(task.props.children[0].props.disabled).toBe(true);
+    const submitted = { ...initialRecords[0], status: "submitted" as const, submittedAt: "2026-11-03T15:00:00Z" };
+    initialRecords = [submitted]; hooks.states = []; hooks.refs = [];
+    tree = render("checklist", { "77": ["Current assigned team"] });
+    expect(currentState().bwa).toBe("");
+    expect(currentState().taskEvidence).toEqual(submitted.taskEvidence);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("prefills the complete assigned team in memory without saving or inventing task completion", () => {
     initialRecords = [];
     hooks.staffName = "";
     const fetch = acceptFetch();
     const prefills = { "77": ["Assigned Alex", "Assigned Jordan"] };
     const tree = render("checklist", prefills);
     const field = findElement(tree, (element) => element.props?.label === "BWA")!;
-    expect(field.props).toMatchObject({ value: "", placeholder: "Assigned Alex, Assigned Jordan" });
+    expect(field.props).toMatchObject({ value: "Assigned Alex, Assigned Jordan", placeholder: "Type employee name" });
     expect(currentState().bwa).toBe("");
+    expect(currentState().taskEvidence).toEqual({});
     expect(hooks.states[6]).toEqual([]);
-    expect(treeText(tree)).toContain("Enter the BWA name before submitting.");
+    expect(treeText(tree)).toContain("Checklist completion team:");
     expect(fetch).not.toHaveBeenCalled();
-    findElement(tree, (element) => element.type === "button" && treeText(element) === "Use  Assigned Jordan")!.props.onClick();
+    field.props.onChange("Assigned Jordan");
     expect(currentState().bwa).toBe("Assigned Jordan");
     const edited = render("checklist", prefills);
     const accepted = findElement(edited, (element) => element.props?.label === "BWA")!;
@@ -115,13 +170,14 @@ describe("simplified add-on explicit submission", () => {
     });
   });
 
-  it.each(["Saved BWA", ""])("preserves a saved BWA value, including a saved blank: %j", (bwa) => {
+  it.each(["Saved BWA", ""])("preserves a saved BWA while only prefilling a blank draft in memory: %j", (bwa) => {
     initialRecords = [{ ...initialRecord(event), bwa }];
     const tree = render("checklist", { "77": ["Assigned Alex"] });
     expect(findElement(tree, (element) => element.props?.label === "BWA")!.props).toMatchObject({
-      value: bwa, placeholder: "Type employee name",
+      value: bwa || "Assigned Alex", placeholder: "Type employee name",
     });
-    expect(treeText(tree)).not.toContain("Assigned Alex");
+    expect(initialRecords![0].bwa).toBe(bwa);
+    expect(currentState().taskEvidence!["shift-lead-checkout"].employeeName).toBe("Earlier Staff");
   });
 
   it("uses saved server data immediately without fetching all checklist records again", () => {
@@ -193,7 +249,7 @@ describe("simplified add-on explicit submission", () => {
     expect(path).toBe("/api/checklists"); expect(request.method).toBe("PUT");
     const body = JSON.parse(request.body as string);
     expect(body).toMatchObject({ eventId: 77, sourceEventId: "77", eventDate: event.date, expectedUpdatedAt: "2026-11-03T15:00:00Z",
-      syncFoodAddOns: true, syncFoodAddOnKeys: ["wings"], sourceType: "EVENT_HOST_ADDON", requesterName: "Brooke",
+      syncFoodAddOns: true, syncFoodAddOnKeys: ["wings"], sourceType: "EVENT_HOST_ADDON", requesterName: "Saved BWA",
       checklist: { food: { wings: { quantity: "3", panSize: "1/2", notes: "Sauce on side" } } } });
     expect(body.checklist).toMatchObject({ bwa: before.bwa, poc: before.poc, extrasAdded: before.extrasAdded, remainingDrinkCardBalance: before.remainingDrinkCardBalance,
       tasks: before.tasks, taskEvidence: before.taskEvidence, entertainment: before.entertainment });

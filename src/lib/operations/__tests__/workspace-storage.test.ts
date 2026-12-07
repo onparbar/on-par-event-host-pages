@@ -8,6 +8,8 @@ import { findVipPrepReservationByEventId, VipPrepApiError, VipPrepClient } from 
 import { workspaceEvent, workspaceRecord, workspaceReservation } from "./workspace-fixtures";
 import { ADMIN_STATE_EVENT_ID } from "@/lib/admin-state";
 
+vi.mock("server-only", () => ({}));
+
 async function saveEventWorkspaceAction(...args: Parameters<typeof saveAction>) {
   const [id, date, action, options] = args;
   const latest = await loadEventWorkspace(id, date, options);
@@ -16,6 +18,7 @@ async function saveEventWorkspaceAction(...args: Parameters<typeof saveAction>) 
 
 beforeEach(() => {
   vi.stubEnv("NODE_ENV", "test"); vi.stubEnv("SUPABASE_SECRET_KEY", ""); vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", ""); vi.stubEnv("SUPABASE_SECRET_KEYS", "");
+  vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", "false");
   resetLocalChecklistStorageForTests();
 });
 async function options() {
@@ -30,6 +33,31 @@ async function seed() {
   return saveChecklist({ action: "save", eventId: record.eventId, eventName: record.eventName, eventDate: record.eventDate, poc: record.poc, checklist: record, expectedUpdatedAt: null });
 }
 describe("read-only event workspace storage", () => {
+  it("reads the exact event's assigned team without saving or replacing the genuine BWA", async () => {
+    vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", "true");
+    const deps = await options(); const record = await seed();
+    const loadStaffing = vi.fn(async () => ({ [`${workspaceEvent.date}:77`]: { names: ["Staff A", "Staff B"], status: "review" as const } }));
+    const saveRecord = vi.fn(deps.saveRecord);
+    const result = await loadEventWorkspace("77", workspaceEvent.date, { ...deps, loadStaffing, saveRecord });
+    expect(result?.assignedStaffNames).toEqual(["Staff A", "Staff B"]);
+    expect(result?.record?.bwa).toBe(record.bwa);
+    expect(loadStaffing).toHaveBeenCalledExactlyOnceWith([{eventId:"77",date:workspaceEvent.date,startAt:"2026-10-23T22:00:00.000Z",endAt:"2026-10-24T01:00:00.000Z"}], {allowPublicAssignments:true,now:new Date("2026-10-23T22:25:00Z")});
+    expect(saveRecord).not.toHaveBeenCalled();
+    expect(await loadEventWorkspace("77", "2026-10-24", { ...deps, loadStaffing })).toBeNull();
+    expect(loadStaffing).toHaveBeenCalledOnce();
+    vi.unstubAllEnvs();
+  });
+
+  it("does not substitute another event's team or expose a private staffing projection", async () => {
+    const deps = await options();
+    const loadStaffing = vi.fn(async () => ({ [`${workspaceEvent.date}:88`]: { names: ["Wrong event staff"], status: "assigned" as const } }));
+    vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", "true");
+    expect((await loadEventWorkspace("77", workspaceEvent.date, { ...deps, loadStaffing }))?.assignedStaffNames).toEqual([]);
+    vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", "false"); loadStaffing.mockClear();
+    expect((await loadEventWorkspace("77", workspaceEvent.date, { ...deps, loadStaffing }))?.assignedStaffNames).toEqual([]);
+    expect(loadStaffing).not.toHaveBeenCalled(); vi.unstubAllEnvs();
+  });
+
   it("loads exact stored event without syncing sources or dispatching food", async () => {
     const deps = await options();
     const getRecord = vi.fn(deps.getRecord);
@@ -163,6 +191,21 @@ describe("read-only event workspace storage", () => {
   });
 });
 describe("atomic shared workspace actions", () => {
+  it("records the full assigned team instead of a client-supplied remembered name and preserves earlier evidence", async () => {
+    const previous = await seed(); const deps = await options();
+    vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", "true");
+    const loadStaffing = vi.fn(async () => ({ [`${workspaceEvent.date}:77`]: { names: ["Staff A", "Staff B"], status: "assigned" as const } }));
+    const result = await saveEventWorkspaceAction("77", workspaceEvent.date, { action:"FOOD_OUT",employeeName:"Old personal name",expectedUpdatedAt:previous.updatedAt }, { ...deps, loadStaffing });
+    expect(result?.record?.taskEvidence?.["food-kitchen-window"].employeeName).toBe("Staff A, Staff B");
+    expect(result?.record?.bwa).toBe(previous.bwa);
+    expect(result?.record?.tasks.existing).toBe(true); vi.unstubAllEnvs();
+  });
+
+  it("rejects a personal-name-only action when no assigned team or genuine BWA exists", async () => {
+    const deps = await options();
+    await expect(saveEventWorkspaceAction("77", workspaceEvent.date, {action:"FOOD_OUT",employeeName:"Remembered personal name",expectedUpdatedAt:null}, deps)).rejects.toThrow("Assign staff");
+  });
+
   it("preserves POC/BWA/unknown tasks/food/entertainment while saving evidence", async () => {
     const previous = await seed();
     const deps = await options();

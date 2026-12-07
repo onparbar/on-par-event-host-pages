@@ -42,7 +42,7 @@ let page: EventTarget & { visibilityState: string };
 let connection: { onLine: boolean };
 function payload(id = 77, revision = "2026-12-04T18:00:00Z") {
   return { event: { id, name: `Event ${id}`, food: [] }, kitchenEventId: String(id), sourceFingerprint: `source${id}`,
-    record: { updatedAt: revision, taskEvidence: {} }, activities: [] } as unknown as WorkspacePayload;
+    record: { updatedAt: revision, taskEvidence: {}, bwa: "Saved BWA" }, activities: [] } as unknown as WorkspacePayload;
 }
 function resetIndices() { hooks.stateIndex = 0; hooks.refIndex = 0; hooks.memoIndex = 0; hooks.effectIndex = 0; }
 function provider() { resetIndices(); return (EventWorkspaceProvider({ children: null }) as ReactElement<any>).props.value; }
@@ -72,6 +72,25 @@ beforeEach(() => {
 afterEach(() => { unmount(); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("shared workspace single-flight reads", () => {
+  it("uses every assigned staff name instead of a remembered personal name or earlier BWA", async () => {
+    const assigned = { ...payload(), assignedStaffNames: ["Staff A", "Staff B"] };
+    fetchMock.mockResolvedValue(Response.json(assigned));
+    provider(); effects(); await settle(); const context = provider(); effects();
+    await context.act({ action: "FOOD_OUT" });
+    const writes = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(String(writes[0][1]!.body)).employeeName).toBe("Staff A, Staff B");
+  });
+
+  it("does not invent an actor from the old session when the event has no assignment or BWA", async () => {
+    const unassigned = payload(); unassigned.record = { ...unassigned.record!, bwa: "" };
+    fetchMock.mockResolvedValue(Response.json(unassigned));
+    provider(); effects(); await settle(); let context = provider(); effects();
+    await context.act({ action: "FOOD_OUT" }); context = provider(); effects();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    expect(context.error).toContain("Assign staff to this event");
+  });
+
   it("lets a slow read finish while polling and event bursts issue no overlapping reads", async () => {
     const slow = deferred(); fetchMock.mockReturnValueOnce(slow.promise);
     let context = provider(); effects();
@@ -128,7 +147,7 @@ describe("shared workspace single-flight reads", () => {
     expect(readSignal.aborted).toBe(true); burst(); expect(fetchMock).toHaveBeenCalledTimes(3);
     const request = fetchMock.mock.calls[2][1]!;
     expect(request.method).toBe("POST"); expect(request.signal).toBeUndefined();
-    expect(JSON.parse(String(request.body))).toMatchObject({ expectedUpdatedAt: "2026-12-04T18:00:00Z", expectedSourceFingerprint: "source77", employeeName: "Test Staff" });
+    expect(JSON.parse(String(request.body))).toMatchObject({ expectedUpdatedAt: "2026-12-04T18:00:00Z", expectedSourceFingerprint: "source77", employeeName: "Saved BWA" });
     read.resolve(Response.json(payload(77, "2026-12-04T18:01:00Z"))); await settle();
     write.resolve(Response.json(payload(77, "2026-12-04T18:02:00Z"))); await saving;
     context = provider(); effects();

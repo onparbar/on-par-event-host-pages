@@ -8,6 +8,7 @@ import { workspaceTimeline, workspaceTimelinePosition } from "@/lib/operations/w
 import { eventFoodDeliveryState, type EventFoodDelivery } from "@/lib/gotab/delivery";
 import { formatEntertainmentIntervalHours } from "@/lib/entertainment/duration";
 import { ENTERTAINMENT_UPDATE_CHANNEL } from "@/lib/entertainment/live-updates";
+import { assignedTeamActor } from "@/lib/operations/assigned-team-actor";
 
 const WORKSPACE_PATHS = new Set(["/checklists", "/set-up", "/floor-plans", "/entertainment-schedules", "/event-host-addons", "/itineraries"]);
 type WorkspaceContextValue = {
@@ -25,7 +26,7 @@ export function workspaceClock(value: string | null, includeDate = false) {
 }
 
 export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
-  const { selectedEvent, requestedEventId, staffName, ready } = useEventContext();
+  const { selectedEvent, requestedEventId, ready } = useEventContext();
   const pathname = usePathname();
   const scope = ready && selectedEvent && WORKSPACE_PATHS.has(pathname) && (pathname !== "/floor-plans" || requestedEventId) ? `${selectedEvent.eventId}|${selectedEvent.date}` : null;
   const scopeRef = useRef(scope);
@@ -41,6 +42,7 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
   const refreshInFlight = useRef<{ scope: string; controller: AbortController } | null>(null);
   const requestSequence = useRef(0);
   const payload = snapshot?.scope === scope ? snapshot.payload : null;
+  const actor = assignedTeamActor(payload?.assignedStaffNames, payload?.record?.bwa);
   const endpoint = scope && selectedEvent ? `/api/events/${encodeURIComponent(selectedEvent.eventId)}/workspace?date=${encodeURIComponent(selectedEvent.date)}` : null;
 
   const refresh = useCallback(async () => {
@@ -83,13 +85,13 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
 
   const act = useCallback(async (action: Omit<WorkspaceAction, "expectedUpdatedAt" | "expectedSourceFingerprint" | "employeeName">) => {
     if (!endpoint || !scope || !payload || visitRef.current !== visit || actionInFlight.current?.visit === visit) return;
-    if (!staffName.trim()) { setError("Select your staff name before recording an action."); return; }
+    if (!actor) { setError("Assign staff to this event before recording an action."); return; }
     const pendingAction = { visit };
     actionInFlight.current = pendingAction; ++requestSequence.current;
     refreshInFlight.current?.controller.abort(); refreshInFlight.current = null;
     setState("saving"); setError("");
     try {
-      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...action, employeeName: staffName, expectedUpdatedAt: payload.record?.updatedAt ?? null, expectedSourceFingerprint: payload.sourceFingerprint }) });
+      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...action, employeeName: actor, expectedUpdatedAt: payload.record?.updatedAt ?? null, expectedSourceFingerprint: payload.sourceFingerprint }) });
       const body = await response.json();
       if (visitRef.current !== visit || actionInFlight.current !== pendingAction) return;
       if (!response.ok) throw new Error(response.status === 409 ? "Another staff member saved an update. Progress has been refreshed; check it and try your action again." : body.error || "Unable to save this action.");
@@ -98,7 +100,7 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
     } catch (cause) {
       if (visitRef.current === visit && actionInFlight.current === pendingAction) { setState("error"); setError(cause instanceof Error ? cause.message : "Unable to save this action."); }
     } finally { if (actionInFlight.current === pendingAction) actionInFlight.current = null; }
-  }, [endpoint, scope, payload, staffName, visit]);
+  }, [endpoint, scope, payload, actor, visit]);
 
   // Reload stale revisions without silently replaying a staff action.
   useEffect(() => { if (state === "error" && error.startsWith("Another staff")) void refresh(); }, [state, error, refresh]);
@@ -109,7 +111,6 @@ export function useEventWorkspace() { return useContext(WorkspaceContext); }
 
 export function EventWorkspaceReminders() {
   const workspace = useEventWorkspace();
-  const { staffName } = useEventContext();
   const [sound, setSound] = useState(false);
   const audio = useRef<AudioContext | null>(null);
   const sounded = useRef(new Set<string>());
@@ -124,7 +125,7 @@ export function EventWorkspaceReminders() {
   }, [sound, dueKey]);
   if (!workspace?.payload) return workspace?.error ? <p role="alert">{workspace.error} <button onClick={workspace.refresh} type="button">Retry progress</button></p> : null;
   const { payload, state, error } = workspace;
-  const disabled = state === "saving" || !staffName.trim() || payload.record?.status === "submitted";
+  const disabled = state === "saving" || !assignedTeamActor(payload.assignedStaffNames, payload.record?.bwa) || payload.record?.status === "submitted";
   return <section className="event-workspace-reminders" aria-label="Event reminders">
     <div className="workspace-section-heading"><strong>{due.length ? `${due.length} event reminder${due.length === 1 ? "" : "s"}` : "Event reminders"}</strong><span role="status">{state === "saving" ? "Saving…" : state === "error" ? "Not saved" : "Shared progress saved"}</span></div>
     <button type="button" aria-pressed={sound} onClick={() => { if (!sound) { audio.current ??= new AudioContext(); void audio.current.resume(); } setSound(!sound); }}>{sound ? "Mute sound" : "Enable sound"}</button>
@@ -154,7 +155,7 @@ export function EventWorkspaceTimeline() {
   const entries = useMemo(() => workspace?.payload ? workspaceTimeline(workspace.payload) : [], [workspace?.payload]);
   if (!workspace?.payload) return null;
   const position = workspaceTimelinePosition(entries, workspace.now);
-  return <section className="event-workspace-panel workspace-timeline" aria-label="Event operating itinerary"><h2>Event operating timeline</h2><p>Assigned BWA: {workspace.payload.record?.bwa || "Not assigned"} · POC: {workspace.payload.record?.poc || "Not assigned"}</p>
+  return <section className="event-workspace-panel workspace-timeline" aria-label="Event operating itinerary"><h2>Event operating timeline</h2><p>Assigned staff: {assignedTeamActor(workspace.payload.assignedStaffNames, workspace.payload.record?.bwa) || "Not assigned"} · POC: {workspace.payload.record?.poc || "Not assigned"}</p>
     <ol>{entries.map((item) => <li key={item.id} data-position={item.id === position.current ? "current" : item.id === position.next ? "next" : ""}><time>{item.at ? workspaceClock(item.at, true) : "Untimed"}</time><div><strong>{item.label} {item.completed ? "✓" : ""}</strong>{item.id === position.current ? <span>Current</span> : item.id === position.next ? <span>Next</span> : null}<p>{item.location || "Location needs review"}</p><small>{item.instruction}</small></div></li>)}</ol>
   </section>;
 }
@@ -178,7 +179,6 @@ export function FoodRequestsDisclosure({ foodCount, deliveries, error = "", chil
 
 export function EventWorkspaceRequests() {
   const workspace = useEventWorkspace();
-  const { staffName } = useEventContext();
   const [history, setHistory] = useState<{ eventId: number; deliveries: EventFoodDelivery[] } | null>(null);
   const [error, setError] = useState("");
   const historySequence = useRef(0);
@@ -209,7 +209,7 @@ export function EventWorkspaceRequests() {
     {history && history.eventId === id ? history.deliveries.length ? <div className="workspace-activity-grid">{history.deliveries.map((delivery) => {
       const key = `workspace:request:${delivery.requestId}:fulfilled`;
       const fulfilled = workspace.payload?.record?.taskEvidence?.[key];
-      return <article className="workspace-activity" key={delivery.requestId}><strong>{delivery.quantity} × {delivery.foodName} {delivery.panSize}</strong><p>{eventFoodDeliveryState(delivery).label}</p><small>{delivery.requesterName || "Requester not recorded"} · {delivery.requestedAt ? workspaceClock(delivery.requestedAt, true) : "Request time not recorded"}</small>{delivery.notes ? <p>{delivery.notes}</p> : null}{delivery.error ? <p role="alert">{delivery.error}</p> : null}{fulfilled ? <p>Fulfilled by {fulfilled.employeeName} · {workspaceClock(fulfilled.completedAt, true)}</p> : delivery.status === "SENT" ? <button disabled={workspace.state === "saving" || !staffName || workspace.payload?.cancelled || workspace.payload?.record?.status === "submitted"} onClick={() => void workspace.act({ action: "FULFILL_REQUEST", requestId: delivery.requestId })} type="button">Mark Fulfilled</button> : null}</article>;
+      return <article className="workspace-activity" key={delivery.requestId}><strong>{delivery.quantity} × {delivery.foodName} {delivery.panSize}</strong><p>{eventFoodDeliveryState(delivery).label}</p><small>{delivery.requesterName || "Requester not recorded"} · {delivery.requestedAt ? workspaceClock(delivery.requestedAt, true) : "Request time not recorded"}</small>{delivery.notes ? <p>{delivery.notes}</p> : null}{delivery.error ? <p role="alert">{delivery.error}</p> : null}{fulfilled ? <p>Fulfilled by {fulfilled.employeeName} · {workspaceClock(fulfilled.completedAt, true)}</p> : delivery.status === "SENT" ? <button disabled={workspace.state === "saving" || !assignedTeamActor(workspace.payload?.assignedStaffNames, workspace.payload?.record?.bwa) || workspace.payload?.cancelled || workspace.payload?.record?.status === "submitted"} onClick={() => void workspace.act({ action: "FULFILL_REQUEST", requestId: delivery.requestId })} type="button">Mark Fulfilled</button> : null}</article>;
     })}</div> : <p>No saved food requests for this event.</p> : <p>Loading saved requests…</p>}
   </FoodRequestsDisclosure>;
 }

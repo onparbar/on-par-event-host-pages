@@ -1,28 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { operationalEventHref } from "../event-context";
-import { STAFF_WORKSPACE_NAVIGATION, eventSelectionHref, isStaffWorkspaceRoute, persistedStaffContext, readPersistedStaffContext, staffEventsForDate, validatedStaffName } from "../staff-workspace";
+import { STAFF_WORKSPACE_NAVIGATION, eventSelectionHref, isStaffWorkspaceRoute, staffEventsForDate } from "../staff-workspace";
 import { buildOperationalEventSummaries } from "../command-center";
 import type { EventPlan } from "@/lib/event-plans/types";
 
 const event = { eventId: "123", eventName: "Staff training", date: "2026-10-23", area: "VIP 1" };
 const plan: EventPlan = { id: 123, name: event.eventName, date: event.date, rooms: [event.area], time: "2:00 PM – 4:00 PM", day: "Friday", guest_count: 20, color: "#18332F", food: [], drink_options: [], entertainment: [], verification_status: "Verified" };
 
-describe("staff workspace display preference", () => {
-  it("accepts only existing roster names and does not accept a code or invented employee", () => {
-    expect(validatedStaffName(" Carlos ")).toBe("Carlos");
-    expect(validatedStaffName(" Thays ")).toBe("Thays");
-    expect(validatedStaffName("1234")).toBe("");
-    expect(validatedStaffName("Unlisted Employee")).toBe("");
-    expect(validatedStaffName({ name: "Carlos" })).toBe("");
-  });
-  it("roundtrips only the selected employee display name", () => {
-    const stored = persistedStaffContext("Tina");
-    expect(JSON.parse(stored)).toEqual({ version: 1, staffName: "Tina" });
-    expect(readPersistedStaffContext(stored)).toBe("Tina");
-  });
-  it.each([null, "", "{", "null", "[]", '{"version":2,"staffName":"Carlos"}', '{"version":1,"staffName":"New name"}', "x".repeat(251)])("rejects malformed browser identity: %s", (raw) => {
-    expect(readPersistedStaffContext(raw)).toBe("");
-  });
+describe("staff workspace event navigation", () => {
   it("keeps the exact event ID and date in every workspace tab, never VIP check-in", () => {
     expect(STAFF_WORKSPACE_NAVIGATION.map((item) => item.label)).toEqual(["Checklists", "Set Up", "Floor Plans", "Entertainment", "Add-ons & Refills", "Itineraries"]);
     for (const item of STAFF_WORKSPACE_NAVIGATION) {

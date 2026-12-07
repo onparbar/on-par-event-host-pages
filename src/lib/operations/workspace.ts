@@ -7,6 +7,9 @@ import type { EventPlan } from "@/lib/event-plans/types";
 import { StaleSaveError } from "@/lib/stale-save";
 import { reconcileChecklistSetup, setupTaskFingerprint } from "./setup";
 import { addCalendarDays } from "@/lib/entertainment/time";
+import { assignedTeamActor } from "./assigned-team-actor";
+
+export const MAX_WORKSPACE_ACTOR_LENGTH = 2000;
 
 export type WorkspaceSettings = { reminderLeadMinutes: number };
 export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = { reminderLeadMinutes: 5 };
@@ -34,6 +37,8 @@ export type WorkspacePayload = {
   kitchenEventId: string;
   sourceFingerprint: string;
   record: ChecklistRecord | null;
+  /** Event assignment labels, not an authenticated identity. */
+  assignedStaffNames?: string[];
   activities: WorkspaceActivity[];
   eventStartAt: string | null;
   eventEndAt: string | null;
@@ -219,8 +224,9 @@ export function applyWorkspaceAction(payload: WorkspacePayload, action: Workspac
   if (action.expectedSourceFingerprint !== payload.sourceFingerprint) throw new StaleSaveError("The contract or saved activity schedule changed. Refresh and review the current event before saving.");
   if ((previous?.updatedAt ?? null) !== action.expectedUpdatedAt) throw new StaleSaveError();
   if (payload.cancelled || previous?.status === "submitted") throw new WorkspaceValidationError("This event is closed; workspace changes are unavailable.");
-  const actor = (action.employeeName ?? previous?.bwa ?? "").trim();
-  if (!actor || actor.length > 120) throw new WorkspaceValidationError("Enter the BWA name before completing workspace actions.");
+  const actor = assignedTeamActor(payload.assignedStaffNames, previous?.bwa);
+  if (!actor) throw new WorkspaceValidationError("Assign staff or enter the BWA name before completing workspace actions.");
+  if (actor.length > MAX_WORKSPACE_ACTOR_LENGTH) throw new WorkspaceValidationError("The assigned staff label is too long to record. Review the event team before completing this action.");
   if (!Number.isFinite(now.getTime())) throw new WorkspaceValidationError("Invalid action timestamp.");
   let key: string;
   if (action.action === "FULFILL_REQUEST") {

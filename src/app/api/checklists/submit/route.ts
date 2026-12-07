@@ -22,6 +22,8 @@ type SubmitChecklistRequest = {
   checklist?: EventChecklistState;
   expectedUpdatedAt?: string | null;
   requesterName?: string;
+  /** Checklist attribution label only; never an authenticated identity or a KDS requester. */
+  completionActor?: string;
   warningConfirmation?: { sourceFingerprint: string };
 };
 
@@ -50,6 +52,8 @@ export async function POST(request: Request) {
   }
   if (body.requesterName !== undefined && (typeof body.requesterName !== "string" || body.requesterName.trim().length > 120 || /[\r\n\x00-\x1f\x7f]/.test(body.requesterName))) return badRequest("Requester name must be a single line of up to 120 characters.");
   const requesterName = body.requesterName?.trim();
+  if (body.completionActor !== undefined && (typeof body.completionActor !== "string" || body.completionActor.trim().length > 2000 || /[\r\n\x00-\x1f\x7f]/.test(body.completionActor))) return badRequest("Checklist completion attribution must be a single line of up to 2000 characters.");
+  const completionActor = body.completionActor?.trim();
   try {
     for (const item of Object.values(body.checklist.food ?? {})) normalizeKitchenOrderNotes(item?.notes);
   } catch (error) { return badRequest(error instanceof Error ? error.message : "Invalid food request notes."); }
@@ -67,9 +71,9 @@ export async function POST(request: Request) {
   // A saved or client-provided receipt is not a new closeout confirmation.
   delete state.tasks[CHECKLIST_CLOSEOUT_CONFIRMATION_KEY];
   if (state.taskEvidence) delete state.taskEvidence[CHECKLIST_CLOSEOUT_CONFIRMATION_KEY];
-  const confirmationActor = requesterName || (typeof state.bwa === "string" ? state.bwa.trim() : "");
-  if (body.warningConfirmation && (!confirmationActor || confirmationActor.length > 120 || /[\r\n\x00-\x1f\x7f]/.test(confirmationActor))) {
-    return badRequest("Warning confirmation requires a staff name on a single line of up to 120 characters.");
+  const confirmationActor = completionActor || requesterName || (typeof state.bwa === "string" ? state.bwa.trim() : "");
+  if (body.warningConfirmation && (!confirmationActor || confirmationActor.length > (completionActor ? 2000 : 120) || /[\r\n\x00-\x1f\x7f]/.test(confirmationActor))) {
+    return badRequest("Warning confirmation requires a valid staff or event-team attribution label.");
   }
   const readiness = checklistReadiness(event, state, body.warningConfirmation?.sourceFingerprint);
   if (body.warningConfirmation && body.warningConfirmation.sourceFingerprint !== readiness.warningFingerprint) {

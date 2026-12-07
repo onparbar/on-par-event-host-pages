@@ -6,7 +6,7 @@ import { EventCommandCenter } from "../EventCommandCenter";
 import { EventStaffingPicker } from "../EventStaffingPicker";
 
 const hooks = vi.hoisted(() => ({ index: 0, states: [] as unknown[], refIndex: 0, refs: [] as Array<{ current: unknown }> }));
-const navigation = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
+const navigation = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), openStaffEvent: vi.fn() }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(),
   useEffect: () => {},
   useRef: (current: unknown) => {
@@ -22,7 +22,7 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
 vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
 vi.mock("../EventContext", () => ({
   EventSelectionBridge: () => null,
-  useEventContext: () => ({ preferredEventId: "501", requestedDate: "2026-11-24", selectedEvent: null, staffName: "", openStaffEvent: vi.fn() }),
+  useEventContext: () => ({ preferredEventId: "501", requestedDate: "2026-11-24", selectedEvent: null, staffName: "", openStaffEvent: navigation.openStaffEvent }),
 }));
 
 const plan: EventPlan = { id: 501, name: "Synthetic team event", date: "2026-11-24", rooms: ["Room 1"], time: "2:00 PM – 4:00 PM", day: "Tuesday", guest_count: 20, color: "#18332F", food: [], drink_options: [], entertainment: [], verification_status: "Verified" };
@@ -48,10 +48,19 @@ function action(tree: ReturnType<typeof render>) {
 
 beforeEach(() => {
   hooks.index = 0; hooks.states = []; hooks.refIndex = 0; hooks.refs = [];
-  navigation.push.mockReset(); navigation.refresh.mockReset();
+  navigation.push.mockReset(); navigation.refresh.mockReset(); navigation.openStaffEvent.mockReset();
 });
 
 describe("home Assign Staff action", () => {
+  it.each(["assigned", "unassigned", "review"] as const)("opens the exact event directly without a name chooser when staffing is %s", (status) => {
+    const props: Props = { events, initialNow, staffingByEvent: { "2026-11-24:501": { status, names: status === "unassigned" ? [] : ["Assigned team"] } } };
+    const tree = render(props);
+    const open = tree.find((element) => element.type === "button" && element.props.children === "Open Event")!;
+    open.props.onClick!({ currentTarget: {} as HTMLButtonElement });
+    expect(navigation.openStaffEvent).toHaveBeenCalledExactlyOnceWith(events[0].event);
+    expect(render(props).some((element) => element.props.className === "staff-event-opening")).toBe(false);
+    expect(tree.some((element) => element.props.id === "open-event-employee")).toBe(false);
+  });
   it("gives every event card a stable exact-date anchor for existing-assignment links", () => {
     const tree = render({ events, initialNow });
     expect(tree.filter((element) => element.type === "article").map((element) => element.props.id)).toEqual([

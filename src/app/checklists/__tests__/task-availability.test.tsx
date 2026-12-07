@@ -26,7 +26,7 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
 vi.mock("@/app/_components/EventContext", () => ({ EventSelectionBridge: () => null,
   useEventContext: () => ({ preferredEventId: null, ready: true, selectEvent: vi.fn(), clearEvent: vi.fn(), staffName: hooks.staffName }) }));
 vi.mock("@/app/_components/PortalShell", () => ({ PortalPageHeader: () => null, PortalShell: () => null, PortalStatusBadge: () => null }));
-vi.mock("@/app/_components/EventWorkspace", () => ({ EventWorkspaceRequests: () => null }));
+vi.mock("@/app/_components/EventWorkspace", () => ({ EventWorkspaceRequests: () => null, useEventWorkspace: () => null }));
 
 const event: ChecklistEvent = { id: 77, name: "Redacted package event", date: "2026-10-27", dateLabel: "Tuesday", day: "Tuesday", time: "5:30 PM - 8:30 PM",
   rooms: ["VIP 1"], guest_count: 17, color: "#18332F", food: [], drink_options: [], entertainment: [], verification_status: "Verified",
@@ -92,14 +92,14 @@ describe("staff checklist task availability", () => {
     expect(html).toContain("Oct 27, 10:29 AM Eastern");
   });
 
-  it.each(["Staff", ""])("records an optional checkbox completion using the staff name or BWA: %s", (staffName) => {
+  it.each(["Staff", ""])("records an optional checkbox completion using the genuine BWA, never a personal preference: %s", (staffName) => {
     hooks.staffName = staffName;
     const { checkbox } = cardTask();
     const before = structuredClone((hooks.states[1] as Record<number, EventChecklistState>)[77]);
     checkbox.props.onChange({ target: { checked: true } });
     const state = (hooks.states[1] as Record<number, EventChecklistState>)[77];
     expect(state.tasks["prepaid-drink-cards-labeled"]).toBe(true);
-    expect(state.taskEvidence?.["prepaid-drink-cards-labeled"]?.employeeName).toBe(staffName || "BWA");
+    expect(state.taskEvidence?.["prepaid-drink-cards-labeled"]?.employeeName).toBe("BWA");
     expect(Number.isFinite(Date.parse(state.taskEvidence!["prepaid-drink-cards-labeled"].completedAt))).toBe(true);
     expect(state.food).toEqual(before.food);
     expect(state.entertainment).toEqual(before.entertainment);

@@ -14,7 +14,6 @@ import { formatEventDate } from "@/lib/event-format";
 import { useEventContext } from "./EventContext";
 import { ConnectivityBanner } from "./ConnectivityBanner";
 import { isStaffWorkspaceRoute, STAFF_WORKSPACE_NAVIGATION } from "@/lib/operations/staff-workspace";
-import { StaffNameSelect } from "./StaffNameSelect";
 import { EventWorkspaceReminders } from "./EventWorkspace";
 import { operationalEventRequestHref } from "@/lib/operations/event-context";
 
@@ -104,10 +103,9 @@ export function PortalHeader({
 }: PortalHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [changingStaff, setChangingStaff] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
   const pathname = usePathname();
-  const { selectedEvent, requestedEventId, preferredEventId, ready, clearEvent, staffName, setStaffName, switchEvent } = useEventContext();
+  const { selectedEvent, requestedEventId, preferredEventId, ready, clearEvent, switchEvent } = useEventContext();
 
   // Keep the destination link (and its pending feedback) visible until navigation commits.
   useEffect(() => setMenuOpen(false), [pathname]);
@@ -219,12 +217,9 @@ export function PortalHeader({
           <span className="portal-event-context-label">Selected event</span>
           <strong>{selectedEvent?.eventName ?? "Requested event is not available in this view"}</strong>
           {selectedEvent ? <span>{formatEventDate(selectedEvent.date)} · {selectedEvent.time || "Time needs review"} · {selectedEvent.guestCount || "Guest count needs review"}{selectedEvent.guestCount ? " guests" : ""} · {selectedEvent.area || "Reserved area needs review"}</span> : <span>Select the matching party before making changes. A different event has not been substituted.</span>}
-          {selectedEvent ? <span>Employee: {staffName || "Select your name to open your staff workspace"}</span> : null}
           {selectedEvent?.foodRunner || selectedEvent?.poc ? <span>Food Runner: {selectedEvent.foodRunner || "Not assigned"} · POC: {selectedEvent.poc || "Not assigned"}</span> : null}
         </div>
         <div className="portal-event-context-actions">
-          {selectedEvent && (changingStaff || !staffName) ? <StaffNameSelect id="workspace-employee" onChange={(name) => { setStaffName(name); if (name) setChangingStaff(false); }} value={staffName} /> : null}
-          {selectedEvent && staffName && !changingStaff ? <button className="secondary" onClick={() => setChangingStaff(true)} type="button">Change Staff</button> : null}
           <button className="secondary" onClick={() => { if (beforeNavigate?.() !== false) (selectedEvent ? switchEvent : clearEvent)(); }} type="button">Switch Event</button>
         </div>
       </section>
@@ -243,8 +238,8 @@ export function PortalFrame({
   className?: string;
 }) {
   const pathname = usePathname();
-  const { selectedEvent, requestedEventId, staffName, ready, switchEvent } = useEventContext();
-  const workspace = Boolean(ready && selectedEvent && staffName && isStaffWorkspaceRoute(pathname) && (pathname !== "/floor-plans" || requestedEventId));
+  const { selectedEvent, requestedEventId, ready, switchEvent } = useEventContext();
+  const workspace = Boolean(ready && selectedEvent && isStaffWorkspaceRoute(pathname) && (pathname !== "/floor-plans" || requestedEventId));
   const shellRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const shell = shellRef.current;

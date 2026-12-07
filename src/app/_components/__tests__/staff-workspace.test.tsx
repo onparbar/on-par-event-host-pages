@@ -95,9 +95,10 @@ describe("staff event workspace shell", () => {
     expect(html).toContain('aria-label="Event reminders"');
     expect(html).toContain("All operations");
   });
-  it("keeps the event name, full time range, guests, area, and employee in the header", () => {
+  it("keeps event details and switching in the header without a personal-name selector", () => {
     const html = renderToStaticMarkup(createElement(PortalHeader, { sectionTitle: "Checklists", sectionSubtitle: "Event workspace" }));
-    for (const text of ["Staff training", "2:00 PM – 4:00 PM", "20 guests", "VIP 1", "Employee: Carlos", "Change Staff", "Switch Event"]) expect(html).toContain(text);
+    for (const text of ["Staff training", "2:00 PM – 4:00 PM", "20 guests", "VIP 1", "Switch Event"]) expect(html).toContain(text);
+    for (const text of ["Employee: Carlos", "Change Staff", "workspace-employee", "Select your name"]) expect(html).not.toContain(text);
   });
   it("keeps navigation available while loading without showing the old event or its controls", () => {
     const html = renderToStaticMarkup(createElement(Loading));
@@ -139,13 +140,15 @@ describe("staff event workspace shell", () => {
     expect(html).toContain('aria-label="Selected event workspace"');
     expect(html).toContain('aria-label="My event workspace"');
   });
-  it("allows name selection on a direct event link without asking for a code", () => {
+  it("opens the workspace sidebar on a direct event link with no personal name or code", () => {
     mocks.staffName = "";
     const html = renderToStaticMarkup(createElement(PortalShell, { sectionTitle: "Checklists", sectionSubtitle: "Event workspace", children: "Tasks" }));
-    expect(html).toContain('id="workspace-employee"');
-    expect(html).toContain("Select your name");
-    expect(html).toContain('<option value="Thays">Thays</option>');
-    expect(html).not.toContain('aria-label="My event workspace"');
+    expect(html).not.toContain('id="workspace-employee"');
+    expect(html).not.toContain("Select your name");
+    expect(html).not.toContain("Change Staff");
+    expect(html).toContain('aria-label="My event workspace"');
+    expect(html).toContain('aria-label="Event reminders"');
+    expect(html).toContain("Switch Event");
     expect(html).not.toContain('type="password"');
   });
   it("leaves management and the kitchen outside the focused staff sidebar", () => {

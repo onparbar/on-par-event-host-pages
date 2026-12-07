@@ -119,13 +119,26 @@ describe("reminder stages and shared actual status", () => {
     expect(result.record.poc).toBe("POC test");
     expect(result.record.food).toEqual(original.record!.food);
   });
-  it("requires matching revisions and explicit actor or BWA without autofilling assignments", () => {
+  it("requires matching revisions and an assigned team or genuine BWA without inventing a personal actor", () => {
     expect(() => applyWorkspaceAction(payload(), { action: "FOOD_OUT", expectedUpdatedAt: null }, new Date())).toThrow(/newer version/);
     const empty = buildWorkspacePayload({ event: workspaceEvent, record: null, reservations: [], scheduleAvailable: true });
     expect(() => applyWorkspaceAction(empty, { action: "FOOD_OUT", expectedUpdatedAt: null }, new Date())).toThrow(/BWA/);
-    const result = applyWorkspaceAction(empty, { action: "FOOD_OUT", employeeName: "Actor", expectedUpdatedAt: null }, new Date());
+    expect(() => applyWorkspaceAction(empty, { action: "FOOD_OUT", employeeName: "Old personal name", expectedUpdatedAt: null }, new Date())).toThrow(/Assign staff/);
+    const result = applyWorkspaceAction({ ...empty, assignedStaffNames: ["Staff A", "Staff B"] }, { action: "FOOD_OUT", employeeName: "Old personal name", expectedUpdatedAt: null }, new Date());
     expect(result.record.bwa).toBe("");
     expect(result.record.poc).toBe("");
+    expect(result.record.taskEvidence?.["food-kitchen-window"].employeeName).toBe("Staff A, Staff B");
+  });
+
+  it("keeps complete long team labels without replacing saved BWA or prior evidence", () => {
+    const original = payload();
+    const team = ["Assigned staff member one with a long full name", "Assigned staff member two with a long full name", "Assigned staff member three with a long full name"];
+    expect(team.join(", ").length).toBeGreaterThan(120);
+    const result = applyWorkspaceAction({ ...original, assignedStaffNames: team }, { action:"FOOD_OUT",employeeName:"Old session name",expectedUpdatedAt:original.record!.updatedAt }, new Date("2026-10-23T21:45:00Z"));
+    expect(result.record.taskEvidence?.["food-kitchen-window"].employeeName).toBe(team.join(", "));
+    expect(result.record.bwa).toBe(original.record!.bwa);
+    expect(result.record.tasks.existing).toBe(true);
+    expect(() => applyWorkspaceAction({ ...original, assignedStaffNames:["x".repeat(2001)] }, { action:"FOOD_OUT",expectedUpdatedAt:original.record!.updatedAt }, new Date())).toThrow("too long");
   });
   it("rejects changed source information even when checklist revision is unchanged", () => {
     const original = payload();

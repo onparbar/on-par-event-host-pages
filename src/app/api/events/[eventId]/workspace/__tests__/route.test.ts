@@ -34,6 +34,17 @@ describe("read-only shared workspace GET", () => {
   });
 });
 describe("scoped workspace POST", () => {
+  it("accepts a full team label above 120 characters but rejects labels above the paired bound", async () => {
+    const employeeName = ["Assigned staff member one with a long full name", "Assigned staff member two with a long full name", "Assigned staff member three with a long full name"].join(", ");
+    expect(employeeName.length).toBeGreaterThan(120);
+    mocks.save.mockResolvedValue({event:{id:77},record:{}});
+    expect((await post({action:"FOOD_OUT",expectedUpdatedAt:null,employeeName})).status).toBe(200);
+    expect(mocks.save.mock.calls[0][2].employeeName).toBe(employeeName);
+    mocks.save.mockClear();
+    expect((await post({action:"FOOD_OUT",expectedUpdatedAt:null,employeeName:"x".repeat(2001)})).status).toBe(400);
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
   it("sends only the validated action to its exact event/date", async () => {
     const action = { action: "FOOD_OUT", expectedUpdatedAt: null, employeeName: "BWA test", expectedSourceFingerprint: "sourcefingerprint" };
     mocks.save.mockResolvedValue({ event: { id: 77 }, record: {} });

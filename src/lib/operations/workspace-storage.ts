@@ -13,6 +13,8 @@ import { floorPlanEventSourceIds } from "@/lib/floor-plans/identity";
 import { itineraryIdentityScope } from "@/lib/itineraries/entertainment";
 import { ADMIN_STATE_EVENT_ID } from "@/lib/admin-state";
 import { StaleSaveError } from "@/lib/stale-save";
+import { loadStaffingCards } from "@/lib/staffing/service";
+import { operationalEventWindow } from "./command-center";
 import type { GoTabIntegrationStorage } from "@/lib/gotab/storage";
 import { applyWorkspaceAction, buildWorkspacePayload, normalizeWorkspaceSettings, workspaceActivityEvidence, WorkspaceValidationError, type WorkspaceAction, type WorkspaceSettings } from "./workspace";
 
@@ -28,6 +30,7 @@ type WorkspaceStorageOptions = {
   findVip?: typeof findVipPrepReservationByEventId;
   now?: () => Date;
   deliveries?: Pick<GoTabIntegrationStorage, "listEventFoodDelivery">;
+  loadStaffing?: typeof loadStaffingCards;
 };
 
 function isEventPlan(value: unknown, id: number): value is EventPlan {
@@ -112,7 +115,19 @@ export async function loadEventWorkspace(requestedEventId: string, date: string 
     warnings.push("The saved entertainment schedule is unavailable. Refresh before relying on activity times.");
   }
   const settings = normalizeWorkspaceSettings((admin?.tasks as Record<string, unknown> | undefined)?.[WORKSPACE_SETTINGS_KEY]);
-  return buildWorkspacePayload({ event, record, reservations, sourceEventIds, scheduleAvailable, cancelled, warnings, settings });
+  let assignedStaffNames: string[] = [];
+  const eventWindow = operationalEventWindow(event);
+  if (!unsafeRecordIdentity && !cancelled && !sourceEventId.startsWith("vip-") && (!event.source_event_id || event.source_event_id === sourceEventId) && eventWindow && process.env.EVENT_HOST_PUBLIC_STAFFING_ENABLED === "true") {
+    try {
+      const cards = await (options.loadStaffing ?? loadStaffingCards)([{
+        eventId: sourceEventId, date: event.date, startAt: eventWindow.startsAt, endAt: eventWindow.endsAt,
+      }], { allowPublicAssignments: true, ...(options.now ? { now: options.now() } : {}) });
+      assignedStaffNames = cards[`${event.date}:${sourceEventId}`]?.names ?? [];
+    } catch {
+      warnings.push("The assigned event team could not be loaded. Saved checklist staff names remain available; no different team was substituted.");
+    }
+  }
+  return { ...buildWorkspacePayload({ event, record, reservations, sourceEventIds, scheduleAvailable, cancelled, warnings, settings }), assignedStaffNames };
 }
 
 export async function saveEventWorkspaceAction(requestedEventId: string, date: string | null, action: WorkspaceAction, options: WorkspaceStorageOptions = {}) {

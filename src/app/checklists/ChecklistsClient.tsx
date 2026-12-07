@@ -15,8 +15,10 @@ import {
 import type { ChecklistEvent } from "@/lib/checklist-events";
 import { checklistReadiness } from "@/lib/checklist-readiness";
 import { EventSelectionBridge, useEventContext } from "@/app/_components/EventContext";
+import { useEventWorkspace } from "@/app/_components/EventWorkspace";
 import AddOnQuickOrder, { addQuickOrderQuantity, isValidQuickOrder, type QuickOrderInput, type QuickOrderResult } from "./AddOnQuickOrder";
 import { operationalEventFromPlan } from "@/lib/operations/event-context";
+import { assignedTeamActor } from "@/lib/operations/assigned-team-actor";
 import { contractSetup, reconcileChecklistSetup, setupTaskFingerprint } from "@/lib/operations/setup";
 import { eventFoodDeliveryState, type EventFoodDelivery } from "@/lib/gotab/delivery";
 import {
@@ -64,6 +66,11 @@ const EMPTY_META: EventChecklistMeta = { status: "draft", updatedAt: null, submi
 function recordForEvent(records: ReadonlyMap<number, ChecklistRecord>, event: ChecklistEvent) {
   const record = records.get(event.id);
   return record?.eventDate === event.date ? record : undefined;
+}
+
+function prefillChecklistBwa(state: EventChecklistState, names?: readonly string[]) {
+  const assigned = assignedTeamActor(names);
+  return !state.bwa.trim() && assigned ? { ...state, bwa: assigned } : state;
 }
 
 function buildInitialChecklistMap(events: readonly ChecklistEvent[], records: ReadonlyMap<number, ChecklistRecord>) {
@@ -150,7 +157,16 @@ export default function ChecklistsClient({
   workspace?: ChecklistWorkspace;
   sourceWarning?: string;
 }) {
-  const { preferredEventId, ready: contextReady, selectEvent, clearEvent, staffName } = useEventContext();
+  const { preferredEventId, ready: contextReady, selectEvent, clearEvent } = useEventContext();
+  const workspacePayload = useEventWorkspace()?.payload;
+  const namesForEvent = (event: ChecklistEvent) => workspacePayload && workspacePayload.event.date === event.date &&
+    (workspacePayload.event.source_event_id ?? String(workspacePayload.event.id)) === (event.source_event_id ?? String(event.id)) &&
+    Array.isArray(workspacePayload.assignedStaffNames) ? workspacePayload.assignedStaffNames : staffingPrefills?.[event.source_event_id ?? String(event.id)];
+  const completionActor = (event: ChecklistEvent, state: EventChecklistState) => assignedTeamActor(namesForEvent(event), state.bwa);
+  const requester = (event: ChecklistEvent, state: EventChecklistState) => {
+    const name = completionActor(event, state);
+    return name && name.length <= 120 && !/[\r\n\x00-\x1f\x7f]/.test(name) ? { requesterName: name } : {};
+  };
   const savedRecordsById = useMemo(() => new Map(initialRecords?.map((record) => [record.eventId, record])), [initialRecords]);
   const eligibleEvents = useMemo(
     () =>
@@ -346,7 +362,8 @@ export default function ChecklistsClient({
 
     for (const eventId of availableIds) {
       const event = events.find((item) => item.id === eventId);
-      const checklist = checklistsByEvent[eventId];
+      const checklist = checklistsByEvent[eventId] && (event && !touchedBwaEventIds.current.has(eventId)
+        ? prefillChecklistBwa(checklistsByEvent[eventId], namesForEvent(event)) : checklistsByEvent[eventId]);
       const syncFoodAddOns = options?.syncFoodAddOns === false ? false : dirtyFoodEventIds.includes(eventId);
 
       if (!event || !checklist || metaByEvent[eventId]?.status === "submitted") {
@@ -378,7 +395,7 @@ export default function ChecklistsClient({
             expectedUpdatedAt: metaByEventRef.current[eventId]?.updatedAt ?? null,
             checklist,
             syncFoodAddOns,
-            ...((staffName.trim() || checklist.bwa.trim()) ? { requesterName: staffName.trim() || checklist.bwa.trim() } : {}),
+            ...requester(event, checklist),
           }),
         });
 
@@ -470,13 +487,14 @@ export default function ChecklistsClient({
 
   const submitChecklist = useEffectEvent(async (eventId: number) => {
     const event = events.find((item) => item.id === eventId);
-    const checklist = checklistsByEvent[eventId];
+    const checklist = checklistsByEvent[eventId] && (event && !touchedBwaEventIds.current.has(eventId)
+      ? prefillChecklistBwa(checklistsByEvent[eventId], namesForEvent(event)) : checklistsByEvent[eventId]);
 
     if (loadState !== "ready" || !event || !checklist || metaByEventRef.current[eventId]?.status === "submitted" || conflictByEvent[eventId] || inFlightEventIds.current.has(eventId)) {
       return;
     }
     const currentReadiness = checklistReadiness(event, checklist);
-    const actor = staffName.trim() || checklist.bwa.trim();
+    const actor = completionActor(event, checklist);
     const confirmation = warningConfirmationByEvent[eventId];
     const confirmedWarnings = currentReadiness.warningFingerprint && confirmation?.sourceFingerprint === currentReadiness.warningFingerprint && confirmation.employeeName === actor;
     if (!currentReadiness.canSubmit && !(confirmedWarnings && currentReadiness.canSubmitAfterWarningConfirmation)) return;
@@ -500,8 +518,9 @@ export default function ChecklistsClient({
           eventDate: event.date,
           expectedUpdatedAt: metaByEventRef.current[eventId]?.updatedAt ?? null,
           checklist,
+          ...(actor ? { completionActor: actor } : {}),
           ...(confirmedWarnings ? { warningConfirmation: { sourceFingerprint: currentReadiness.warningFingerprint } } : {}),
-          ...((staffName.trim() || checklist.bwa.trim()) ? { requesterName: staffName.trim() || checklist.bwa.trim() } : {}),
+          ...requester(event, checklist),
         }),
       });
 
@@ -552,11 +571,13 @@ export default function ChecklistsClient({
   });
 
   const activeEvent = checklistEventForSelection(visibleEvents, preferredEventId, activeEventId);
-  const activeChecklist = activeEvent ? checklistsByEvent[activeEvent.id] : undefined;
+  const rawActiveChecklist = activeEvent ? checklistsByEvent[activeEvent.id] : undefined;
+  const activeChecklist = activeEvent && rawActiveChecklist && metaByEvent[activeEvent.id]?.status !== "submitted" && !touchedBwaEventIds.current.has(activeEvent.id)
+    ? prefillChecklistBwa(rawActiveChecklist, namesForEvent(activeEvent)) : rawActiveChecklist;
   const activeMeta = activeEvent ? metaByEvent[activeEvent.id] : undefined;
   const activeSaveState = activeEvent ? saveStateByEvent[activeEvent.id] : "idle";
   const activeReadiness = activeEvent && activeChecklist ? checklistReadiness(activeEvent, activeChecklist) : null;
-  const activeWarningActor = staffName.trim() || activeChecklist?.bwa.trim() || "";
+  const activeWarningActor = activeEvent && activeChecklist ? completionActor(activeEvent, activeChecklist) : "";
   const activeWarningFingerprint = activeReadiness?.warningFingerprint ?? null;
   useEffect(() => {
     if (!activeEvent) return;
@@ -655,14 +676,12 @@ export default function ChecklistsClient({
 
   const isSubmitted = activeMeta.status === "submitted";
   const isEditable = loadState === "ready" && !isSubmitted && activeSaveState !== "submitting";
-  const assignedBwaNames = isEditable && !activeChecklist.bwa && !activeMeta.updatedAt
-    && !recordForEvent(savedRecordsById, activeEvent) && !touchedBwaEventIds.current.has(activeEvent.id)
-    ? staffingPrefills?.[activeEvent.source_event_id ?? String(activeEvent.id)] ?? [] : [];
+  const assignedNames = namesForEvent(activeEvent) ?? [];
   const foodSaveBusy = activeKitchenSyncState === "syncing" || activeSaveState === "saving";
   const canSendFood = isEditable && !conflictByEvent[activeEvent.id] && !foodSaveBusy;
   const readiness = activeReadiness!;
   const setup = contractSetup(activeEvent);
-  const warningActor = staffName.trim() || activeChecklist.bwa.trim();
+  const warningActor = completionActor(activeEvent, activeChecklist);
   const warningConfirmation = warningConfirmationByEvent[activeEvent.id];
   const warningsConfirmed = Boolean(readiness.warningFingerprint && warningConfirmation?.sourceFingerprint === readiness.warningFingerprint && warningConfirmation.employeeName === warningActor);
   const canSubmit = isEditable && (readiness.canSubmit || warningsConfirmed && readiness.canSubmitAfterWarningConfirmation) && !conflictByEvent[activeEvent.id] && !["submitting", "saving"].includes(activeSaveState);
@@ -757,13 +776,10 @@ export default function ChecklistsClient({
                 disabled={!isEditable}
                 label="BWA"
                 value={activeChecklist.bwa}
-                placeholder={assignedBwaNames.join(", ") || "Type employee name"}
+                placeholder="Type employee name"
                 onChange={(value) => enterBwa(value)}
               />
-              {assignedBwaNames.length ? <div className="meta">
-                <p>From this event’s staffing assignment. Choose the BWA or type another name.</p>
-                {assignedBwaNames.map((name) => <button type="button" className="button-link" key={name} onClick={() => enterBwa(name)}>Use {name}</button>)}
-              </div> : null}
+              {assignedNames.length ? <p className="meta">Checklist completion team: {assignedTeamActor(assignedNames)}. This is event staffing attribution, not individual sign-in.</p> : null}
             </div>
           </div>
           <div className="notes-grid">
@@ -809,7 +825,7 @@ export default function ChecklistsClient({
                   return next;
                 });
               }} />
-              <span>I reviewed the unresolved contract warnings and confirm this checklist can be submitted with them retained for Admin.<small className="meta">{warningActor ? `Staff-entered confirmation: ${warningActor}. Name, submission time, and the warnings will be saved with the final record.` : "Enter the BWA or select your staff name before confirming."}</small></span>
+              <span>I reviewed the unresolved contract warnings and confirm this checklist can be submitted with them retained for Admin.<small className="meta">{warningActor ? `Event team confirmation: ${warningActor}. Name, submission time, and the warnings will be saved with the final record.` : "Assign staff to this event or enter the BWA before confirming."}</small></span>
             </label>
           </section> : null}
           <div className="checklist-actions">
@@ -852,10 +868,10 @@ export default function ChecklistsClient({
                       <input
                         type="checkbox"
                         checked={activeChecklist.tasks[item.key]}
-                        disabled={!isEditable || !(staffName.trim() || activeChecklist.bwa.trim())}
+                        disabled={!isEditable || !completionActor(activeEvent, activeChecklist)}
                         onChange={(event) => {
                           const checked = event.target.checked;
-                          updateEventChecklist(activeEvent.id, (current) => completeChecklistTask(current, item.key, checked, staffName, new Date().toISOString(), setupTaskFingerprint(activeEvent, item.key, setup)));
+                          updateEventChecklist(activeEvent.id, (current) => completeChecklistTask(current, item.key, checked, completionActor(activeEvent, current), new Date().toISOString(), setupTaskFingerprint(activeEvent, item.key, setup)));
                         }}
                       />
                       <span>{item.label}{requirement.critical && requirement.applicability !== "optional" ? " · Critical" : ""}<small className="meta">{requirement.applicability === "optional" ? "Available if needed — check against the contract." : requirement.applicability === "needs-review" ? requirement.reason : requirement.dueAt ? `Due ${formatTimestamp(requirement.dueAt)} Eastern` : section.title}{evidence && activeChecklist.tasks[item.key] ? ` · Recorded by ${evidence.employeeName} · ${formatTimestamp(evidence.completedAt)} Eastern` : ""}</small></span>
@@ -904,6 +920,7 @@ export default function ChecklistsClient({
     }
 
     revisionByEventRef.current[eventId] = (revisionByEventRef.current[eventId] ?? 0) + 1;
+    const event = events.find((item) => item.id === eventId);
     setChecklistsByEvent((current) => {
       const existing = current[eventId];
       if (!existing) {
@@ -912,7 +929,7 @@ export default function ChecklistsClient({
 
       return {
         ...current,
-        [eventId]: updater(existing),
+        [eventId]: updater(event && !touchedBwaEventIds.current.has(eventId) ? prefillChecklistBwa(existing, namesForEvent(event)) : existing),
       };
     });
     setDirtyEventIds((current) => (current.includes(eventId) ? current : [...current, eventId]));
@@ -923,8 +940,9 @@ export default function ChecklistsClient({
   }
 
   async function submitQuickOrder(eventId: number, order: QuickOrderInput): Promise<QuickOrderResult> {
-    const current = checklistsByEvent[eventId];
     const event = events.find((item) => item.id === eventId);
+    const current = checklistsByEvent[eventId] && (event && !touchedBwaEventIds.current.has(eventId)
+      ? prefillChecklistBwa(checklistsByEvent[eventId], namesForEvent(event)) : checklistsByEvent[eventId]);
     const itemStateKey = `${eventId}:${order.key}`;
     if (!event || !current || !isValidQuickOrder(order) || loadState !== "ready" ||
       metaByEventRef.current[eventId]?.status === "submitted" || conflictByEvent[eventId] ||
@@ -968,7 +986,7 @@ export default function ChecklistsClient({
           checklist,
           syncFoodAddOns: foodOrder,
           ...(foodOrder ? { syncFoodAddOnKeys: [order.key], sourceType: order.category === "refills" ? "REFILL" : "EVENT_HOST_ADDON" } : {}),
-          ...((staffName.trim() || current.bwa.trim()) ? { requesterName: staffName.trim() || current.bwa.trim() } : {}),
+          ...requester(event, current),
         }),
       });
       const payload = await response.json() as ChecklistSaveResponse;
