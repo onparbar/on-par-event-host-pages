@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isValidEntertainmentDate, todayInEntertainmentTimeZone } from "@/lib/entertainment/time";
 import { isSameOriginOperationalRequest } from "@/lib/operational-access";
 import { isPreviewReviewOnly } from "@/lib/operations/preview-review";
-import { staffingWindow } from "@/lib/staffing/domain";
+import { MANUAL_BROOKE, staffingWindow } from "@/lib/staffing/domain";
 import { loadOperationalStaffingRoster, OPERATIONAL_REVIEW_TOKEN_MAX_LENGTH, saveOperationalStaffingTeam } from "@/lib/staffing/operational";
 import { staffingOrigin } from "@/lib/staffing/security";
 import { StaffingReviewError, type StaffingAssignmentChoice } from "@/lib/staffing/service";
@@ -28,7 +28,9 @@ function eventDateError(eventId: unknown, date: unknown) {
 
 function assignmentChoice(value: unknown): StaffingAssignmentChoice | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { shiftId, confirmMove, confirmPartialCoverage } = value as Record<string, unknown>;
+  const { shiftId, manualEmployeeId, confirmMove, confirmPartialCoverage } = value as Record<string, unknown>;
+  if (manualEmployeeId !== undefined) return manualEmployeeId === MANUAL_BROOKE.employeeId && shiftId === undefined
+    ? { manualEmployeeId } : null;
   return id(shiftId) ? { shiftId, ...(confirmMove === true ? { confirmMove: true } : {}),
     ...(confirmPartialCoverage === true ? { confirmPartialCoverage: true } : {}) } : null;
 }
@@ -43,6 +45,8 @@ export async function GET(request: Request) {
     const roster = await loadOperationalStaffingRoster(eventId!, date!);
     if (!roster) return error("This event isn't in the verified staffing schedule for this date.", 404);
     return NextResponse.json({ version: roster.version, selectedShiftIds: roster.selectedShiftIds, reviewToken: roster.reviewToken,
+      selectedManualEmployeeIds: roster.selectedManualEmployeeIds,
+      manualEmployees: roster.manualEmployees?.map(({ employeeId, employeeName, conflict }) => ({ employeeId, employeeName, conflict })),
       shifts: roster.shifts.map(({ shiftId, employeeId, employeeName, startAt, endAt, coversEvent, needsMove, conflict }) => ({
         shiftId, employeeId, employeeName, startAt, endAt, coversEvent, needsMove, conflict,
       })),
@@ -73,7 +77,7 @@ export async function POST(request: Request) {
   }
   if (!Array.isArray(body.choices) || body.choices.length > 100) return error("Choose distinct published shifts.", 400);
   const choices = body.choices.map(assignmentChoice);
-  if (!choices.every((choice) => choice !== null) || new Set(choices.map((choice) => choice.shiftId)).size !== choices.length) {
+  if (!choices.every((choice) => choice !== null) || new Set(choices.map((choice) => choice.shiftId ?? choice.manualEmployeeId)).size !== choices.length) {
     return error("Choose distinct published shifts.", 400);
   }
   try {

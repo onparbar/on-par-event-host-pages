@@ -73,7 +73,8 @@ describe("inline staffing roster", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     const { notes: _notes, ...publicShift } = shift;
-    expect(await response.json()).toEqual({ version: 1, selectedShiftIds: ["113"], shifts: [
+    expect(await response.json()).toEqual({ version: 1, selectedShiftIds: ["113"], selectedManualEmployeeIds: [],
+      manualEmployees: [{ employeeId: "event-host-manual:brooke-swallows", employeeName: "Brooke Swallows", conflict: false }], shifts: [
       { ...publicShift, coversEvent: true, needsMove: true, conflict: false },
       { ...publicShift, shiftId: "112", startAt: `${date}T18:00:00Z`, coversEvent: false, needsMove: false, conflict: true },
       { ...publicShift, shiftId: "113", employeeId: "22", employeeName: "Synthetic Two", coversEvent: true, needsMove: false, conflict: false },

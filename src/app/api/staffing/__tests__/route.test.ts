@@ -13,6 +13,7 @@ vi.mock("@/lib/staffing/operational", () => ({
 import { GET, POST } from "../route";
 import { StaffingReviewError } from "@/lib/staffing/service";
 import { StaleSaveError } from "@/lib/stale-save";
+import { MANUAL_BROOKE } from "@/lib/staffing/domain";
 
 const origin = "https://events.example";
 const date = "2026-11-10";
@@ -40,6 +41,12 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); vi.useRealTimers(); });
 
 describe("passwordless event staffing roster", () => {
+  it("returns only the approved manual option's minimal public fields", async () => {
+    mocks.load.mockResolvedValue({ ...roster, selectedManualEmployeeIds: [MANUAL_BROOKE.employeeId],
+      manualEmployees: [{ ...MANUAL_BROOKE, conflict: false, notes: "not public" }] });
+    expect(await (await get()).json()).toEqual({ ...roster, selectedManualEmployeeIds: [MANUAL_BROOKE.employeeId],
+      manualEmployees: [{ ...MANUAL_BROOKE, conflict: false }] });
+  });
   it.each([undefined, "", "false", "TRUE", " true "])("requires the exact explicit public staffing flag (%s)", async (value) => {
     vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", value);
     expect((await get()).status).toBe(503);
@@ -100,6 +107,22 @@ describe("passwordless event staffing roster", () => {
 });
 
 describe("passwordless event team replacement", () => {
+  it("accepts only the approved manual employee ID and never trusts a supplied employee name", async () => {
+    const response = await post({ ...change, choices: [{ manualEmployeeId: MANUAL_BROOKE.employeeId, employeeName: "Not trusted" }] });
+    expect(response.status).toBe(200);
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ choices: [{ manualEmployeeId: MANUAL_BROOKE.employeeId }] }));
+  });
+
+  it.each([
+    { choices: [{ manualEmployeeId: "another-employee" }] },
+    { choices: [{ manualEmployeeId: MANUAL_BROOKE.employeeId, shiftId: "111" }] },
+    { choices: [{ manualEmployeeId: MANUAL_BROOKE.employeeId }, { manualEmployeeId: MANUAL_BROOKE.employeeId }] },
+    { choices: [{ employeeName: "Brooke Swallows" }] },
+  ])("rejects arbitrary, mixed or duplicated manual choices (%j)", async ({ choices }) => {
+    expect((await post({ ...change, choices })).status).toBe(400);
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
   it("saves one reviewed team without Admin sign-in and returns only the version", async () => {
     const response = await post(change);
     expect(response.status).toBe(200);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryKitchenStorage } from "@/lib/kitchen/storage";
-import { encryptTripleseatTokenState, LiveTripleseatAdapter } from "@/lib/kitchen/tripleseat";
+import { decryptTripleseatTokenState, encryptTripleseatTokenState, LiveTripleseatAdapter } from "@/lib/kitchen/tripleseat";
 
 const start = "2026-11-10", end = "2026-11-16";
 const now = Date.parse(`${start}T12:00:00Z`);
@@ -102,6 +102,92 @@ describe("strict Tripleseat staffing reads", () => {
     await expect(client.fetchStaffingEventsForRange(start, end)).rejects.toThrow("existing unexpired Tripleseat access token");
     expect(request).toHaveBeenCalledOnce();
     expect(getToken).toHaveBeenCalledOnce();
+    expect(saveToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("operational Tripleseat staffing authorization maintenance", () => {
+  it("renews expired authorization once and persists it before scoped metadata GETs", async () => {
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/oauth2/token") {
+        expect(init?.method).toBe("POST");
+        expect(new URLSearchParams(String(init?.body)).get("grant_type")).toBe("refresh_token");
+        expect(new URLSearchParams(String(init?.body)).get("refresh_token")).toBe("stored-refresh");
+        return Response.json({ access_token: "renewed-access", refresh_token: "renewed-refresh", expires_in: 3600 });
+      }
+      expect(init).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer renewed-access");
+      expect(url.searchParams.has("show_financial")).toBe(false);
+      if (url.pathname.endsWith("/events/search")) {
+        expect(url.searchParams.get("location_ids")).toBe("26059");
+        return Response.json({ total_pages: 1, results: [{ id: 91 }] });
+      }
+      expect(url.pathname).toBe("/v1/events/91");
+      expect(url.search).toBe("");
+      return Response.json({ event: detail });
+    });
+    const { client, getToken, saveToken } = adapter(request, { token: storedToken(now - 1) });
+    const events = await client.fetchStaffingEventsForRange(start, end, { refreshAuthorization: true });
+    expect(events).toEqual([{ eventId: "91", eventName: detail.name, localDate: start,
+      eventStartAt: detail.event_start_iso8601, eventEndAt: detail.event_end_iso8601 }]);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(getToken).toHaveBeenCalledOnce();
+    expect(saveToken).toHaveBeenCalledOnce();
+    const saved = saveToken.mock.calls[0][0];
+    expect(saved.expiresAt).toBe(new Date(now + 3600_000).toISOString());
+    expect(decryptTripleseatTokenState(saved.encryptedTokens, key)).toEqual({
+      accessToken: "renewed-access", refreshToken: "renewed-refresh", expiresAt: now + 3600_000,
+    });
+  });
+
+  it("coalesces concurrent operational authorization renewal through the existing adapter", async () => {
+    let releaseRefresh: () => void;
+    const barrier = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/oauth2/token") {
+        await barrier;
+        return Response.json({ access_token: "renewed-access", expires_in: 3600 });
+      }
+      expect(init).toMatchObject({ method: "GET", redirect: "error" });
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer renewed-access");
+      return Response.json({ total_pages: 0, results: [] });
+    });
+    const { client, saveToken } = adapter(request, { token: storedToken(now - 1) });
+    const reads = Promise.all([
+      client.fetchStaffingEventsForRange(start, end, { refreshAuthorization: true }),
+      client.fetchStaffingEventsForRange(start, end, { refreshAuthorization: true }),
+    ]);
+    await vi.waitFor(() => expect(request.mock.calls.filter(([url]) => String(url).endsWith("/oauth2/token"))).toHaveLength(1));
+    releaseRefresh!();
+    expect(await reads).toEqual([[], []]);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(saveToken).toHaveBeenCalledOnce();
+  });
+
+  it("stops without event reads or persistence when operational renewal is rejected", async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({}, { status: 403 }));
+    const { client, saveToken } = adapter(request, { token: storedToken(now - 1) });
+    await expect(client.fetchStaffingEventsForRange(start, end, { refreshAuthorization: true })).rejects.toThrow("OAuth refresh was rejected (403)");
+    expect(request).toHaveBeenCalledExactlyOnceWith("https://api.tripleseat.com/oauth2/token", expect.objectContaining({ method: "POST" }));
+    expect(saveToken).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 302])("does not refresh, retry or fall back after a scoped HTTP %s failure", async (status) => {
+    const request = vi.fn().mockResolvedValue(Response.json({}, { status }));
+    const { client, saveToken } = adapter(request);
+    await expect(client.fetchStaffingEventsForRange(start, end, { refreshAuthorization: true })).rejects.toThrow(`failed (${status})`);
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/events/search?"), expect.objectContaining({ method: "GET", redirect: "error" }));
+    expect(saveToken).not.toHaveBeenCalled();
+  });
+
+  it("retains strict complete-pagination checks when operational renewal is allowed", async () => {
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ total_pages: 2, results: [{ id: 91 }] }))
+      .mockResolvedValueOnce(Response.json({ total_pages: 2, results: [] }));
+    const { client, saveToken } = adapter(request);
+    await expect(client.fetchStaffingEventsForRange(start, end, { refreshAuthorization: true })).rejects.toThrow("did not complete every page");
+    expect(request).toHaveBeenCalledTimes(2);
     expect(saveToken).not.toHaveBeenCalled();
   });
 });

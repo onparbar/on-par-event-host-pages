@@ -88,7 +88,7 @@ function retainSavedAssignments(candidate: StaffingState, previous: StaffingStat
   ] } };
 }
 
-/** Provider verification is read-only, including its failure path; nothing is saved by opening a card. */
+/** Opening a card never saves assignments or snapshots; provider authorization may use its normal renewal flow. */
 export async function loadOperationalStaffingRoster(eventId: string, date: string, dependencies: OperationalStaffingDependencies = {}) {
   const now = dependencies.now ?? new Date();
   if (eventId.startsWith("vip-") || date < todayInEntertainmentTimeZone(now)) return null;
@@ -132,7 +132,7 @@ export async function saveOperationalStaffingTeam(change: OperationalStaffingTea
   const updated = await updateStaffingOverride({ action: "replace-team", ...change }, {
     now, load: async () => candidate, save: async (next) => next,
   });
-  const selected = new Set(change.choices.map(({ shiftId }) => shiftId));
+  const selected = new Set(change.choices.flatMap(({ shiftId }) => shiftId ? [shiftId] : []));
   const priorAssignments = previous.reconciliation?.assignments ?? [];
   const calculated = updated.reconciliation!;
   const assignments = [

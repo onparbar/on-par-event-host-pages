@@ -85,7 +85,9 @@ export interface TripleseatAdapter {
     endDate: string,
     exactEventId?: string,
   ): Promise<TripleseatEventPlanSource[]>;
-  fetchStaffingEventsForRange?(startDate: string, endDate: string): Promise<TripleseatStaffingEvent[]>;
+  fetchStaffingEventsForRange?(startDate: string, endDate: string, options?: {
+    refreshAuthorization?: boolean;
+  }): Promise<TripleseatStaffingEvent[]>;
   fetchEntertainmentEventsForDate?(
     date: string,
   ): Promise<EntertainmentSourceEvent[]>;
@@ -1081,7 +1083,7 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
     return response.json();
   }
 
-  /** Staffing must never initialize, refresh, or persist Kitchen's OAuth state. */
+  /** Diagnostic staffing reads never initialize, refresh, or persist Kitchen's OAuth state. */
   private async staffingRequest(): Promise<StaffingRequest> {
     const unavailable = () => new Error("An existing unexpired Tripleseat access token could not be verified for staffing.");
     if (!this.configuredEncryptionKey) throw unavailable();
@@ -1743,12 +1745,16 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
   }
 
   /** Staffing needs authoritative identity and clock times, not BEOs, menus, or guest details. */
-  async fetchStaffingEventsForRange(startDate: string, endDate: string): Promise<TripleseatStaffingEvent[]> {
+  async fetchStaffingEventsForRange(startDate: string, endDate: string, options: {
+    refreshAuthorization?: boolean;
+  } = {}): Promise<TripleseatStaffingEvent[]> {
     if (!isValidKitchenDate(startDate) || !isValidKitchenDate(endDate) || startDate > endDate) {
       throw new Error("Staffing event range must use ordered YYYY-MM-DD dates.");
     }
     if (!this.locationId.trim()) throw new Error("Tripleseat staffing location is not configured.");
-    const request = await this.staffingRequest();
+    const request: StaffingRequest = options.refreshAuthorization === true
+      ? (path) => this.requestJson(path, { method: "GET", redirect: "error" })
+      : await this.staffingRequest();
     const summaries = await this.eventSummaries(startDate, endDate, null, request);
     const events: TripleseatStaffingEvent[] = [];
     const operating = new Set(["DEFINITE", "TENTATIVE", "CLOSED"]);

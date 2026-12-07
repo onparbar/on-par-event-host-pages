@@ -2,6 +2,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventStaffingPicker } from "../EventStaffingPicker";
+import { MANUAL_BROOKE } from "@/lib/staffing/domain";
 
 const hooks = vi.hoisted(() => ({ index: 0, states: [] as unknown[], refIndex: 0,
   refs: [] as Array<{ current: unknown }>, effects: [] as Array<() => unknown> }));
@@ -49,6 +50,31 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("password-free inline staffing picker", () => {
+  it("labels Brooke as manual, saves alongside multiple staff without a fake shift, and permits removal", async () => {
+    const manual = { ...MANUAL_BROOKE, conflict: false };
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ ...roster, manualEmployees: [manual], selectedManualEmployeeIds: [] }))
+      .mockResolvedValueOnce(Response.json({ version: 8 }));
+    vi.stubGlobal("fetch", request); await load();
+    expect(render()).toContain("Manual assignment · not a published shift");
+    expect(render()).toContain("schedule coverage not verified");
+    checkboxes()[2].props.onChange!();
+    await click("Save staffing team (3)");
+    expect(body(request, 1).choices).toEqual([{ shiftId: "shift-1" }, { shiftId: "shift-2" }, { manualEmployeeId: MANUAL_BROOKE.employeeId }]);
+  });
+
+  it("prevents selecting both manual Brooke and her full-name provider shift", async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({ ...roster, selectedShiftIds: [],
+      selectedManualEmployeeIds: [MANUAL_BROOKE.employeeId], manualEmployees: [{ ...MANUAL_BROOKE, conflict: false }],
+      shifts: [{ ...roster.shifts[0], employeeName: MANUAL_BROOKE.employeeName }] }));
+    vi.stubGlobal("fetch", request); await load();
+    expect(checkboxes()[0].props.disabled).toBe(true);
+    expect(checkboxes()[1].props.checked).toBe(true);
+    checkboxes()[1].props.onChange!();
+    expect(checkboxes()[0].props.disabled).toBe(false);
+    checkboxes()[0].props.onChange!();
+    expect(checkboxes()[1].props.disabled).toBe(true);
+  });
+
   it("loads employees by GET only, without an Admin session or any automatic write", async () => {
     const request = vi.fn().mockResolvedValue(Response.json(roster));
     vi.stubGlobal("fetch", request); await load();
@@ -85,7 +111,7 @@ describe("password-free inline staffing picker", () => {
       .mockResolvedValueOnce(Response.json({ version: 8 }));
     vi.stubGlobal("fetch", request); await load(); checkboxes()[0].props.onChange!();
     await click("Save staffing team (1)");
-    expect(globalThis.confirm).toHaveBeenCalledWith(expect.stringContaining("Unchecked shifts will be removed"));
+    expect(globalThis.confirm).toHaveBeenCalledWith(expect.stringContaining("Unchecked staff will be removed"));
     expect(globalThis.confirm).toHaveBeenCalledWith(expect.stringContaining("move to this event"));
     expect(globalThis.confirm).toHaveBeenCalledWith(expect.stringContaining("don’t cover the full event"));
     expect(body(request, 1).choices).toEqual([{ shiftId: "shift-2", confirmMove: true, confirmPartialCoverage: true }]);

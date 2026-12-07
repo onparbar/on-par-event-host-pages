@@ -51,7 +51,7 @@ describe("Staffing snapshot service", () => {
       localDate: event.date, eventStartAt: event.startAt, eventEndAt: event.endAt }]);
     setTripleseatAdapterForTests({ sourceMode: "live", fetchStaffingEventsForRange } as unknown as TripleseatAdapter);
     const state = await refreshStaffing({ ...persistence(), now, readShifts: async () => [shift] });
-    expect(fetchStaffingEventsForRange).toHaveBeenCalledExactlyOnceWith("2026-11-09", "2026-11-17");
+    expect(fetchStaffingEventsForRange).toHaveBeenCalledExactlyOnceWith("2026-11-09", "2026-11-17", { refreshAuthorization: true });
     expect(write).not.toHaveBeenCalled();
     expect(await operations.getSyncState()).toBeNull();
     expect(state.reconciliation?.assignments).toHaveLength(1);

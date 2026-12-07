@@ -32,6 +32,18 @@ export type StaffingAssignment = StaffingSuppression & {
   source: "automatic" | "manual";
 };
 
+/** Explicitly approved manual employee; this is not a published provider shift. */
+export const MANUAL_BROOKE = { employeeId: "event-host-manual:brooke-swallows", employeeName: "Brooke Swallows" } as const;
+
+export function staffingEmployeeIdentity(employee: { employeeId: string; employeeName: string }) {
+  return employee.employeeName === MANUAL_BROOKE.employeeName ? MANUAL_BROOKE.employeeId : employee.employeeId;
+}
+
+export function approvedManualStaffingAssignment(row: StaffingAssignment) {
+  return row.source === "manual" && row.shiftId === null && row.employeeId === MANUAL_BROOKE.employeeId &&
+    row.employeeName === MANUAL_BROOKE.employeeName;
+}
+
 export type StaffingEventStatus = "assigned" | "unassigned" | "review" | "unverified";
 
 export type StaffingReview = {
@@ -180,27 +192,33 @@ export function reconcileStaffing(input: {
   const manualReviewEventIds = new Set<string>();
   for (const row of manual) {
     const event = eventById.get(row.eventId);
-    if (!row.shiftId) {
+    if (!row.shiftId && !approvedManualStaffingAssignment(row)) {
       reviews.push({ code: "unverified-assignment", eventIds: [row.eventId] });
       manualReviewEventIds.add(row.eventId);
       continue;
     }
     if (!event) continue;
-    const shift = shiftById.get(row.shiftId);
-    if (!shift || shift.employeeId !== row.employeeId || event.date !== row.eventDate || !staffingShiftIsOnEventDay(shift, event.date)) {
+    if (approvedManualStaffingAssignment(row) && (event.date !== row.eventDate || manual.some((other) =>
+      other.eventId !== row.eventId && staffingEmployeeIdentity(other) === staffingEmployeeIdentity(row) &&
+      (eventById.get(other.eventId)?.date !== other.eventDate || !eventTimes.has(other.eventId))))) {
+      reviews.push({ code: "unverified-assignment", eventIds: [row.eventId] });
+      manualReviewEventIds.add(row.eventId);
+    }
+    const shift = row.shiftId ? shiftById.get(row.shiftId) : undefined;
+    if (row.shiftId && (!shift || shift.employeeId !== row.employeeId || event.date !== row.eventDate || !staffingShiftIsOnEventDay(shift, event.date))) {
       reviews.push({ code: "manual-shift-changed", eventIds: [row.eventId], shiftId: row.shiftId });
       if (event.date === row.eventDate) manualReviewEventIds.add(row.eventId);
-    } else if (!staffingShiftCoversEvent(shift, event)) {
-      reviews.push({ code: "manual-coverage", eventIds: [row.eventId], shiftId: row.shiftId });
+    } else if (shift && !staffingShiftCoversEvent(shift, event)) {
+      reviews.push({ code: "manual-coverage", eventIds: [row.eventId], shiftId: shift.shiftId });
       manualReviewEventIds.add(row.eventId);
     }
     const eventTime = eventTimes.get(row.eventId);
     if (eventTime && event.date === row.eventDate && manual.some((other) => {
       const otherTime = eventTimes.get(other.eventId);
-      return other.employeeId === row.employeeId && other.eventId !== row.eventId &&
+      return staffingEmployeeIdentity(other) === staffingEmployeeIdentity(row) && other.eventId !== row.eventId &&
         eventById.get(other.eventId)?.date === other.eventDate && otherTime && overlaps(eventTime, otherTime);
     })) {
-      reviews.push({ code: "overlapping-shifts", eventIds: [row.eventId], shiftId: row.shiftId });
+      reviews.push({ code: "overlapping-shifts", eventIds: [row.eventId], ...(row.shiftId ? { shiftId: row.shiftId } : {}) });
       manualReviewEventIds.add(row.eventId);
     }
   }
@@ -247,7 +265,7 @@ export function reconcileStaffing(input: {
       reviewed("uncertain-start", [event.eventId]);
       continue;
     }
-    const otherManual = manual.filter((row) => row.employeeId === shift.employeeId && row.eventId !== event.eventId);
+    const otherManual = manual.filter((row) => staffingEmployeeIdentity(row) === staffingEmployeeIdentity(shift) && row.eventId !== event.eventId);
     if (otherManual.some((row) => eventById.get(row.eventId)?.date !== row.eventDate || !eventTimes.has(row.eventId))) {
       reviewed("unverified-assignment", [event.eventId]);
       continue;
@@ -256,7 +274,7 @@ export function reconcileStaffing(input: {
       reviewed("overlapping-shifts", [event.eventId]);
       continue;
     }
-    if (kept.some((row) => row.eventId === event.eventId && row.eventDate === event.date && row.employeeId === shift.employeeId)) continue;
+    if (kept.some((row) => row.eventId === event.eventId && row.eventDate === event.date && staffingEmployeeIdentity(row) === staffingEmployeeIdentity(shift))) continue;
     automatic.push({ eventId: event.eventId, eventDate: event.date, employeeId: shift.employeeId,
       employeeName: shift.employeeName, shiftId: shift.shiftId, source: "automatic" });
   }

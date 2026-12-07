@@ -83,6 +83,7 @@ describe("Supabase kitchen storage authentication", () => {
       "Ashleigh",
       "Austin",
       "Brooke",
+      "Brooke Swallows",
       "Cameron",
       "Carlos",
       "Chase",

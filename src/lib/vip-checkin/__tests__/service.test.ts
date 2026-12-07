@@ -20,6 +20,27 @@ function client(foodPrep = reservation.foodPrep) {
 }
 
 describe("VIP arrival and food release", () => {
+  it.each(["Brooke", "Brooke Swallows"])("accepts %s as approved staff without sending food for a no-food reservation", async (employee) => {
+    let checkedIn = false;
+    const saved = { event_id: eventId, reservation_id: reservation.id, booking_date: reservation.operatingDate,
+      employee_name: employee, checked_in_at: "2026-08-16T00:30:00.000Z" };
+    const storage = {
+      confirmVipCheckin: vi.fn(async () => { checkedIn = true; return saved; }),
+      getVipCheckin: vi.fn(async () => checkedIn ? saved : null),
+      getVipInitialFoodRelease: vi.fn().mockResolvedValue({ expected_item_count: 0, status: "NO_FOOD" }),
+    };
+    const synchronizeFood = vi.fn();
+    const dispatch = vi.fn();
+    const result = await confirmVipArrival(reservation.id, reservation.operatingDate, employee, {
+      client: client([]), storage: storage as never,
+      synchronizeFood: synchronizeFood as never, dispatch: dispatch as never,
+    });
+    expect(result).toMatchObject({ checkedInBy: employee, foodStatus: "NO_FOOD_ITEMS" });
+    expect(storage.confirmVipCheckin).toHaveBeenCalledWith(expect.objectContaining({ employeeName: employee }));
+    expect(synchronizeFood).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it("does not check in a VIP before its reservation date", async () => {
     vi.useFakeTimers();
     vi.setSystemTime("2026-09-22T16:00:00Z");

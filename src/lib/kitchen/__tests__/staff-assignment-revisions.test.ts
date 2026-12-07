@@ -120,6 +120,17 @@ describe("kitchen staff-assignment compare-and-swap revisions", () => {
     expect(manualRead?.url.searchParams.get("select")).toContain("updated_at");
   });
 
+  it.each(["Brooke", "Brooke Swallows"])("accepts and preserves %s in approved Kitchen staff roles", async (employee) => {
+    vi.useFakeTimers().setSystemTime(NOW);
+    const storage = createMemoryKitchenStorage();
+    const source = { ...MOCK_KITCHEN_EVENTS[0], eventId: "event-a", localDate: "2026-10-21" };
+    await storage.saveEvent({ sourceEvent: source, checklist: generateKitchenChecklist(source) });
+    await updateKitchenManualAssignments("event-a", [employee], [employee], { storage }, employee, "Carlos", [employee], null);
+    expect((await storage.getDay("2026-10-21")).events[0]).toMatchObject({
+      foodRunners: [employee], pocs: [employee], preppedBy: employee, verifiedBy: "Carlos", setup: [employee],
+    });
+  });
+
   it.each([6, 24])("preserves all %i approved setup employees instead of truncating the role JSON", async (count) => {
     const db = database();
     const setup = count === 6
