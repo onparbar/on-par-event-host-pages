@@ -4,6 +4,7 @@ import { loadStaffingCards } from "@/lib/staffing/service";
 import { hasAdminSession, requiresStrongAdminSession } from "@/lib/admin-auth";
 import { loadStaffEventPlans } from "@/lib/operations/staff-events";
 import { EventCommandCenter } from "../_components/EventCommandCenter";
+import { PortalPageHeader } from "../_components/PortalShell";
 import HomePage from "../page";
 
 vi.mock("next/headers", () => ({ cookies: async () => new Map() }));
@@ -34,6 +35,20 @@ async function homeStaffing(date?: string) {
 }
 
 describe("standalone home staffing privacy", () => {
+  it("excludes imported VIP cards from the dashboard and counts while retaining actual corporate VIP events", async () => {
+    const corporate = { id: 41, name: "Corporate VIP event", date: "2026-11-13", day: "Friday", time: "5:00 PM – 8:00 PM", guest_count: 10,
+      rooms: ["VIP 1", "VIP 2"], color: "#18332F", food: [], drink_options: [], entertainment: [], verification_status: "Verified" };
+    vi.mocked(loadStaffEventPlans).mockResolvedValue({ plans: [corporate, { ...corporate, id: 42, source_event_id: "vip-42" }], sync: null,
+      unfinishedEventIds: [], sourceWarning: "" });
+    const page = await HomePage({ searchParams: Promise.resolve({}) });
+    const command = page.props.children.find((child: unknown) => isValidElement(child) && child.type === EventCommandCenter) as ReactElement<{ events: { event: { eventId: string; eventName: string; area: string } }[] }>;
+    expect(command.props.events).toHaveLength(1);
+    expect(command.props.events[0].event).toMatchObject({ eventId: "41", eventName: corporate.name, area: "VIP 1 · VIP 2" });
+    const header = page.props.children.find((child: unknown) => isValidElement(child) && child.type === PortalPageHeader) as ReactElement<{ aside: ReactElement<{ children: ReactElement<{ children: unknown[] }>[] }> }>;
+    const counts = header.props.aside.props.children.map((badge) => badge.props.children.join(""));
+    expect(counts).toEqual(["1 active events", "1 floor-plan dates", "1 active checklists"]);
+  });
+
   it("allows the public team projection without an Admin session only when explicitly enabled", async () => {
     vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", "true");
     vi.mocked(hasAdminSession).mockReturnValue(false);

@@ -88,7 +88,9 @@ export async function loadStaffEventPlans(date: string, options: {
       if (result?.reservation) reservations.push(result.reservation);
     }
   }
-  const merged = mergeVipStaffEventPlans(corporate, reservations, vip.syncedAt);
+  // Imported booking copies stay available to VIP check-in, but not staff event selectors.
+  const merged = mergeVipStaffEventPlans(corporate, reservations, vip.syncedAt)
+    .filter((plan) => !plan.source_event_id?.startsWith("vip-"));
   const plans = [
     ...merged.filter((plan) => plan.date >= startDate),
     ...merged.filter((plan) => plan.date < startDate).sort((left, right) => right.date.localeCompare(left.date)),

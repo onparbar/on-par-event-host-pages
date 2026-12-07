@@ -1,4 +1,5 @@
-import { todayInEntertainmentTimeZone } from "@/lib/entertainment/time";
+import { isValidEntertainmentDate, todayInEntertainmentTimeZone } from "@/lib/entertainment/time";
+import { entertainmentEditRequest } from "@/lib/entertainment/edit-link";
 import EntertainmentScheduleDashboard from "./EntertainmentScheduleDashboard";
 
 export const metadata = {
@@ -11,10 +12,15 @@ export const metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function EntertainmentSchedulesPage() {
+export default async function EntertainmentSchedulesPage({ searchParams }: {
+  searchParams: Promise<{ date?: string | string[]; reservationId?: string | string[]; eventId?: string | string[] }>;
+}) {
+  const query = await searchParams;
+  const date = typeof query.date === "string" && isValidEntertainmentDate(query.date) ? query.date : todayInEntertainmentTimeZone();
   return (
     <EntertainmentScheduleDashboard
-      initialDate={todayInEntertainmentTimeZone()}
+      initialDate={date}
+      requestedEdit={entertainmentEditRequest(query)}
     />
   );
 }

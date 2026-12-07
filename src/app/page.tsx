@@ -33,7 +33,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const plans = [
     ...eventPlanWindow.plans.filter((plan) => plan.date >= today && plan.date <= through),
     ...(selectedDay?.plans.filter((plan) => plan.date === date) ?? []),
-  ];
+  ].filter((plan) => !plan.source_event_id?.startsWith("vip-"));
   const visibleEvents = activeEvents(
     plans,
     adminState.archivedEventIds,

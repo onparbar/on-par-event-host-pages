@@ -14,6 +14,7 @@ import {
 } from "@/app/_components/PortalShell";
 import { EventSelectionBridge, useEventContext } from "@/app/_components/EventContext";
 import { findEntertainmentEventByIdentity } from "@/lib/entertainment/identity";
+import { findEntertainmentEditReservation, type EntertainmentEditRequest } from "@/lib/entertainment/edit-link";
 import {
   ENTERTAINMENT_CATEGORY_LABELS,
   ENTERTAINMENT_RESOURCES,
@@ -758,9 +759,11 @@ export function ReservationModal({
 export default function EntertainmentScheduleDashboard({
   initialDate,
   initialPayload = null,
+  requestedEdit = null,
 }: {
   initialDate: string;
   initialPayload?: EntertainmentDayPayload | null;
+  requestedEdit?: EntertainmentEditRequest | null;
 }) {
   const eventContext = useEventContext();
   const [selectedDate, setSelectedDate] = useState(initialDate);
@@ -788,9 +791,12 @@ export default function EntertainmentScheduleDashboard({
   const dragPreviewRef = useRef<DragPreview | null>(null);
   const [rangeDraft, setRangeDraft] = useState<RangeDraft | null>(null);
   const autoSyncDates = useRef(new Set<string>());
+  const syncInFlightRef = useRef(false);
+  const [syncInFlight, setSyncInFlight] = useState(false);
   const scheduleScrollRef = useRef<HTMLDivElement>(null);
   const previousFitZoomRef = useRef(ENTERTAINMENT_ZOOM_DEFAULT);
   const ignoredRequestedDateRef = useRef<string | null>(null);
+  const handledEditRequestRef = useRef<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const preferredEvent = findEntertainmentEventByIdentity(payload?.events ?? [], eventContext.preferredEventId);
   const selectedContextEvent = preferredEvent ?? (!eventContext.preferredEventId ? payload?.events.find((event) => eventKey(event) === selectedEvent) : null) ?? null;
@@ -950,9 +956,11 @@ export default function EntertainmentScheduleDashboard({
   }, [compactSlotUnits, mainSlotUnits, state]);
 
   async function syncDay(automatic = false) {
-    if (state === "syncing") {
+    if (state === "syncing" || syncInFlightRef.current) {
       return;
     }
+    syncInFlightRef.current = true;
+    setSyncInFlight(true);
     setState("syncing");
     setError("");
     setIsEditing(false);
@@ -991,6 +999,9 @@ export default function EntertainmentScheduleDashboard({
           : "Tripleseat synchronization failed.",
       );
       await loadDay(selectedDate).catch(() => undefined);
+    } finally {
+      syncInFlightRef.current = false;
+      setSyncInFlight(false);
     }
   }
 
@@ -1091,6 +1102,24 @@ export default function EntertainmentScheduleDashboard({
       needsReview: reservation.needsReview,
     });
   }
+
+  useEffect(() => {
+    if (!requestedEdit || !payload || state !== "ready" || syncInFlight || syncInFlightRef.current || isEditing || modal || selectedDate !== requestedEdit.date || payload.date !== requestedEdit.date) return;
+    const requestKey = JSON.stringify(requestedEdit);
+    if (handledEditRequestRef.current === requestKey) return;
+    handledEditRequestRef.current = requestKey;
+    const reservation = findEntertainmentEditReservation(payload, requestedEdit);
+    if (!reservation) {
+      setNotice(payload.canEdit
+        ? "The requested Event Host block is no longer available for this event and date. No different block was opened."
+        : "This schedule is read-only. The Event Host block was not opened for editing.");
+      return;
+    }
+    setSelectedEvent(reservationEventKey(reservation));
+    setIsEditing(true);
+    draftForReservation(reservation);
+    setNotice("Editing the original Event Host block. Saved changes appear in On Par Bookings after its next refresh; Tripleseat records stay unchanged.");
+  }, [requestedEdit, payload, state, syncInFlight, isEditing, modal, selectedDate]);
 
   function draftForRange(resourceId: string, startMinute: number, endMinute: number) {
     const event =

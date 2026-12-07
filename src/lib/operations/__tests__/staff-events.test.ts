@@ -96,7 +96,7 @@ describe("read-only staff event feed", () => {
     const result = await loadStaffEventPlans("2026-10-23", { loadPlans, vipClient: { configured: true, fetchRange } });
     expect(loadPlans).toHaveBeenCalledWith({ now: new Date("2026-10-23T12:00:00Z"), window: { startDate: "2026-10-22", endDate: "2026-11-23" } });
     expect(fetchRange).toHaveBeenCalledExactlyOnceWith("2026-10-22", "2026-10-23");
-    expect(result.plans).toHaveLength(2);
+    expect(result.plans).toEqual([plan]);
     expect(result.sourceWarning).toBe("");
   });
   it("loads only the seven displayed days from both sources for the staff home", async () => {
@@ -106,7 +106,7 @@ describe("read-only staff event feed", () => {
     expect(loadPlans).toHaveBeenCalledWith({ now: new Date("2026-10-23T12:00:00Z"), window: { startDate: "2026-10-23", endDate: "2026-10-29" } });
     expect(fetchRange).toHaveBeenCalledExactlyOnceWith("2026-10-23", "2026-10-29");
   });
-  it("includes future VIPs in the itinerary lookahead without widening exact-date reads", async () => {
+  it("omits future imported VIP copies from the itinerary lookahead without widening exact-date reads", async () => {
     const current = { ...plan, date: "2026-11-09", day: "Monday" };
     const upcoming = { ...reservation, operatingDate: "2026-11-14", startAt: "2026-11-14T18:00:00Z", endAt: "2026-11-14T20:00:00Z" };
     const loadPlans = vi.fn().mockResolvedValue({ plans: [current], sync: null });
@@ -119,7 +119,6 @@ describe("read-only staff event feed", () => {
     expect(fetchRange).toHaveBeenCalledExactlyOnceWith("2026-11-08", "2026-12-09");
     expect(upcomingList.plans.map(({ id, date }) => ({ id, date }))).toEqual([
       { id: current.id, date: current.date },
-      { id: numericVipEventId(vipPrepExternalId(upcoming)), date: upcoming.operatingDate },
     ]);
     fetchRange.mockClear();
     const exact = await loadStaffEventPlans(current.date, { ...options, exactDate: true });
@@ -137,7 +136,7 @@ describe("read-only staff event feed", () => {
       vipClient: { configured: true, fetchRange },
     });
     expect(fetchRange.mock.calls).toEqual([["2026-10-22", "2026-11-22"], ["2026-11-23", "2026-11-23"]]);
-    expect(result.plans.map((item) => item.date)).toEqual([plan.date, lastDay.operatingDate]);
+    expect(result.plans.map((item) => item.date)).toEqual([plan.date]);
     expect(result.sourceWarning).toContain("Some VIP bookings could not be refreshed");
     expect(result.sourceWarning).not.toContain("private upstream");
   });
@@ -199,7 +198,7 @@ describe("read-only staff event feed", () => {
       vipClient: { configured: true, fetchRange } });
     expect(loadPlans).toHaveBeenCalledWith({ now: new Date(`${plan.date}T12:00:00Z`), window: { startDate: plan.date, endDate: plan.date } });
     expect(fetchRange).toHaveBeenCalledExactlyOnceWith(plan.date, plan.date); expect(findPlan).not.toHaveBeenCalled();
-    expect(result.plans).toHaveLength(2);
+    expect(result.plans).toEqual([plan]);
     expect(result.savedChecklistRecords).toEqual([]);
   });
   it("reuses one saved-record read and sends only rows matching the exact plan date and ID", async () => {
@@ -221,19 +220,36 @@ describe("read-only staff event feed", () => {
     expect(failed.sourceWarning).toContain("Saved unfinished checklists could not be loaded");
     expect(failed.sourceWarning).not.toContain("Private database failure");
   });
-  it("recovers a past VIP draft from its saved exact date and fails closed on an unavailable source", async () => {
+  it("keeps a past VIP draft out of staff selectors without changing its saved record", async () => {
     const sourceId = vipPrepExternalId(reservation);
     const id = numericVipEventId(sourceId);
     const record = { ...defaultChecklistState(reservation.operatingDate), eventId: id, eventName: "A name is not identity", eventDate: reservation.operatingDate, poc: "", status: "draft", updatedAt: null, submittedAt: null } as ChecklistRecord;
     const fetchRange = vi.fn(async (from: string) => ({ ...vipPrepPayload, reservations: from === reservation.operatingDate ? [reservation] : [] }));
     const options = { includeUnsubmitted: true, loadPlans: vi.fn().mockResolvedValue({ plans: [], sync: null }), findPlan: vi.fn().mockResolvedValue(null), loadChecklists: vi.fn().mockResolvedValue([record]), vipClient: { configured: true, fetchRange } };
     const result = await loadStaffEventPlans("2026-10-26", options);
-    expect(result.plans[0].source_event_id).toBe(sourceId); expect(result.unfinishedEventIds).toEqual([id]);
+    expect(result.plans).toEqual([]); expect(result.unfinishedEventIds).toEqual([]);
+    expect(result.savedChecklistRecords).toEqual([]);
+    expect(record).toMatchObject({ eventId: id, eventDate: reservation.operatingDate, status: "draft" });
     expect(fetchRange).toHaveBeenCalledWith(reservation.operatingDate, reservation.operatingDate);
     fetchRange.mockRejectedValue(new Error("Private source diagnostic"));
     const failed = await loadStaffEventPlans("2026-10-26", options);
     expect(failed.plans).toEqual([]); expect(failed.sourceWarning).toContain("No different party was substituted");
     expect(failed.sourceWarning).not.toContain("Private source diagnostic");
+  });
+
+  it("hides imported VIP booking copies while preserving corporate events with VIP names and rooms", async () => {
+    const corporate = { ...plan, name: "Corporate VIP party", rooms: ["VIP 1", "VIP 2"], food: ["Corporate contract food"] };
+    const imported = { ...plan, id: 456, source_event_id: "vip-cached-copy", name: "Imported cached VIP" };
+    const booking = { ...reservation, linkedTripleseatEventIds: [String(corporate.id)], eventName: corporate.name };
+    const snapshot = structuredClone({ corporate, imported, booking });
+    const result = await loadStaffEventPlans(plan.date, { exactDate: true,
+      loadPlans: vi.fn().mockResolvedValue({ plans: [corporate, imported], sync: null }),
+      vipClient: { configured: true, fetchRange: vi.fn().mockResolvedValue({ ...vipPrepPayload, reservations: [booking] }) } });
+    expect(result.plans).toEqual([corporate]);
+    expect(result.plans[0].rooms).toEqual(["VIP 1", "VIP 2"]);
+    expect(result.plans[0].food).toEqual(["Corporate contract food"]);
+    expect(result.unfinishedEventIds).toEqual([]);
+    expect({ corporate, imported, booking }).toEqual(snapshot);
   });
   it("does not recover an internal December hold into the staff unfinished-checklist list", async () => {
     const hold = { ...reservation, operatingDate: "2026-12-02", eventName: "Owner hold VIP", foodPrep: [], extras: [] };
