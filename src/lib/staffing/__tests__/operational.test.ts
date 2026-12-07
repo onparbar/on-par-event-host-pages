@@ -212,7 +212,7 @@ describe("passwordless operational staffing review", () => {
     expect(result.suppressedAssignments).toContainEqual(saved.suppressedAssignments[0]);
   });
 
-  it("blocks an overlapping same-shift assignment without removing the existing team, even with legacy confirmation", async () => {
+  it("allows an overlapping same-shift manual assignment with a warning and without removing the existing team", async () => {
     const other = { ...event, eventId: "other", eventName: "Other event" };
     const initial = await fresh([event, other]);
     const row: StaffingAssignment = { eventId: other.eventId, eventDate: date, employeeId: shifts[0].employeeId,
@@ -223,39 +223,41 @@ describe("passwordless operational staffing review", () => {
     const roster = (await loadOperationalStaffingRoster(event.eventId, date, dep))!;
     expect(roster.shifts.find((shift) => shift.shiftId === shifts[0].shiftId)).toMatchObject({ needsMove: false, conflict: true,
       existingAssignments: [{ eventId: other.eventId, eventDate: date, eventName: other.eventName, verified: true, overlaps: true }] });
-    await expect(saveOperationalStaffingTeam(change(roster), dep)).rejects.toThrow("overlaps or could not be verified");
     expect(dep.save).not.toHaveBeenCalled();
-    await expect(saveOperationalStaffingTeam({ ...change(roster), choices: [{ shiftId: shifts[0].shiftId, confirmMove: true }] }, dep))
-      .rejects.toThrow("overlaps or could not be verified");
+    await saveOperationalStaffingTeam(change(roster), dep);
     const saved = await dep.load();
-    expect(saved.reconciliation!.assignments).toHaveLength(1);
-    expect(saved.reconciliation!.assignments[0]).toEqual(row);
-    expect(saved.suppressedAssignments).toEqual(initial.suppressedAssignments);
+    expect(saved.reconciliation!.assignments).toHaveLength(2);
+    expect(saved.reconciliation!.assignments).toContainEqual(row);
+    expect(saved.reconciliation!.eventStatuses[event.eventId]).toBe("review");
+    expect(saved.suppressedAssignments).toEqual([]);
     expect(saved.manualTeams).toContainEqual({ eventId: other.eventId, eventDate: date });
   });
 
-  it("blocks same-employee overlapping assignments even if a read-only refresh lost their old automatic source", async () => {
+  it("retains an unknown prior automatic assignment and warns without blocking the selected manual team", async () => {
     const initial = await fresh();
     initial.reconciliation!.assignments = [{ eventId: "missing-source-event", eventDate: date,
       employeeId: shifts[0].employeeId, employeeName: shifts[0].employeeName, shiftId: "old-shift", source: "automatic" }];
     const dep = dependencies(persistence(initial), [event], shifts, new Date(now.getTime() + 46 * 60_000));
     const roster = (await loadOperationalStaffingRoster(event.eventId, date, dep))!;
     expect(roster.shifts.find((shift) => shift.shiftId === shifts[0].shiftId)!.conflict).toBe(true);
-    await expect(saveOperationalStaffingTeam(change(roster), dep)).rejects.toThrow("overlaps or could not be verified");
-    expect(dep.save).not.toHaveBeenCalled();
+    await saveOperationalStaffingTeam(change(roster), dep);
+    const saved = await dep.load();
+    expect(saved.reconciliation!.assignments).toContainEqual(initial.reconciliation!.assignments[0]);
+    expect(saved.reconciliation!.assignments).toHaveLength(2);
+    expect(saved.reconciliation!.eventStatuses[event.eventId]).toBe("review");
+    expect(dep.save).toHaveBeenCalledOnce();
   });
 
-  it("validates partial coverage, duplicate employees, and exact-day selection before a write, and supports clearing a manual team", async () => {
+  it("warns for partial coverage, still rejects duplicate employees and wrong days, and supports clearing a manual team", async () => {
     const partial = { ...shifts[0], endAt: `${date}T18:00:00-05:00` };
     const duplicate = { ...shifts[0], shiftId: "second-shift" };
     const otherDay = { ...shifts[1], shiftId: "other-day", startAt: "2026-12-01T16:00:00-05:00", endAt: "2026-12-01T21:00:00-05:00" };
     const dep = dependencies(persistence(), [event], [partial, duplicate, otherDay]);
     const roster = (await loadOperationalStaffingRoster(event.eventId, date, dep))!;
-    await expect(saveOperationalStaffingTeam(change(roster), dep)).rejects.toThrow("does not cover");
     await expect(saveOperationalStaffingTeam(change(roster, [{ shiftId: duplicate.shiftId }, { shiftId: partial.shiftId }]), dep)).rejects.toThrow("only one published shift");
     await expect(saveOperationalStaffingTeam(change(roster, [{ shiftId: otherDay.shiftId }]), dep)).rejects.toThrow("event day");
     expect(dep.save).not.toHaveBeenCalled();
-    await saveOperationalStaffingTeam({ ...change(roster), choices: [{ shiftId: partial.shiftId, confirmPartialCoverage: true }] }, dep);
+    await saveOperationalStaffingTeam(change(roster), dep);
     const next = (await loadOperationalStaffingRoster(event.eventId, date, dep))!;
     expect(next.selectedShiftIds).toEqual([partial.shiftId]);
     await saveOperationalStaffingTeam(change(next, []), dep);

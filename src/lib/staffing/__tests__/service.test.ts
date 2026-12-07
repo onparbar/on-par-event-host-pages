@@ -134,16 +134,18 @@ describe("Staffing snapshot service", () => {
     expect(await loadStaffingCards([autumn], { ...deps, allowAdminPreview: true })).toEqual({ "2026-11-01:123": { names: [], status: "unverified" } });
   });
 
-  it("requires a current verified snapshot and confirmation for an event-day shift without full coverage", async () => {
+  it("allows event-day partial coverage without confirmation but still requires a current verified snapshot", async () => {
     const otherShift = { ...shift, startAt: "2026-11-10T18:00:00Z", endAt: "2026-11-10T22:00:00Z" };
     const deps = { ...persistence(), now, readEvents: async () => [event], readShifts: async () => [otherShift] };
     const current = await refreshStaffing(deps);
     const assign = { action: "assign" as const, expectedVersion: current.version, eventId: event.eventId, shiftId: shift.shiftId };
-    await expect(updateStaffingOverride(assign, deps)).rejects.toThrow("does not cover the full event");
+    const saved = await updateStaffingOverride(assign, deps);
+    expect(saved.reconciliation).toMatchObject({ eventStatuses: { 123: "review" }, assignments: [{ shiftId: shift.shiftId, source: "manual" }] });
+    const currentAssign = { ...assign, expectedVersion: saved.version };
     const stale = { ...deps, now: new Date("2026-11-10T14:46:00Z") };
-    await expect(updateStaffingOverride(assign, stale)).rejects.toThrow("Refresh the published schedule");
-    await expect(updateStaffingOverride({ action: "keep-clear", expectedVersion: current.version, eventId: event.eventId, enabled: true }, stale)).rejects.toThrow("Refresh the published schedule");
-    await expect(updateStaffingOverride({ action: "policy", expectedVersion: current.version, earlyStartMinutes: 90, allowIntermediateStarts: false }, stale)).resolves.toMatchObject({ policy: { earlyStartMinutes: 90 } });
+    await expect(updateStaffingOverride(currentAssign, stale)).rejects.toThrow("Refresh the published schedule");
+    await expect(updateStaffingOverride({ action: "keep-clear", expectedVersion: saved.version, eventId: event.eventId, enabled: true }, stale)).rejects.toThrow("Refresh the published schedule");
+    await expect(updateStaffingOverride({ action: "policy", expectedVersion: saved.version, earlyStartMinutes: 90, allowIntermediateStarts: false }, stale)).resolves.toMatchObject({ policy: { earlyStartMinutes: 90 } });
   });
 
   it("retains a coverage review for a confirmed day-of manual assignment and clears it after correction", async () => {
@@ -168,7 +170,7 @@ describe("Staffing snapshot service", () => {
     });
   });
 
-  it("blocks overlapping employee assignments through the same or another shift, even with legacy move confirmation", async () => {
+  it.each(["same", "different"])("allows overlapping employee assignments through a %s shift with warnings instead of moving the prior team", async (selected) => {
     const second = { ...event, eventId: "456", eventName: "Second party", startAt: "2026-11-10T23:30:00Z" };
     const anotherShift = { ...shift, corporate: false, shiftId: "2" };
     const firstShift = { ...shift, corporate: false };
@@ -177,10 +179,10 @@ describe("Staffing snapshot service", () => {
     const assign = { action: "assign" as const, expectedVersion: current.version, eventId: event.eventId, shiftId: firstShift.shiftId };
     const assigned = await updateStaffingOverride(assign, deps);
     const move = { ...assign, eventId: second.eventId, expectedVersion: assigned.version };
-    await expect(updateStaffingOverride(move, deps)).rejects.toThrow("existing assignment overlaps or could not be verified");
-    await expect(updateStaffingOverride({ ...move, shiftId: anotherShift.shiftId, confirmMove: true }, deps)).rejects.toThrow("existing assignment overlaps or could not be verified");
-    await expect(updateStaffingOverride({ ...move, confirmMove: true }, deps)).rejects.toThrow("existing assignment overlaps or could not be verified");
-    expect((await deps.load()).reconciliation?.assignments).toEqual(assigned.reconciliation?.assignments);
+    const shared = await updateStaffingOverride({ ...move, shiftId: selected === "same" ? firstShift.shiftId : anotherShift.shiftId }, deps);
+    expect(shared.reconciliation?.assignments).toContainEqual(assigned.reconciliation!.assignments[0]);
+    expect(shared.reconciliation?.assignments).toHaveLength(2);
+    expect(shared.reconciliation?.eventStatuses).toEqual({ 123: "review", 456: "review" });
   });
 
   it("enforces a reviewed version for assignment and persists manager decisions without faking a sync", async () => {
@@ -216,7 +218,7 @@ describe("Staffing snapshot service", () => {
     expect(storage.save).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects the entire batch for duplicate employees or an unconfirmed partial shift", async () => {
+  it("rejects duplicate employees atomically but accepts an unconfirmed partial shift with a coverage warning", async () => {
     const storage = persistence();
     const candidate = { ...shift, corporate: false };
     const duplicate = { ...candidate, shiftId: "2" };
@@ -226,10 +228,9 @@ describe("Staffing snapshot service", () => {
     storage.save.mockClear();
     const change = { action: "assign-many" as const, expectedVersion: current.version, eventId: event.eventId };
     await expect(updateStaffingOverride({ ...change, choices: [{ shiftId: "1" }, { shiftId: "2" }] }, deps)).rejects.toThrow("one published shift per employee");
-    await expect(updateStaffingOverride({ ...change, choices: [{ shiftId: "1", confirmPartialCoverage: true }, { shiftId: "3" }] }, deps)).rejects.toThrow("does not cover the full event");
     expect(storage.save).not.toHaveBeenCalled();
     expect(await storage.load()).toEqual(current);
-    const saved = await updateStaffingOverride({ ...change, choices: [{ shiftId: "1" }, { shiftId: "3", confirmPartialCoverage: true }] }, deps);
+    const saved = await updateStaffingOverride({ ...change, choices: [{ shiftId: "1" }, { shiftId: "3" }] }, deps);
     expect(saved.reconciliation?.assignments).toHaveLength(2);
     expect(saved.reconciliation?.eventStatuses[event.eventId]).toBe("review");
   });

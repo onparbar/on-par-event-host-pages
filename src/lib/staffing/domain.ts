@@ -198,7 +198,7 @@ export function reconcileStaffing(input: {
       continue;
     }
     if (!event) continue;
-    if ((approvedManualStaffingAssignment(row) && event.date !== row.eventDate) || manual.some((other) =>
+    if ((approvedManualStaffingAssignment(row) && event.date !== row.eventDate) || previous.some((other) =>
       (other.eventId !== row.eventId || other.eventDate !== row.eventDate) && staffingEmployeeIdentity(other) === staffingEmployeeIdentity(row) &&
       (eventById.get(other.eventId)?.date !== other.eventDate || !eventTimes.has(other.eventId)))) {
       reviews.push({ code: "unverified-assignment", eventIds: [row.eventId] });
@@ -213,7 +213,7 @@ export function reconcileStaffing(input: {
       manualReviewEventIds.add(row.eventId);
     }
     const eventTime = eventTimes.get(row.eventId);
-    if (eventTime && event.date === row.eventDate && manual.some((other) => {
+    if (eventTime && event.date === row.eventDate && previous.some((other) => {
       const otherTime = eventTimes.get(other.eventId);
       return staffingEmployeeIdentity(other) === staffingEmployeeIdentity(row) && other.eventId !== row.eventId &&
         eventById.get(other.eventId)?.date === other.eventDate && otherTime && overlaps(eventTime, otherTime);
@@ -233,7 +233,8 @@ export function reconcileStaffing(input: {
   for (const shift of shifts) {
     if (shift.corporate === false) continue;
     const time = shiftIntervals.get(shift.shiftId)!;
-    if (manualShiftIds.has(shift.shiftId)) {
+    if (manualShiftIds.has(shift.shiftId) || (manual.some((row) => staffingEmployeeIdentity(row) === staffingEmployeeIdentity(shift)) &&
+        previous.some((row) => row.source === "automatic" && row.shiftId === shift.shiftId && row.employeeId === shift.employeeId))) {
       // Revalidate existing automatic memberships only; a manual choice must not
       // consume the shift or infer additional automatic event assignments.
       for (const row of previous.filter((item) => item.source === "automatic" && item.shiftId === shift.shiftId && item.employeeId === shift.employeeId)) {
@@ -252,11 +253,14 @@ export function reconcileStaffing(input: {
         const otherManual = manual.filter((item) => staffingEmployeeIdentity(item) === staffingEmployeeIdentity(shift) &&
           (item.eventId !== event.eventId || item.eventDate !== event.date));
         if (otherManual.some((item) => eventById.get(item.eventId)?.date !== item.eventDate || !eventTimes.has(item.eventId))) {
-          reviewed("unverified-assignment"); continue;
+          reviewed("unverified-assignment");
         }
-        if (otherManual.some((item) => overlaps(eventTime, eventTimes.get(item.eventId)!)) ||
-            shifts.some((other) => other.employeeId === shift.employeeId && other.shiftId !== shift.shiftId && overlaps(time, shiftIntervals.get(other.shiftId)!))) {
-          reviewed("overlapping-shifts"); continue;
+        if (otherManual.some((item) => {
+          const otherTime = eventTimes.get(item.eventId);
+          return eventById.get(item.eventId)?.date === item.eventDate && otherTime && overlaps(eventTime, otherTime);
+        })) reviewed("overlapping-shifts");
+        if (shifts.some((other) => other.employeeId === shift.employeeId && other.shiftId !== shift.shiftId && overlaps(time, shiftIntervals.get(other.shiftId)!))) {
+          reviewed("overlapping-shifts");
         }
         automatic.push(row);
       }

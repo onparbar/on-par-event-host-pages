@@ -75,7 +75,8 @@ describe("staff event workspace shell", () => {
     expect(html).toContain('class="event-command-edit-staff" type="button" aria-expanded="false"');
     expect(html).not.toContain('href="/admin/staffing?');
     expect(html).not.toContain('aria-label="Event staffing picker"');
-    expect(html).toContain("Assign Staff: Staff training");
+    expect(html).not.toContain("Assign Staff: Staff training");
+    expect(html).toContain("Edit assigned staff: Staff training — Assigned Staff");
     expect(html).toContain("Assign Staff: Needs a team");
     expect(html).not.toContain("Staffing Needs Review");
     expect(html).not.toContain("No Staff Assigned");

@@ -56,13 +56,13 @@ describe("Admin staffing controls", () => {
     expect(html).toContain("Existing assignment needs review");
   });
 
-  it("disables a published shift already assigned to an overlapping event even when the same shift is shared", () => {
+  it("shows an advisory warning without disabling a published shift assigned to an overlapping event", () => {
     const other = { ...event, eventId: "222", eventName: "Overlapping party" };
     const html = renderToStaticMarkup(<StaffingDashboard rolloutEnabled initialFresh initialEventId="111" window={window}
       initialState={{ ...state, events: [event, other], reconciliation: { ...state.reconciliation!, assignments: [
         { eventId: other.eventId, eventDate: event.date, employeeId: shift.employeeId, employeeName: shift.employeeName, shiftId: shift.shiftId, source: "manual" },
       ] } }} />);
-    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).toContain('disabled=""');
+    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).not.toContain('disabled=""');
     expect(html).toContain("Existing assignment needs review");
   });
 
@@ -80,23 +80,25 @@ describe("Admin staffing controls", () => {
     expect(html).not.toContain("Existing assignment needs review");
   });
 
-  it("blocks a provider Brooke shift conflicting with the canonical manual Brooke identity", () => {
+  it("warns about a provider Brooke shift conflicting with manual Brooke without disabling selection", () => {
     const other = { ...event, eventId: "222", eventName: "Overlapping party" };
     const html = renderToStaticMarkup(<StaffingDashboard rolloutEnabled initialFresh initialEventId="111" window={window}
       initialState={{ ...state, shifts: [{ ...shift, employeeName: MANUAL_BROOKE.employeeName }], events: [event, other],
         reconciliation: { ...state.reconciliation!, assignments: [
           { ...MANUAL_BROOKE, eventId: other.eventId, eventDate: event.date, shiftId: null, source: "manual" },
         ] } }} />);
-    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).toContain('disabled=""');
+    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).not.toContain('disabled=""');
+    expect(html).toContain("Existing assignment needs review");
   });
 
-  it("keeps the same-shift option blocked when its other event timing cannot be verified", () => {
+  it("keeps an advisory warning but permits a shift whose prior-event timing cannot be verified", () => {
     const other = { ...event, eventId: "222", eventName: "Unverified party", startAt: null };
     const html = renderToStaticMarkup(<StaffingDashboard rolloutEnabled initialFresh initialEventId="111" window={window}
       initialState={{ ...state, events: [event, other], reconciliation: { ...state.reconciliation!, assignments: [
         { eventId: other.eventId, eventDate: event.date, employeeId: shift.employeeId, employeeName: shift.employeeName, shiftId: shift.shiftId, source: "manual" },
       ] } }} />);
-    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).toContain('disabled=""');
+    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).not.toContain('disabled=""');
+    expect(html).toContain("Existing assignment needs review");
   });
 
   it("keeps saved evidence readable but disables shift corrections on an unverified snapshot", () => {

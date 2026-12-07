@@ -84,9 +84,9 @@ export default function StaffingDashboard({ rolloutEnabled, initialState, initia
   const savedShiftIds = assignments.flatMap((row) => row.shiftId ? [row.shiftId] : []);
   const shiftIds = draftShiftIds ?? savedShiftIds;
   const chosenShifts = candidateShifts.filter((shift) => shiftIds.includes(shift.shiftId));
-  const chosenEmployees = new Set(chosenShifts.map((shift) => shift.employeeId));
+  const chosenEmployees = new Set(chosenShifts.map(staffingEmployeeIdentity));
   const chosenConflict = chosenShifts.some((shift) => overlappingAssignment(shift));
-  const removesStaff = assignments.some((row) => !chosenEmployees.has(row.employeeId));
+  const removesStaff = assignments.some((row) => !chosenEmployees.has(staffingEmployeeIdentity(row)));
   const homeHref = requestedDate ? `/?${new URLSearchParams({ date: requestedDate })}` : "/";
 
   function chooseEvent(id: string) {
@@ -164,8 +164,12 @@ export default function StaffingDashboard({ rolloutEnabled, initialState, initia
                 const conflict = overlappingAssignment(shift);
                 const checked = shiftIds.includes(shift.shiftId);
                 return <div key={shift.shiftId}><label><input type="checkbox" value={shift.shiftId} checked={checked}
-                  disabled={!checked && (Boolean(conflict) || chosenEmployees.has(shift.employeeId))}
-                  onChange={() => setDraftShiftIds(checked ? shiftIds.filter((id) => id !== shift.shiftId) : [...shiftIds, shift.shiftId])} />
+                  onChange={() => setDraftShiftIds(checked ? shiftIds.filter((id) => id !== shift.shiftId) : [
+                    ...shiftIds.filter((id) => {
+                      const previous = candidateShifts.find((candidate) => candidate.shiftId === id);
+                      return !previous || staffingEmployeeIdentity(previous) !== staffingEmployeeIdentity(shift);
+                    }), shift.shiftId,
+                  ])} />
                   {" "}{shift.employeeName} · {times(shift.startAt, shift.endAt)}
                   {shift.corporate === false ? " · Other station or role" : ""}
                   {!staffingShiftCoversEvent(shift, selected) ? " · Does not cover full event" : ""}
@@ -175,15 +179,12 @@ export default function StaffingDashboard({ rolloutEnabled, initialState, initia
               })}
             </fieldset>
             {verifiedForTarget && state?.dailyScheduleComplete && !candidateShifts.length ? <p>No employees have eligible published shifts this day.</p> : null}
-            {chosenConflict ? <p role="status">A selected employee's existing assignment overlaps or could not be verified. Review that assignment first.</p> : null}
-            <button className="button-link" disabled={!canAssign || (!chosenShifts.length && !assignments.length) || chosenConflict} type="button" onClick={() => {
-              if ((!chosenShifts.length && !assignments.length) || chosenConflict) return;
-              const choices = chosenShifts.map((shift) => ({ shiftId: shift.shiftId,
-                ...(!staffingShiftCoversEvent(shift, selected) ? { confirmPartialCoverage: true } : {}),
-              }));
+            {chosenConflict ? <p role="status">Scheduling warning: a selected employee's existing assignment overlaps or could not be verified. You can still save this team.</p> : null}
+            <button className="button-link" disabled={!canAssign || (!chosenShifts.length && !assignments.length)} type="button" onClick={() => {
+              if (!chosenShifts.length && !assignments.length) return;
+              const choices = chosenShifts.map((shift) => ({ shiftId: shift.shiftId }));
               const warnings = [
                 removesStaff ? "This will remove unchecked staff from this event." : "",
-                choices.some((choice) => choice.confirmPartialCoverage) ? "One or more shifts do not cover the full event. The event will still need review." : "",
               ].filter(Boolean);
               if (!warnings.length || globalThis.confirm(`${warnings.join(" ")} Continue?`)) {
                 void submit({ action: "replace-team", eventId, eventDate: selected.date, choices });

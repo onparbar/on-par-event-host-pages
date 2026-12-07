@@ -200,7 +200,7 @@ describe("selected future staffing week", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])("blocks a different shift against an overnight manual assignment, with boundary metadata present: %s", async (hasContext) => {
+  it.each([true, false])("warns without blocking a different shift against an overnight manual assignment, with boundary metadata present: %s", async (hasContext) => {
     const overnight: StaffingEvent = { ...event, eventId: "overnight", date: "2026-11-29",
       startAt: "2026-11-29T23:00:00-05:00", endAt: "2026-11-30T01:00:00-05:00" };
     const early: StaffingEvent = { ...event, startAt: "2026-11-30T00:30:00-05:00", endAt: "2026-11-30T02:00:00-05:00" };
@@ -215,9 +215,11 @@ describe("selected future staffing week", () => {
     storage.save.mockClear();
     expect(staffingEditorRoster(verified, early.eventId, date, now)!.shifts.find((shift) => shift.shiftId === newShift.shiftId))
       .toMatchObject({ conflict: true, coversEvent: true });
-    await expect(updateStaffingOverride(replaceTeam(verified.version, early, [newShift]), selected))
-      .rejects.toThrow("existing assignment overlaps or could not be verified");
-    expect(storage.save).not.toHaveBeenCalled();
+    const saved = await updateStaffingOverride(replaceTeam(verified.version, early, [newShift]), selected);
+    expect(saved.reconciliation!.assignments).toHaveLength(2);
+    expect(saved.reconciliation!.assignments).toContainEqual(assigned.reconciliation!.assignments[0]);
+    expect(saved.reconciliation!.eventStatuses[early.eventId]).toBe("review");
+    expect(storage.save).toHaveBeenCalledOnce();
     expect(fetch).not.toHaveBeenCalled();
   });
 

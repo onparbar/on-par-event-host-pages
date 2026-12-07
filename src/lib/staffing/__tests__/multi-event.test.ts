@@ -97,7 +97,7 @@ describe("one employee across multiple event teams", () => {
     if (change !== "station-change") expect(result.eventStatuses["501"]).toBe("review");
   });
 
-  it.each(["missing", "invalid", "moved-date", "duplicate"])("blocks a second same-shift assignment with %s existing event metadata and exposes its saved identity", async (problem) => {
+  it.each(["missing", "invalid", "moved-date", "duplicate"])("warns for %s prior metadata, but only malformed duplicate source IDs block a new team", async (problem) => {
     const initial = await fresh();
     initial.reconciliation!.assignments = [assignment(events[0])];
     initial.events = problem === "missing" ? events.slice(1)
@@ -109,9 +109,18 @@ describe("one employee across multiple event teams", () => {
     expect(roster.shifts[0]).toMatchObject({ conflict: true, needsMove: false, existingAssignments: [
       { eventId: "501", eventDate: date, verified: false, overlaps: false, startAt: null, endAt: null },
     ] });
-    await expect(saveTeam(dep, events[1], [{ shiftId: shift.shiftId, confirmMove: true }])).rejects.toThrow("overlaps or could not be verified");
-    expect(dep.save).not.toHaveBeenCalled();
-    expect(await dep.load()).toEqual(initial);
+    if (problem === "duplicate") {
+      await expect(saveTeam(dep, events[1], [{ shiftId: shift.shiftId }])).rejects.toThrow("Verify the published schedule");
+      expect(dep.save).not.toHaveBeenCalled();
+      expect(await dep.load()).toEqual(initial);
+    } else {
+      await saveTeam(dep, events[1], [{ shiftId: shift.shiftId }]);
+      const saved = await dep.load();
+      expect(saved.reconciliation!.assignments).toContainEqual(initial.reconciliation!.assignments[0]);
+      expect(saved.reconciliation!.assignments).toHaveLength(2);
+      expect(saved.reconciliation!.eventStatuses[events[1].eventId]).toBe("review");
+      expect(dep.save).toHaveBeenCalledOnce();
+    }
   });
 
   it("keeps a verified historical assignment navigable without blocking a later event or deleting history", async () => {
@@ -140,14 +149,17 @@ describe("one employee across multiple event teams", () => {
     })));
   });
 
-  it("rejects a true same-shift overlap without a write, even with legacy move confirmation", async () => {
+  it("allows a true same-shift overlap with warnings without removing the original event's assignment", async () => {
     const overlapping = { ...events[1], startAt: `${date}T11:59:59-05:00` };
     const dep = dependencies(await fresh([events[0], overlapping]), [events[0], overlapping]);
     await saveTeam(dep, events[0], [{ shiftId: shift.shiftId }]);
     const before = await dep.load();
     dep.save.mockClear();
-    await expect(saveTeam(dep, overlapping, [{ shiftId: shift.shiftId, confirmMove: true }])).rejects.toThrow("overlaps or could not be verified");
-    expect(dep.save).not.toHaveBeenCalled();
-    expect(await dep.load()).toEqual(before);
+    await saveTeam(dep, overlapping, [{ shiftId: shift.shiftId }]);
+    expect(dep.save).toHaveBeenCalledOnce();
+    const saved = await dep.load();
+    expect(saved.reconciliation!.assignments).toContainEqual(before.reconciliation!.assignments[0]);
+    expect(saved.reconciliation!.assignments).toHaveLength(2);
+    expect(saved.reconciliation!.eventStatuses).toEqual({ 501: "review", 502: "review" });
   });
 });

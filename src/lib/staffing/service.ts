@@ -185,7 +185,7 @@ export async function updateStaffingOverride(change: StaffingAdminChange, depend
       if (!choices.length && change.action !== "replace-team") throw new StaffingReviewError("Choose at least one verified published shift.");
       const shifts = new Map(previous.shifts.map((shift) => [shift.shiftId, shift]));
       const eventStart = staffingInstant(event.startAt), eventEnd = staffingInstant(event.endAt);
-      if (choices.length && !(eventStart < eventEnd)) throw new StaffingReviewError("The event time could not be verified.");
+      if (choices.length && (!(eventStart < eventEnd) || localDateForIso(event.startAt!) !== event.date)) throw new StaffingReviewError("The event time could not be verified.");
       const employeeIdentities = new Set<string>();
       const manual: StaffingAssignment[] = [];
       for (const choice of choices) {
@@ -194,9 +194,6 @@ export async function updateStaffingOverride(change: StaffingAdminChange, depend
             throw new StaffingReviewError("Choose an approved manual employee or a verified published shift.");
           }
           if (employeeIdentities.has(MANUAL_BROOKE.employeeId)) throw new StaffingReviewError("Choose each employee only once.");
-          if (hasOverlappingAssignment(MANUAL_BROOKE, event, assignments, previous.events)) {
-            throw new StaffingReviewError("This employee's existing assignment overlaps or could not be verified. Review it before assigning this event.");
-          }
           employeeIdentities.add(MANUAL_BROOKE.employeeId);
           manual.push({ eventId: event.eventId, eventDate: event.date, ...MANUAL_BROOKE, shiftId: null, source: "manual" });
           continue;
@@ -205,10 +202,6 @@ export async function updateStaffingOverride(change: StaffingAdminChange, depend
         if (!shift) throw new StaffingReviewError("Choose a verified published shift.");
         if (employeeIdentities.has(staffingEmployeeIdentity(shift))) throw new StaffingReviewError("Choose only one published shift per employee.");
         if (!staffingShiftIsOnEventDay(shift, event.date)) throw new StaffingReviewError("Choose a published shift on the event day.");
-        if (!staffingShiftCoversEvent(shift, event) && choice.confirmPartialCoverage !== true) {
-          throw new StaffingReviewError("Confirm that this shift does not cover the full event.");
-        }
-        if (hasOverlappingAssignment(shift, event, assignments, previous.events)) throw new StaffingReviewError("This employee's existing assignment overlaps or could not be verified. Review it before assigning this event.");
         employeeIdentities.add(staffingEmployeeIdentity(shift));
         manual.push({ eventId: event.eventId, eventDate: event.date, employeeId: shift.employeeId,
           employeeName: shift.employeeName, shiftId: shift.shiftId, source: "manual" });
@@ -241,6 +234,8 @@ export async function updateStaffingOverride(change: StaffingAdminChange, depend
     // A manager edit is not a fresh upstream observation.
     lastSuccessfulSyncAt: saved.lastSuccessfulSyncAt,
   } : { ...saved, assignments });
+  if ((change.action === "assign" || change.action === "assign-many" || change.action === "replace-team") &&
+      reconciliation?.dataStatus !== "verified") throw new StaffingReviewError("Verify the published schedule before assigning staff.");
   return (dependencies.save ?? saveStaffingState)({ ...previous, reconciliation, ...overrides }, previous.version);
 }
 
@@ -260,7 +255,7 @@ type StaffingEventIdentity = Omit<StaffingEvent, "eventName">;
 
 function verifiedStaffingTiming(event: StaffingEventIdentity, saved: StaffingEvent | undefined) {
   const start = staffingInstant(event.startAt), end = staffingInstant(event.endAt);
-  return Boolean(saved && saved.date === event.date && start < end &&
+  return Boolean(saved && saved.date === event.date && start < end && localDateForIso(event.startAt!) === event.date &&
     unambiguousDisplayInstant(start) && unambiguousDisplayInstant(end) &&
     staffingInstant(saved.startAt) === start && staffingInstant(saved.endAt) === end);
 }
@@ -296,7 +291,7 @@ export async function loadStaffingCards(events: readonly StaffingEventIdentity[]
   }));
 }
 
-/** Only explicitly selected teams can prefill operational forms; do not return rosters or write either record. */
+/** Explicit teams prefill despite schedule advisories; current event identity and source freshness remain required. */
 export async function loadStaffingPrefills(events: readonly StaffingEventIdentity[], dependencies: StaffingProjectionOptions = {}): Promise<Record<string, string[]>> {
   if (!events.length || (dependencies.allowAdminPreview !== true && dependencies.allowPublicAssignments !== true)) return {};
   const state = await (dependencies.load ?? loadStaffingState)();
@@ -305,8 +300,10 @@ export async function loadStaffingPrefills(events: readonly StaffingEventIdentit
   const known = new Map(state.events.map((event) => [event.eventId, event]));
   const shifts = new Map(state.shifts.map((shift) => [shift.shiftId, shift]));
   const repeated = repeatedEventIds(events);
+  const repeatedSaved = repeatedEventIds(state.events);
   return Object.fromEntries(events.flatMap((event) => {
-    if (repeated.has(event.eventId) || event.eventId.startsWith("vip-") || eventStatuses[event.eventId] !== "assigned" ||
+    if (repeated.has(event.eventId) || repeatedSaved.has(event.eventId) || event.eventId.startsWith("vip-") ||
+        !["assigned", "review"].includes(eventStatuses[event.eventId]) ||
         !dateInSnapshot(state, event.date, dependencies.now ?? new Date()) || !verifiedStaffingTiming(event, known.get(event.eventId))) return [];
     const byEmployee = new Map<string, string>();
     for (const row of assignments) {
@@ -317,7 +314,7 @@ export async function loadStaffingPrefills(events: readonly StaffingEventIdentit
       }
       if (!row.shiftId) continue;
       const shift = shifts.get(row.shiftId);
-      if (shift?.employeeId !== row.employeeId || !staffingShiftCoversEvent(shift, event)) continue;
+      if (shift?.employeeId !== row.employeeId || !staffingShiftIsOnEventDay(shift, event.date)) continue;
       const name = shift.employeeName.trim();
       if (name) byEmployee.set(shift.employeeId, name);
     }

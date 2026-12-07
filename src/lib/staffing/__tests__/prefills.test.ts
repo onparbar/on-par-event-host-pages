@@ -30,14 +30,15 @@ describe("staffing form prefills", () => {
     expect(load).toHaveBeenCalledOnce();
   });
 
-  it("skips stale, conflicted, changed, duplicate, wrong-source and automatic-only matches", async () => {
+  it("includes explicit review teams but skips stale, unverified, changed, duplicate, wrong-source and automatic-only matches", async () => {
     const opts = { now, allowAdminPreview: true, load: async () => state };
     expect(await loadStaffingPrefills([event], { ...opts, now: new Date("2026-11-13T17:46:00Z") })).toEqual({});
     expect(await loadStaffingPrefills([{ ...event, startAt: "2026-11-13T22:01:00Z" }], opts)).toEqual({});
     expect(await loadStaffingPrefills([{ ...event, date: "2026-11-14" }], opts)).toEqual({});
     expect(await loadStaffingPrefills([{ ...event, eventId: "vip-123" }], opts)).toEqual({});
     expect(await loadStaffingPrefills([event, event], opts)).toEqual({});
-    expect(await loadStaffingPrefills([event], { ...opts, load: async () => ({ ...state, reconciliation: { ...reconciliation, eventStatuses: { 123: "review" } } }) })).toEqual({});
+    expect(await loadStaffingPrefills([event], { ...opts, load: async () => ({ ...state, reconciliation: { ...reconciliation, eventStatuses: { 123: "review" } } }) })).toEqual({ 123: ["Staff A", "Staff B"] });
+    expect(await loadStaffingPrefills([event], { ...opts, load: async () => ({ ...state, reconciliation: { ...reconciliation, eventStatuses: { 123: "unverified" } } }) })).toEqual({});
     expect(await loadStaffingPrefills([event], { ...opts, load: async () => ({ ...state, reconciliation: {
       ...reconciliation, assignments: reconciliation.assignments.filter((row) => row.source === "automatic"),
     } }) })).toEqual({});

@@ -60,11 +60,11 @@ describe("explicit public assignment projections", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("shows selected names under review but never pre-fills a form from review or automatic-only assignments", async () => {
+  it("shows and pre-fills explicitly selected names under review, but never pre-fills automatic-only assignments", async () => {
     const review = { ...state, reconciliation: { ...reconciliation, eventStatuses: { 501: "review" as const } } };
     const options = { now, load: async () => review, allowPublicAssignments: true };
     expect(await loadStaffingCards([event], options)).toEqual({ [key]: { names: ["Casey", "Jordan"], status: "review" } });
-    expect(await loadStaffingPrefills([event], options)).toEqual({});
+    expect(await loadStaffingPrefills([event], options)).toEqual({ 501: ["Casey", "Jordan"] });
     const automatic = { ...state, reconciliation: { ...reconciliation,
       assignments: reconciliation.assignments.map((row) => ({ ...row, source: "automatic" as const })) } };
     expect(await loadStaffingPrefills([event], { ...options, load: async () => automatic })).toEqual({});

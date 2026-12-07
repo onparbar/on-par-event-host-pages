@@ -62,17 +62,23 @@ describe("password-free inline staffing picker", () => {
     expect(body(request, 1).choices).toEqual([{ shiftId: "shift-1" }, { shiftId: "shift-2" }, { manualEmployeeId: MANUAL_BROOKE.employeeId }]);
   });
 
-  it("prevents selecting both manual Brooke and her full-name provider shift", async () => {
-    const request = vi.fn().mockResolvedValue(Response.json({ ...roster, selectedShiftIds: [],
+  it("replaces manual Brooke with her selected full-name provider shift instead of disabling or duplicating her", async () => {
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ ...roster, selectedShiftIds: [],
       selectedManualEmployeeIds: [MANUAL_BROOKE.employeeId], manualEmployees: [{ ...MANUAL_BROOKE, conflict: false }],
-      shifts: [{ ...roster.shifts[0], employeeName: MANUAL_BROOKE.employeeName }] }));
+      shifts: [{ ...roster.shifts[0], employeeName: MANUAL_BROOKE.employeeName }] })).mockResolvedValueOnce(Response.json({ version: 8 }));
     vi.stubGlobal("fetch", request); await load();
-    expect(checkboxes()[0].props.disabled).toBe(true);
-    expect(checkboxes()[1].props.checked).toBe(true);
-    checkboxes()[1].props.onChange!();
     expect(checkboxes()[0].props.disabled).toBe(false);
+    expect(checkboxes()[1].props.checked).toBe(true);
     checkboxes()[0].props.onChange!();
-    expect(checkboxes()[1].props.disabled).toBe(true);
+    expect(checkboxes()[0].props.checked).toBe(true);
+    expect(checkboxes()[1].props.checked).toBe(false);
+    expect(checkboxes()[1].props.disabled).toBe(false);
+    checkboxes()[1].props.onChange!();
+    expect(checkboxes()[0].props.checked).toBe(false);
+    expect(checkboxes()[1].props.checked).toBe(true);
+    await click("Save staffing team (1)");
+    expect(body(request, 1).choices).toEqual([{ manualEmployeeId: MANUAL_BROOKE.employeeId }]);
+    expect(globalThis.confirm).not.toHaveBeenCalled();
   });
 
   it("loads employees by GET only, without an Admin session or any automatic write", async () => {
@@ -106,15 +112,15 @@ describe("password-free inline staffing picker", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it("requires confirmation for removal and partial coverage without moving other assignments", async () => {
+  it("confirms only actual staff removal while partial coverage remains advisory", async () => {
     const request = vi.fn().mockResolvedValueOnce(Response.json({ ...roster, shifts: [roster.shifts[0], { ...roster.shifts[1], needsMove: true, coversEvent: false }] }))
       .mockResolvedValueOnce(Response.json({ version: 8 }));
     vi.stubGlobal("fetch", request); await load(); checkboxes()[0].props.onChange!();
     await click("Save staffing team (1)");
     expect(globalThis.confirm).toHaveBeenCalledWith(expect.stringContaining("Unchecked staff will be removed"));
     expect(globalThis.confirm).not.toHaveBeenCalledWith(expect.stringContaining("move to this event"));
-    expect(globalThis.confirm).toHaveBeenCalledWith(expect.stringContaining("don’t cover the full event"));
-    expect(body(request, 1).choices).toEqual([{ shiftId: "shift-2", confirmPartialCoverage: true }]);
+    expect(globalThis.confirm).toHaveBeenCalledExactlyOnceWith("Unchecked staff will be removed from this event. Continue?");
+    expect(body(request, 1).choices).toEqual([{ shiftId: "shift-2" }]);
   });
 
   it("links existing assignments outside checkbox labels while allowing verified non-overlapping sharing", async () => {
@@ -135,19 +141,27 @@ describe("password-free inline staffing picker", () => {
     expect(globalThis.confirm).not.toHaveBeenCalled();
   });
 
-  it("keeps conflicting choices blocked but makes their event references clickable", async () => {
+  it("saves overlapping and unverified-prior-event choices with advisory links, without a conflict modal", async () => {
     const assignment = { eventId: "702", eventDate: "2026-11-30", eventName: "Concurrent party", startAt: "2026-11-30T20:00:00Z",
       endAt: "2026-12-01T01:00:00Z", verified: true, overlaps: true };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...roster, selectedShiftIds: [], shifts: [
-      { ...roster.shifts[0], conflict: true, existingAssignments: [assignment] },
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ ...roster, selectedShiftIds: [], shifts: [
+      { ...roster.shifts[0], conflict: true, coversEvent: false, existingAssignments: [assignment] },
     ], manualEmployees: [{ ...MANUAL_BROOKE, conflict: true, existingAssignments: [{ ...assignment, eventId: "703", eventName: null,
-      startAt: null, endAt: null, verified: false, overlaps: false }] }] })));
+      startAt: null, endAt: null, verified: false, overlaps: false }] }] })).mockResolvedValueOnce(Response.json({ version: 8 }));
+    vi.stubGlobal("fetch", request);
     await load();
     const html = render();
-    expect(checkboxes().every((checkbox) => checkbox.props.disabled)).toBe(true);
+    expect(checkboxes().every((checkbox) => !checkbox.props.disabled)).toBe(true);
     expect(html).toContain('href="/?date=2026-11-30&amp;eventId=702#event-card-2026-11-30-702"');
     expect(html).toContain('href="/?date=2026-11-30&amp;eventId=703#event-card-2026-11-30-703"');
     expect(html).toContain("Overlaps this event"); expect(html).toContain("Time needs review");
+    expect(html).toContain("Partial coverage");
+    checkboxes()[0].props.onChange!(); checkboxes()[1].props.onChange!();
+    expect(button("Save staffing team (2)").props.disabled).toBe(false);
+    expect(render()).not.toContain("Remove the conflicting shift before saving");
+    await click("Save staffing team (2)");
+    expect(body(request, 1).choices).toEqual([{ shiftId: "shift-1" }, { manualEmployeeId: MANUAL_BROOKE.employeeId }]);
+    expect(globalThis.confirm).not.toHaveBeenCalled();
   });
 
   it("does not create links or render invalid legacy event metadata as dates", async () => {
@@ -166,11 +180,17 @@ describe("password-free inline staffing picker", () => {
     expect(request).toHaveBeenCalledTimes(1); expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it("disables conflicting shifts and duplicate shifts for an already selected employee", async () => {
+  it("allows every listed shift while replacing the previous choice for the same employee", async () => {
     const request = vi.fn().mockResolvedValue(Response.json({ ...roster, selectedShiftIds: ["shift-1"],
       shifts: [roster.shifts[0], { ...roster.shifts[1], conflict: true }, { ...roster.shifts[0], shiftId: "duplicate" }] }));
     vi.stubGlobal("fetch", request); await load();
-    expect(checkboxes()[1].props.disabled).toBe(true); expect(checkboxes()[2].props.disabled).toBe(true);
+    expect(checkboxes()[1].props.disabled).toBe(false); expect(checkboxes()[2].props.disabled).toBe(false);
+    checkboxes()[2].props.onChange!();
+    expect(checkboxes()[0].props.checked).toBe(false);
+    expect(checkboxes()[2].props.checked).toBe(true);
+    checkboxes()[1].props.onChange!();
+    expect(checkboxes().filter((checkbox) => checkbox.props.checked)).toHaveLength(2);
+    expect(button("Save staffing team (2)").props.disabled).toBe(false);
   });
 
   it.each([401, 403, 404, 422, 503])("offers only a read-only retry after a roster failure, never a password (%s)", async (status) => {

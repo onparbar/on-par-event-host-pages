@@ -108,12 +108,10 @@ describe("home Assign Staff action", () => {
     const alert = action(tree);
     if (status !== "assigned") {
       expect(warning?.props.children).toBe("Saved assignment · schedule verification needed");
-      expect(alert.props.children).toBe("Assign Staff");
-      expect(alert.props.className).toBe("event-command-staffing-alert");
     } else {
       expect(warning).toBeUndefined();
-      expect(alert).toBeUndefined();
     }
+    expect(alert).toBeUndefined();
     const trigger = { focus: vi.fn() } as unknown as HTMLButtonElement;
     names.props.onClick!({ currentTarget: trigger });
     const opened = render(props);

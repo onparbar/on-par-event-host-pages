@@ -104,17 +104,21 @@ describe("explicitly approved manual Brooke staffing", () => {
     expect(changed.reconciliation!.assignments).toEqual([expect.objectContaining({ employeeId: publishedBrooke.employeeId, shiftId: publishedBrooke.shiftId })]);
   });
 
-  it("blocks manual double-booking and published choices overlapping a retained manual Brooke assignment", async () => {
+  it("allows manual and published Brooke choices to overlap a retained team while preserving warning metadata", async () => {
     const dep = dependencies();
     await saveTeam(dep, event.eventId, [{ manualEmployeeId: MANUAL_BROOKE.employeeId }]);
     const roster = (await loadOperationalStaffingRoster(other.eventId, date, dep))!;
     expect(roster.manualEmployees[0].conflict).toBe(true);
-    await expect(saveTeam(dep, other.eventId, [{ manualEmployeeId: MANUAL_BROOKE.employeeId }])).rejects.toThrow("overlaps");
+    await saveTeam(dep, other.eventId, [{ manualEmployeeId: MANUAL_BROOKE.employeeId }]);
     dep.readShifts.mockResolvedValue([shift, publishedBrooke]);
     await refreshStaffing(dep);
     const published = (await loadOperationalStaffingRoster(other.eventId, date, dep))!;
     expect(published.shifts.find((row) => row.shiftId === publishedBrooke.shiftId)!.conflict).toBe(true);
-    await expect(saveTeam(dep, other.eventId, [{ shiftId: publishedBrooke.shiftId }])).rejects.toThrow("overlaps");
+    await saveTeam(dep, other.eventId, [{ shiftId: publishedBrooke.shiftId }]);
+    const saved = await dep.load();
+    expect(saved.reconciliation!.assignments).toContainEqual(manual);
+    expect(saved.reconciliation!.assignments).toHaveLength(2);
+    expect(saved.reconciliation!.eventStatuses[other.eventId]).toBe("review");
   });
 
   it("rejects arbitrary manual IDs and duplicate manual selection without any write", async () => {

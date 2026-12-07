@@ -91,14 +91,28 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
   const manualChoices = roster?.manualEmployees?.filter((employee) => selected.includes(employee.employeeId)) ?? [];
   const employees = new Set([...choices, ...manualChoices].map(staffingEmployeeIdentity));
   const choiceCount = choices.length + manualChoices.length;
-  const blocked = [...choices, ...manualChoices].some((employee) => employee.conflict);
-  const canSave = roster && !busy && !stale && !saved && !blocked && (choiceCount > 0 || roster.selectedShiftIds.length > 0 || Boolean(roster.selectedManualEmployeeIds?.length));
+  const canSave = roster && !busy && !stale && !saved && (choiceCount > 0 || roster.selectedShiftIds.length > 0 || Boolean(roster.selectedManualEmployeeIds?.length));
+
+  function employeeForChoice(key: string) {
+    return roster?.shifts.find((shift) => shift.shiftId === key) ?? roster?.manualEmployees?.find((employee) => employee.employeeId === key);
+  }
+
+  function toggleEmployee(key: string, employee: { employeeId: string; employeeName: string }) {
+    setSelected((current) => current.includes(key) ? current.filter((value) => value !== key) : [
+      ...current.filter((value) => {
+        const previous = employeeForChoice(value);
+        return !previous || staffingEmployeeIdentity(previous) !== staffingEmployeeIdentity(employee);
+      }), key,
+    ]);
+  }
 
   async function save() {
     if (!roster || !canSave) return;
     const warnings = [
-      [...roster.selectedShiftIds, ...(roster.selectedManualEmployeeIds ?? [])].some((key) => !selected.includes(key)) ? "Unchecked staff will be removed from this event." : "",
-      choices.some((shift) => !shift.coversEvent) ? "Some shifts don’t cover the full event. The event will still need review." : "",
+      [...roster.selectedShiftIds, ...(roster.selectedManualEmployeeIds ?? [])].some((key) => {
+        const employee = employeeForChoice(key);
+        return employee ? !employees.has(staffingEmployeeIdentity(employee)) : !selected.includes(key);
+      }) ? "Unchecked staff will be removed from this event." : "",
     ].filter(Boolean);
     if (warnings.length && !globalThis.confirm(`${warnings.join(" ")} Continue?`)) return;
     setBusy(true);
@@ -108,9 +122,8 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
       const response = await fetch("/api/staffing", {
         method: "POST", headers: { "content-type": "application/json" }, signal,
         body: JSON.stringify({ action: "replace-team", eventId, eventDate: date, expectedVersion: roster.version, reviewToken: roster.reviewToken,
-          choices: [...choices.map((shift) => ({ shiftId: shift.shiftId,
-            ...(!shift.coversEvent ? { confirmPartialCoverage: true } : {}),
-          })), ...manualChoices.map((employee) => ({ manualEmployeeId: employee.employeeId }))],
+          choices: [...choices.map((shift) => ({ shiftId: shift.shiftId })),
+            ...manualChoices.map((employee) => ({ manualEmployeeId: employee.employeeId }))],
         }),
       });
       const result = await response.json().catch(() => null);
@@ -140,8 +153,8 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
           {roster.shifts.map((shift) => {
             const checked = selected.includes(shift.shiftId);
             return <div key={shift.shiftId}><label>
-              <input type="checkbox" checked={checked} disabled={!checked && (shift.conflict || employees.has(staffingEmployeeIdentity(shift)))}
-                onChange={() => setSelected((current) => checked ? current.filter((value) => value !== shift.shiftId) : [...current, shift.shiftId])} />
+              <input type="checkbox" checked={checked} disabled={busy || stale}
+                onChange={() => toggleEmployee(shift.shiftId, shift)} />
               <span>{shift.employeeName}<small>{formatClock(shift.startAt)} – {formatClock(shift.endAt)}
                 {shift.conflict ? " · Existing assignment needs review" : shift.existingAssignments?.length ? " · Also assigned to other events" : ""}
                 {!shift.coversEvent ? " · Partial coverage" : ""}</small></span>
@@ -154,13 +167,12 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
         {roster.manualEmployees.map((employee) => {
           const checked = selected.includes(employee.employeeId);
           return <div key={employee.employeeId}><label>
-            <input type="checkbox" checked={checked} disabled={!checked && (employee.conflict || employees.has(staffingEmployeeIdentity(employee)))}
-              onChange={() => setSelected((current) => checked ? current.filter((value) => value !== employee.employeeId) : [...current, employee.employeeId])} />
+            <input type="checkbox" checked={checked} disabled={busy || stale}
+              onChange={() => toggleEmployee(employee.employeeId, employee)} />
             <span>{employee.employeeName}<small>{employee.conflict ? "Existing assignment needs review" : "Manually assigned · schedule coverage not verified"}</small></span>
           </label><ExistingAssignments assignments={employee.existingAssignments} /></div>;
         })}
       </fieldset> : null}
-      {blocked ? <p role="status">Remove the conflicting shift before saving.</p> : null}
       <button className="button" type="button" disabled={!canSave} onClick={() => void save()}>{busy ? "Saving…" : `Save staffing team (${choiceCount})`}</button>
     </> : null}
     {message ? <p role={saved ? "status" : "alert"}>{message}</p> : null}
