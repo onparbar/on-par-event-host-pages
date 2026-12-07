@@ -159,7 +159,7 @@ export function AutomaticChecklistSubmission({
   return <section className="event-workspace-panel" aria-label="Automatic checklist submission">
     <PortalStatusBadge>Automatically submitted</PortalStatusBadge>
     {needsAttention ? <PortalStatusBadge tone="warning">Needs attention</PortalStatusBadge> : null}
-    <p>Filed by the system after the one-hour event closeout deadline. This preserves saved progress; it does not mark unfinished work complete or confirm it was performed.</p>
+    <p>{receipt.version === 2 ? "Filed by the system using the midnight Eastern closeout deadline." : "Filed by the system after the one-hour event closeout deadline."} This preserves saved progress; it does not mark unfinished work complete or confirm it was performed.</p>
     <p>Event ended <time dateTime={receipt.eventEndedAt}>{formatOperationsTimestamp(receipt.eventEndedAt)} Eastern</time>. Scheduled submission <time dateTime={receipt.scheduledFor}>{formatOperationsTimestamp(receipt.scheduledFor)} Eastern</time>.</p>
     <p>Automatically submitted <time dateTime={receipt.submittedAt}>{formatOperationsTimestamp(receipt.submittedAt)} Eastern</time>.</p>
     {receipt.missingBwa || receipt.missingPoc ? <ul>
@@ -705,7 +705,7 @@ export default function AdminClient({
             ) : (
               <section className="asset-section">
                 <h3>Completed Checklists</h3>
-                <p className="meta">Checklist and add-on sheets appear here after staff submit them or the system automatically files saved progress one hour after the event ends. Automatic submissions retain unfinished tasks and warnings for Admin review.</p>
+                <p className="meta">Checklist and add-on sheets appear here after staff submit them or the system automatically files saved progress at the first midnight Eastern after the event ends. Automatic submissions retain unfinished tasks and warnings for Admin review.</p>
               </section>
             )}
             {unsubmitError ? <p className="portal-form-error" role="alert">{unsubmitError}</p> : null}

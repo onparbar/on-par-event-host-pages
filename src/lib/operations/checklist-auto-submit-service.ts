@@ -117,7 +117,7 @@ export async function autoSubmitChecklists(options: Dependencies = {}) {
       const readiness = checklistReadiness(source.event, state);
       const complete = (key: string) => state.tasks[key] === true && typeof state.taskEvidence?.[key]?.employeeName === "string" && Boolean(state.taskEvidence[key].employeeName.trim()) &&
         Number.isFinite(Date.parse(state.taskEvidence?.[key]?.completedAt ?? ""));
-      const receipt: AutomaticChecklistSubmission = { version: 1, actor: "SYSTEM", ...timing,
+      const receipt: AutomaticChecklistSubmission = { version: 2, actor: "SYSTEM", ...timing,
         submittedAt: now.toISOString(), sourceEventId: source.sourceEventId, sourceFingerprint: automaticChecklistSourceFingerprint(source),
         missingTaskKeys: readiness.tasks.filter((task) => task.applicability !== "optional" && (task.applicability === "needs-review" || !complete(task.key))).map((task) => task.key),
         missingBwa: !state.bwa.trim(), missingPoc: !state.poc?.trim(), contractWarnings: [...new Set([

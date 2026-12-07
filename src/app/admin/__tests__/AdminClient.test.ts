@@ -165,6 +165,15 @@ describe("automatically submitted checklist review", () => {
     expect(html).toContain("Eastern");
   });
 
+  it("identifies the midnight policy for new submissions without rewriting historical one-hour receipts", () => {
+    const html = renderToStaticMarkup(createElement(AutomaticChecklistSubmission, { record: record({ version: 2,
+      scheduledFor: "2026-10-25T04:00:00.000Z", submittedAt: "2026-10-25T04:05:00.000Z" }) }));
+    expect(html).toContain("Filed by the system using the midnight Eastern closeout deadline.");
+    expect(html).toContain("Oct 25, 12:00 AM");
+    expect(html).not.toContain("one-hour event closeout deadline");
+    expect(html).toContain("does not mark unfinished work complete");
+  });
+
   it("does not add an attention warning when the automatic snapshot contains no outstanding issues", () => {
     const html = renderToStaticMarkup(createElement(AutomaticChecklistSubmission, { record: record({ missingTaskKeys: [], missingBwa: false, missingPoc: false, contractWarnings: [] }) }));
     expect(html).toContain("Automatically submitted");

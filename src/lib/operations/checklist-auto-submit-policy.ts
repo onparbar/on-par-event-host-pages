@@ -3,6 +3,7 @@ import type { EventPlan } from "@/lib/event-plans/types";
 import { addCalendarDays, parseClockTime } from "@/lib/entertainment/time";
 import { easternDateValue } from "@/lib/event-lifecycle";
 import { kitchenEventInterval } from "@/lib/kitchen/lifecycle";
+import { automaticChecklistMidnight } from "./checklist-auto-submission";
 
 export type AutomaticChecklistSource = {
   sourceEventId: string;
@@ -44,10 +45,12 @@ export function automaticChecklistTiming(source: AutomaticChecklistSource) {
   const interval = kitchenEventInterval({ localDate: source.event.date,
     startTime: source.startAt || clock(0), endTime: source.endAt || clock(1) });
   if (interval.startAt === null || interval.endAt === null || interval.endAt <= interval.startAt) return null;
-  return { eventEndedAt: new Date(interval.endAt).toISOString(), scheduledFor: new Date(interval.endAt + 3_600_000).toISOString() };
+  const eventEndedAt = new Date(interval.endAt).toISOString();
+  const scheduledFor = automaticChecklistMidnight(eventEndedAt);
+  return scheduledFor ? { eventEndedAt, scheduledFor } : null;
 }
 
 export function automaticChecklistSourceFingerprint(source: AutomaticChecklistSource) {
-  return createHash("sha256").update(JSON.stringify(["checklist-auto-submit-v1", source.sourceEventId, source.sourceUpdatedAt,
+  return createHash("sha256").update(JSON.stringify(["checklist-auto-submit-v2-midnight-eastern", source.sourceEventId, source.sourceUpdatedAt,
     source.startAt, source.endAt, source.event])).digest("hex");
 }

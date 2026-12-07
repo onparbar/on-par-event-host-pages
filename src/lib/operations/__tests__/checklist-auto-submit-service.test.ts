@@ -12,7 +12,7 @@ import { workspaceEvent } from "./workspace-fixtures";
 
 vi.mock("server-only", () => ({}));
 const DATE = "2026-10-27";
-const NOW = new Date("2026-10-28T02:00:00Z");
+const NOW = new Date("2026-10-28T04:00:00Z");
 const ENV = { CHECKLIST_AUTO_SUBMIT_ENABLED: "true", CHECKLIST_AUTO_SUBMIT_ACTIVATED_AT: "2026-10-26T19:00:00Z" };
 const event = { ...workspaceEvent, date: DATE, source_updated_at: "2026-10-27T16:00:00Z" };
 const blank: EventChecklistState = { bwa: "", poc: "", extrasAdded: "", remainingDrinkCardBalance: "", tasks: {}, taskEvidence: {}, food: {}, entertainment: {} };
@@ -54,7 +54,7 @@ describe("automatic checklist Admin closeout", () => {
     }
   });
 
-  it("creates a clearly incomplete record for a never-started event at exactly end plus1 hour, not before", async () => {
+  it("creates a clearly incomplete record for a never-started event at exactly Eastern midnight, not before", async () => {
     const deps = await setup();
     expect((await autoSubmitChecklists({ ...deps, now: new Date(NOW.getTime() - 1) })).submitted).toBe(0);
     expect(await getChecklistRecord(77)).toBeNull();
@@ -62,10 +62,53 @@ describe("automatic checklist Admin closeout", () => {
     const record = (await getChecklistRecord(77))!;
     expect(record).toMatchObject({ status: "submitted", bwa: "", poc: "", food: {}, entertainment: {} });
     const receipt = readAutomaticSubmission(record)!;
-    expect(receipt).toMatchObject({ actor: "SYSTEM", sourceEventId: "77", eventEndedAt: "2026-10-28T01:00:00.000Z", scheduledFor: NOW.toISOString(),
+    expect(receipt).toMatchObject({ version: 2, actor: "SYSTEM", sourceEventId: "77", eventEndedAt: "2026-10-28T01:00:00.000Z", scheduledFor: NOW.toISOString(),
       submittedAt: NOW.toISOString(), missingBwa: true, missingPoc: true });
     expect(receipt.missingTaskKeys).toContain("tablet-layout-accurate");
     expect(record.tasks["tablet-layout-accurate"]).toBeUndefined();
+  });
+
+  it("waits until the following Eastern midnight for an event that ends after midnight", async () => {
+    const deps = await setup();
+    const row = (await deps.plans.findById("77"))!;
+    await deps.plans.replaceWindow({ startDate: DATE, endDate: DATE }, [{ ...row,
+      plan: { ...event, time: "6:00 PM - 1:00 AM" },
+      sourceSnapshot: { ...row.sourceSnapshot, eventEndAt: "2026-10-28T05:00:00Z" } }]);
+    const midnight = new Date("2026-10-29T04:00:00Z");
+    for (const now of [NOW, new Date("2026-10-28T05:00:00Z"), new Date(midnight.getTime() - 1)]) {
+      expect((await autoSubmitChecklists({ ...deps, now })).submitted).toBe(0);
+    }
+    expect(deps.saveRecord).not.toHaveBeenCalled();
+    expect((await autoSubmitChecklists({ ...deps, now: midnight })).submitted).toBe(1);
+    expect(readAutomaticSubmission((await getChecklistRecord(77))!)).toMatchObject({ version: 2,
+      eventEndedAt: "2026-10-28T05:00:00.000Z", scheduledFor: midnight.toISOString(), submittedAt: midnight.toISOString() });
+  });
+
+  it("catches up after a missed midnight without changing the original deadline or submitting twice", async () => {
+    const deps = await setup();
+    const late = new Date("2026-10-29T17:07:00Z");
+    expect((await autoSubmitChecklists({ ...deps, now: late })).submitted).toBe(1);
+    const saved = (await getChecklistRecord(77))!;
+    expect(readAutomaticSubmission(saved)).toMatchObject({ version: 2, scheduledFor: NOW.toISOString(), submittedAt: late.toISOString() });
+    expect((await autoSubmitChecklists({ ...deps, now: new Date(late.getTime() + 300_000) })).submitted).toBe(0);
+    expect(await getChecklistRecord(77)).toEqual(saved);
+    expect(deps.saveRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("preserves a legacy one-hour receipt without resubmission, reopened: %s", async (reopen) => {
+    const deps = await setup();
+    const legacy = await saveChecklist({ action: "submit", eventId: 77, eventName: event.name, eventDate: DATE,
+      checklist: blank, expectedUpdatedAt: null, autoSubmission: { version: 1, actor: "SYSTEM", sourceEventId: "77",
+        sourceFingerprint: "a".repeat(64), eventEndedAt: "2026-10-28T01:00:00.000Z", scheduledFor: "2026-10-28T02:00:00.000Z",
+        submittedAt: "2026-10-28T02:00:00.000Z", missingTaskKeys: [], missingBwa: true, missingPoc: true, contractWarnings: [] } });
+    expect(readAutomaticSubmission(legacy)?.version).toBe(1);
+    if (reopen) await saveChecklist({ action: "save", eventId: 77, eventName: event.name, eventDate: DATE,
+      checklist: legacy, expectedUpdatedAt: legacy.updatedAt, allowReopen: true });
+    const before = await getChecklistRecord(77);
+    expect((await autoSubmitChecklists(deps)).submitted).toBe(0);
+    expect(deps.saveRecord).not.toHaveBeenCalled();
+    expect(await getChecklistRecord(77)).toEqual(before);
+    expect(readAutomaticSubmission((await getChecklistRecord(77))!)?.version).toBe(1);
   });
 
   it("preserves saved staff/task/add-on state, including incomplete noncritical tasks, without any KDS or booking action", async () => {
@@ -155,7 +198,7 @@ describe("automatic checklist Admin closeout", () => {
     const deps = await setup(); const row = (await deps.plans.findById("77"))!;
     vi.spyOn(deps.plans, "findById").mockResolvedValue(change === "cancelled" ? { ...row, active: false }
       : change === "moved" ? { ...row, eventDate: "2026-10-28", plan: { ...row.plan, date: "2026-10-28" } }
-      : { ...row, sourceSnapshot: { ...row.sourceSnapshot, eventEndAt: "2026-10-28T03:00:00Z" } });
+      : { ...row, sourceSnapshot: { ...row.sourceSnapshot, eventEndAt: "2026-10-28T05:00:00Z" } });
     expect((await autoSubmitChecklists(deps)).submitted).toBe(0);
     expect(deps.saveRecord).not.toHaveBeenCalled();
   });
@@ -214,7 +257,7 @@ describe("automatic checklist Admin closeout", () => {
       checklist: { ...blank, extrasAdded: "Preserve historic evidence" }, expectedUpdatedAt: null });
     deps.vipClient.fetchRange.mockImplementation(async (from, to) => ({ ...vipPrepPayload, from, to, reservations: [reservation], reservationCount: 1 }));
     const getRecord = vi.fn(getChecklistRecord);
-    const result = await autoSubmitChecklists({ ...deps, getRecord, now: new Date("2026-12-03T02:00:00Z"),
+    const result = await autoSubmitChecklists({ ...deps, getRecord, now: new Date("2026-12-03T05:00:00Z"),
       env: { ...ENV, CHECKLIST_AUTO_SUBMIT_ACTIVATED_AT: "2026-12-01T00:00:00Z" } });
     expect(result).toMatchObject({ considered: 1, submitted: 0, skipped: 1 });
     expect(getRecord).not.toHaveBeenCalled();
@@ -229,7 +272,7 @@ describe("automatic checklist Admin closeout", () => {
     let reads = 0;
     deps.vipClient.fetchRange.mockImplementation(async (from, to) => ({ ...vipPrepPayload, from, to, reservationCount: 1,
       reservations: [reads++ === 0 ? reservation : { ...reservation, eventName: "Owner hold VIP" }] }));
-    const result = await autoSubmitChecklists({ ...deps, now: new Date("2026-12-03T02:00:00Z"),
+    const result = await autoSubmitChecklists({ ...deps, now: new Date("2026-12-03T05:00:00Z"),
       env: { ...ENV, CHECKLIST_AUTO_SUBMIT_ACTIVATED_AT: "2026-12-01T00:00:00Z" } });
     expect(result).toMatchObject({ considered: 1, submitted: 0, skipped: 1 });
     expect(deps.vipClient.fetchRange).toHaveBeenCalledTimes(2);
@@ -242,7 +285,7 @@ describe("automatic checklist Admin closeout", () => {
       eventName: index === 0 ? "Owner hold VIP" : "Customer party", foodPrep: [], extras: [], operatingDate: "2026-12-02",
       startAt: "2026-12-02T22:00:00Z", endAt: "2026-12-03T01:00:00Z" }));
     deps.vipClient.fetchRange.mockImplementation(async (from, to) => ({ ...vipPrepPayload, from, to, reservations, reservationCount: 2 }));
-    const result = await autoSubmitChecklists({ ...deps, now: new Date("2026-12-03T02:00:00Z"),
+    const result = await autoSubmitChecklists({ ...deps, now: new Date("2026-12-03T05:00:00Z"),
       env: { ...ENV, CHECKLIST_AUTO_SUBMIT_ACTIVATED_AT: "2026-12-01T00:00:00Z" } });
     expect(result).toMatchObject({ considered: 2, submitted: 0, skipped: 2 });
     expect(deps.saveRecord).not.toHaveBeenCalled();
@@ -253,7 +296,7 @@ describe("automatic checklist Admin closeout", () => {
     const reservation = { ...vipPrepPayload.reservations[0], operatingDate: "2026-12-02", eventName: "Owner hold VIP",
       startAt: "2026-12-02T22:00:00Z", endAt: "2026-12-03T01:00:00Z" };
     deps.vipClient.fetchRange.mockImplementation(async (from, to) => ({ ...vipPrepPayload, from, to, reservations: [reservation], reservationCount: 1 }));
-    const result = await autoSubmitChecklists({ ...deps, now: new Date("2026-12-03T02:00:00Z"),
+    const result = await autoSubmitChecklists({ ...deps, now: new Date("2026-12-03T05:00:00Z"),
       env: { ...ENV, CHECKLIST_AUTO_SUBMIT_ACTIVATED_AT: "2026-12-01T00:00:00Z" } });
     expect(result.submitted).toBe(1);
     expect(deps.saveRecord).toHaveBeenCalledTimes(1);
@@ -267,7 +310,7 @@ describe("automatic checklist Admin closeout", () => {
     expect(deps.vipClient.fetchRange).toHaveBeenCalledTimes(2);
     deps.vipClient.fetchRange.mockClear(); deps.saveRecord.mockClear();
     expect((await autoSubmitChecklists(deps)).submitted).toBe(0);
-    expect(deps.vipClient.fetchRange).toHaveBeenCalledExactlyOnceWith("2026-10-25", DATE);
+    expect(deps.vipClient.fetchRange).toHaveBeenCalledExactlyOnceWith("2026-10-25", "2026-10-28");
     expect(deps.saveRecord).not.toHaveBeenCalled();
   });
 
@@ -304,7 +347,7 @@ describe("automatic checklist Admin closeout", () => {
     deps.vipClient.fetchRange.mockImplementation(async (from, to) => ({ ...vipPrepPayload, from, to, reservationCount: 1,
       reservations: [reads++ === 0 ? initial : change === "cancelled" ? { ...initial, status: "cancelled" as const }
         : change === "moved" ? { ...initial, operatingDate: "2026-10-28", startAt: "2026-10-28T22:00:00Z", endAt: "2026-10-29T01:00:00Z" }
-        : { ...initial, endAt: "2026-10-28T03:00:00Z" }] }));
+        : { ...initial, endAt: "2026-10-28T05:00:00Z" }] }));
     expect((await autoSubmitChecklists(deps)).submitted).toBe(0);
     expect(deps.saveRecord).not.toHaveBeenCalled();
   });

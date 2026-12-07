@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getChecklistRecord, resetLocalChecklistStorageForTests, saveChecklist } from "@/lib/checklist-storage";
-import { AUTO_SUBMISSION_KEY, isAutomaticSubmission, readAutomaticSubmission, type AutomaticChecklistSubmission } from "../checklist-auto-submission";
+import { AUTO_SUBMISSION_KEY, automaticChecklistMidnight, isAutomaticSubmission, readAutomaticSubmission, type AutomaticChecklistSubmission } from "../checklist-auto-submission";
 import { numericVipEventId } from "@/lib/vip-prep/identity";
 
 const receipt: AutomaticChecklistSubmission = {
@@ -8,6 +8,8 @@ const receipt: AutomaticChecklistSubmission = {
   eventEndedAt: "2026-10-26T18:00:00Z", scheduledFor: "2026-10-26T19:00:00Z", submittedAt: "2026-10-26T19:00:00Z",
   missingTaskKeys: ["shift-lead-checkout"], missingBwa: true, missingPoc: true, contractWarnings: ["Contract source needs review."],
 };
+const midnightReceipt: AutomaticChecklistSubmission = { ...receipt, version: 2,
+  scheduledFor: "2026-10-27T04:00:00.000Z", submittedAt: "2026-10-27T04:00:00.000Z" };
 const state = { bwa: "", poc: "", extrasAdded: "Saved staff note", remainingDrinkCardBalance: "35.00",
   tasks: { "event-tables-cleaned": true, "shift-lead-checkout": false },
   taskEvidence: { "event-tables-cleaned": { employeeName: "Recorded staff", completedAt: "2026-10-26T17:00:00Z" } },
@@ -25,6 +27,49 @@ beforeEach(() => {
 afterEach(() => { resetLocalChecklistStorageForTests(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("trusted automatic checklist receipt", () => {
+  it("accepts midnight v2 receipts without invalidating historical one-hour v1 receipts", async () => {
+    expect(isAutomaticSubmission(receipt)).toBe(true);
+    expect(isAutomaticSubmission(midnightReceipt)).toBe(true);
+    vi.setSystemTime(midnightReceipt.submittedAt);
+    const saved = await saveChecklist({ ...base, action: "submit", expectedUpdatedAt: null, checklist: state, autoSubmission: midnightReceipt });
+    expect(readAutomaticSubmission(saved)).toEqual(midnightReceipt);
+    const reopened = await saveChecklist({ ...base, action: "save", expectedUpdatedAt: saved.updatedAt, checklist: saved, allowReopen: true });
+    expect(readAutomaticSubmission(reopened)).toEqual(midnightReceipt);
+    expect(reopened.tasks[AUTO_SUBMISSION_KEY]).toBe(false);
+    await expect(saveChecklist({ ...base, action: "submit", expectedUpdatedAt: reopened.updatedAt,
+      checklist: reopened, autoSubmission: midnightReceipt })).rejects.toThrow("Admin reopening must be preserved");
+  });
+
+  it.each([
+    ["2026-12-07T23:59:59.999-05:00", "2026-12-08T05:00:00.000Z"],
+    ["2026-12-08T00:00:00-05:00", "2026-12-08T05:00:00.000Z"],
+    ["2026-12-08T00:00:00.001-05:00", "2026-12-09T05:00:00.000Z"],
+    ["2026-03-08T03:30:00-04:00", "2026-03-09T04:00:00.000Z"],
+    ["2026-11-01T01:30:00-05:00", "2026-11-02T05:00:00.000Z"],
+  ])("validates v2 midnight receipt timing for %s", (eventEndedAt, scheduledFor) => {
+    expect(automaticChecklistMidnight(eventEndedAt)).toBe(scheduledFor);
+    expect(isAutomaticSubmission({ ...midnightReceipt, eventEndedAt, scheduledFor, submittedAt: scheduledFor })).toBe(true);
+  });
+
+  it.each([
+    { scheduledFor: receipt.scheduledFor },
+    { scheduledFor: "2026-10-27T05:00:00Z", submittedAt: "2026-10-27T05:00:00Z" },
+    { scheduledFor: "2026-10-26T04:00:00Z" },
+    { submittedAt: "2026-10-27T03:59:59.999Z" },
+    { version: 3 },
+    { eventEndedAt: "invalid" },
+  ])("rejects invalid v2 midnight evidence: %j", async (change) => {
+    const malformed = { ...midnightReceipt, ...change };
+    expect(isAutomaticSubmission(malformed)).toBe(false);
+    await expect(saveChecklist({ ...base, action: "submit", expectedUpdatedAt: null, checklist: state,
+      autoSubmission: malformed as AutomaticChecklistSubmission })).rejects.toThrow("Invalid automatic");
+  });
+
+  it("keeps v1 timing strict and fails closed for invalid midnight input", () => {
+    expect(isAutomaticSubmission({ ...midnightReceipt, version: 1 })).toBe(false);
+    for (const value of ["invalid", "2026-12-07T18:00:00", ""]) expect(automaticChecklistMidnight(value)).toBeNull();
+  });
+
   it("submits saved state as-is with system evidence, never fabricating staff or completing tasks", async () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     const draft = await saveChecklist({ ...base, action: "save", expectedUpdatedAt: null, checklist: state });

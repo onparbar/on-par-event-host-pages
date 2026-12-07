@@ -36,11 +36,11 @@ describe("weekend checklist submission blockers", () => {
     expect(readiness.missing.map((task) => task.key)).toContain("shift-lead-checkout");
   });
 
-  it("computes one-hour closeout from the previously verified redacted VIP interval, not from food prep or arrival", () => {
+  it("computes Eastern-midnight closeout from the previously verified redacted VIP interval, not from food prep or arrival", () => {
     const reservation = novemberVipPayload().reservations[0];
     expect(automaticChecklistTiming({ sourceEventId: `vip-${reservation.id}`, event: vipPrepEventPlan(reservation),
       startAt: reservation.startAt, endAt: reservation.endAt, sourceUpdatedAt: reservation.updatedAt })).toEqual({
-      eventEndedAt: "2026-11-15T00:00:00.000Z", scheduledFor: "2026-11-15T01:00:00.000Z",
+      eventEndedAt: "2026-11-15T00:00:00.000Z", scheduledFor: "2026-11-15T05:00:00.000Z",
     });
   });
 });
