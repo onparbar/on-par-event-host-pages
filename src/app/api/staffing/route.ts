@@ -28,12 +28,16 @@ function eventDateError(eventId: unknown, date: unknown) {
 
 function assignmentChoice(value: unknown): StaffingAssignmentChoice | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { shiftId, manualEmployeeId, confirmMove, confirmPartialCoverage } = value as Record<string, unknown>;
+  const { shiftId, manualEmployeeId, confirmPartialCoverage } = value as Record<string, unknown>;
   if (manualEmployeeId !== undefined) return manualEmployeeId === MANUAL_BROOKE.employeeId && shiftId === undefined
     ? { manualEmployeeId } : null;
-  return id(shiftId) ? { shiftId, ...(confirmMove === true ? { confirmMove: true } : {}),
-    ...(confirmPartialCoverage === true ? { confirmPartialCoverage: true } : {}) } : null;
+  return id(shiftId) ? { shiftId, ...(confirmPartialCoverage === true ? { confirmPartialCoverage: true } : {}) } : null;
 }
+
+type AssignmentReference = { eventId: string; eventDate: string; eventName: string | null; startAt: string | null; endAt: string | null; verified: boolean; overlaps: boolean };
+const assignmentReferences = (rows?: AssignmentReference[]) => rows?.map(({ eventId, eventDate, eventName, startAt, endAt, verified, overlaps }) => ({
+  eventId, eventDate, eventName, startAt, endAt, verified, overlaps,
+}));
 
 export async function GET(request: Request) {
   if (process.env.EVENT_HOST_PUBLIC_STAFFING_ENABLED !== "true") return error("Staffing is not enabled.", 503);
@@ -46,9 +50,11 @@ export async function GET(request: Request) {
     if (!roster) return error("This event isn't in the verified staffing schedule for this date.", 404);
     return NextResponse.json({ version: roster.version, selectedShiftIds: roster.selectedShiftIds, reviewToken: roster.reviewToken,
       selectedManualEmployeeIds: roster.selectedManualEmployeeIds,
-      manualEmployees: roster.manualEmployees?.map(({ employeeId, employeeName, conflict }) => ({ employeeId, employeeName, conflict })),
-      shifts: roster.shifts.map(({ shiftId, employeeId, employeeName, startAt, endAt, coversEvent, needsMove, conflict }) => ({
+      manualEmployees: roster.manualEmployees?.map(({ employeeId, employeeName, conflict, existingAssignments }) => ({ employeeId, employeeName, conflict,
+        existingAssignments: assignmentReferences(existingAssignments) })),
+      shifts: roster.shifts.map(({ shiftId, employeeId, employeeName, startAt, endAt, coversEvent, needsMove, conflict, existingAssignments }) => ({
         shiftId, employeeId, employeeName, startAt, endAt, coversEvent, needsMove, conflict,
+        existingAssignments: assignmentReferences(existingAssignments),
       })),
     }, { headers });
   } catch (caught) {

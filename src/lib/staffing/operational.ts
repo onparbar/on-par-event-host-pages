@@ -122,7 +122,7 @@ function assignmentsEqual(left: StaffingAssignment[], right: StaffingAssignment[
   return a.length === b.length && a.every((row, index) => row === b[index]);
 }
 
-/** Save only the explicit team and confirmed shift moves, with one versioned storage write. */
+/** Save only the explicit event's team, with one versioned storage write; other assignments are retained. */
 export async function saveOperationalStaffingTeam(change: OperationalStaffingTeamChange, dependencies: OperationalStaffingDependencies = {}) {
   const now = dependencies.now ?? new Date();
   const previous = await (dependencies.load ?? loadStaffingState)();
@@ -132,11 +132,10 @@ export async function saveOperationalStaffingTeam(change: OperationalStaffingTea
   const updated = await updateStaffingOverride({ action: "replace-team", ...change }, {
     now, load: async () => candidate, save: async (next) => next,
   });
-  const selected = new Set(change.choices.flatMap(({ shiftId }) => shiftId ? [shiftId] : []));
   const priorAssignments = previous.reconciliation?.assignments ?? [];
   const calculated = updated.reconciliation!;
   const assignments = [
-    ...priorAssignments.filter((row) => !sameEvent(row, change.eventId, change.eventDate) && !(row.shiftId && selected.has(row.shiftId))),
+    ...priorAssignments.filter((row) => !sameEvent(row, change.eventId, change.eventDate)),
     ...calculated.assignments.filter((row) => sameEvent(row, change.eventId, change.eventDate)),
   ];
   const eventStatuses: Record<string, StaffingEventStatus> = {};
@@ -145,7 +144,7 @@ export async function saveOperationalStaffingTeam(change: OperationalStaffingTea
       assignments.filter((row) => row.eventId === eventId), calculated.assignments.filter((row) => row.eventId === eventId),
     ) ? calculated.eventStatuses[eventId] ?? "unverified" : "unverified";
   }
-  const changedEvents = new Set([change.eventId, ...priorAssignments.filter((row) => row.shiftId && selected.has(row.shiftId)).map((row) => row.eventId)]);
+  const changedEvents = new Set([change.eventId]);
   const alerts = [
     ...(previous.reconciliation?.alerts ?? []).filter((alert) => !changedEvents.has(alert.eventId)),
     ...calculated.alerts.filter((alert) => changedEvents.has(alert.eventId)),

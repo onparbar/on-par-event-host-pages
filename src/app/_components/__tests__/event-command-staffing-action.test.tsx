@@ -29,7 +29,7 @@ const plan: EventPlan = { id: 501, name: "Synthetic team event", date: "2026-11-
 const events = buildOperationalEventSummaries([plan, { ...plan, id: 502, name: "Other event", date: "2026-11-25" }], [], null);
 const initialNow = "2026-11-23T17:00:00Z";
 type Props = Parameters<typeof EventCommandCenter>[0];
-type ElementProps = { children?: unknown; className?: string; "aria-label"?: string; "aria-expanded"?: boolean; "aria-controls"?: string; onClick?: (event: { currentTarget: HTMLButtonElement }) => void };
+type ElementProps = { children?: unknown; id?: string; className?: string; "aria-label"?: string; "aria-expanded"?: boolean; "aria-controls"?: string; onClick?: (event: { currentTarget: HTMLButtonElement }) => void };
 
 function elements(node: unknown): Array<ReactElement<ElementProps>> {
   if (!node || typeof node !== "object") return [];
@@ -52,6 +52,12 @@ beforeEach(() => {
 });
 
 describe("home Assign Staff action", () => {
+  it("gives every event card a stable exact-date anchor for existing-assignment links", () => {
+    const tree = render({ events, initialNow });
+    expect(tree.filter((element) => element.type === "article").map((element) => element.props.id)).toEqual([
+      "event-card-2026-11-24-501", "event-card-2026-11-25-502",
+    ]);
+  });
   it.each(["unverified", "review", "unassigned"] as const)("opens and toggles the exact event's multi-select picker from a %s alert", (status) => {
     const props: Props = { events, initialNow, staffingByEvent: {
       "2026-11-24:501": { status, names: [] },

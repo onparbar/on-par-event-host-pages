@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { StaffingState } from "@/lib/staffing/storage";
 import StaffingDashboard from "../StaffingDashboard";
+import { MANUAL_BROOKE } from "@/lib/staffing/domain";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/admin/staffing", useRouter: () => ({ push: vi.fn() }) }));
 
@@ -53,6 +54,49 @@ describe("Admin staffing controls", () => {
         { eventId: other.eventId, eventDate: event.date, employeeId: shift.employeeId, employeeName: shift.employeeName, shiftId: "999", source: "manual" },
       ] } }} />);
     expect(html).toContain("Existing assignment needs review");
+  });
+
+  it("disables a published shift already assigned to an overlapping event even when the same shift is shared", () => {
+    const other = { ...event, eventId: "222", eventName: "Overlapping party" };
+    const html = renderToStaticMarkup(<StaffingDashboard rolloutEnabled initialFresh initialEventId="111" window={window}
+      initialState={{ ...state, events: [event, other], reconciliation: { ...state.reconciliation!, assignments: [
+        { eventId: other.eventId, eventDate: event.date, employeeId: shift.employeeId, employeeName: shift.employeeName, shiftId: shift.shiftId, source: "manual" },
+      ] } }} />);
+    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).toContain('disabled=""');
+    expect(html).toContain("Existing assignment needs review");
+  });
+
+  it.each([
+    ["2026-11-10T18:00:00Z", "2026-11-10T21:00:00Z"],
+    ["2026-11-10T20:00:00Z", "2026-11-10T22:00:00Z"],
+    ["2026-11-11T01:00:00Z", "2026-11-11T02:00:00Z"],
+  ])("keeps same-shift sharing available for verified separated or adjacent event times %s–%s", (startAt, endAt) => {
+    const other = { ...event, eventId: "222", eventName: "Other party", startAt, endAt };
+    const html = renderToStaticMarkup(<StaffingDashboard rolloutEnabled initialFresh initialEventId="111" window={window}
+      initialState={{ ...state, events: [event, other], reconciliation: { ...state.reconciliation!, assignments: [
+        { eventId: other.eventId, eventDate: event.date, employeeId: shift.employeeId, employeeName: shift.employeeName, shiftId: shift.shiftId, source: "manual" },
+      ] } }} />);
+    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).not.toContain('disabled=""');
+    expect(html).not.toContain("Existing assignment needs review");
+  });
+
+  it("blocks a provider Brooke shift conflicting with the canonical manual Brooke identity", () => {
+    const other = { ...event, eventId: "222", eventName: "Overlapping party" };
+    const html = renderToStaticMarkup(<StaffingDashboard rolloutEnabled initialFresh initialEventId="111" window={window}
+      initialState={{ ...state, shifts: [{ ...shift, employeeName: MANUAL_BROOKE.employeeName }], events: [event, other],
+        reconciliation: { ...state.reconciliation!, assignments: [
+          { ...MANUAL_BROOKE, eventId: other.eventId, eventDate: event.date, shiftId: null, source: "manual" },
+        ] } }} />);
+    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).toContain('disabled=""');
+  });
+
+  it("keeps the same-shift option blocked when its other event timing cannot be verified", () => {
+    const other = { ...event, eventId: "222", eventName: "Unverified party", startAt: null };
+    const html = renderToStaticMarkup(<StaffingDashboard rolloutEnabled initialFresh initialEventId="111" window={window}
+      initialState={{ ...state, events: [event, other], reconciliation: { ...state.reconciliation!, assignments: [
+        { eventId: other.eventId, eventDate: event.date, employeeId: shift.employeeId, employeeName: shift.employeeName, shiftId: shift.shiftId, source: "manual" },
+      ] } }} />);
+    expect(html.match(/<input\b[^>]*value="112"[^>]*>/)?.[0]).toContain('disabled=""');
   });
 
   it("keeps saved evidence readable but disables shift corrections on an unverified snapshot", () => {

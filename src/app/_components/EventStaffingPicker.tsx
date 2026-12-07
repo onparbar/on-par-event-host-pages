@@ -1,9 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { formatClock } from "@/lib/entertainment/time";
+import { formatClock, isValidEntertainmentDate } from "@/lib/entertainment/time";
+import { formatEventDate } from "@/lib/event-format";
 import { staffingEmployeeIdentity } from "@/lib/staffing/domain";
 
+type ExistingAssignment = {
+  eventId: string;
+  eventDate: string;
+  eventName: string | null;
+  startAt: string | null;
+  endAt: string | null;
+  verified: boolean;
+  overlaps: boolean;
+};
 type Shift = {
   shiftId: string;
   employeeId: string;
@@ -11,12 +21,28 @@ type Shift = {
   startAt: string;
   endAt: string;
   coversEvent: boolean;
-  needsMove: boolean;
   conflict: boolean;
+  existingAssignments?: ExistingAssignment[];
 };
-type ManualEmployee = { employeeId: string; employeeName: string; conflict: boolean };
+type ManualEmployee = { employeeId: string; employeeName: string; conflict: boolean; existingAssignments?: ExistingAssignment[] };
 type Roster = { version: number; selectedShiftIds: string[]; shifts: Shift[]; reviewToken: string;
   selectedManualEmployeeIds?: string[]; manualEmployees?: ManualEmployee[] };
+
+function ExistingAssignments({ assignments = [] }: { assignments?: ExistingAssignment[] }) {
+  return assignments.length ? <ul aria-label="Existing event assignments">{assignments.map((assignment) => {
+    if (!isValidEntertainmentDate(assignment.eventDate) || !/^[A-Za-z0-9:_-]{1,128}$/.test(assignment.eventId)) {
+      return <li key={`${assignment.eventDate}:${assignment.eventId}`}>Existing assignment · event details need review</li>;
+    }
+    const query = new URLSearchParams({ date: assignment.eventDate, eventId: assignment.eventId });
+    const anchor = `event-card-${assignment.eventDate}-${assignment.eventId}`;
+    return <li key={`${assignment.eventDate}:${assignment.eventId}`}>
+      <a href={`/?${query}#${encodeURIComponent(anchor)}`}>{assignment.eventName || `Event ${assignment.eventId}`} · {formatEventDate(assignment.eventDate)}
+        {assignment.verified && assignment.startAt && assignment.endAt ? ` · ${formatClock(assignment.startAt)} – ${formatClock(assignment.endAt)}` : " · Time needs review"}
+        {assignment.overlaps ? " · Overlaps this event" : ""}
+      </a>
+    </li>;
+  })}</ul> : null;
+}
 
 export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
   id: string;
@@ -72,7 +98,6 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
     if (!roster || !canSave) return;
     const warnings = [
       [...roster.selectedShiftIds, ...(roster.selectedManualEmployeeIds ?? [])].some((key) => !selected.includes(key)) ? "Unchecked staff will be removed from this event." : "",
-      choices.some((shift) => shift.needsMove) ? "Selected shifts assigned elsewhere will move to this event." : "",
       choices.some((shift) => !shift.coversEvent) ? "Some shifts don’t cover the full event. The event will still need review." : "",
     ].filter(Boolean);
     if (warnings.length && !globalThis.confirm(`${warnings.join(" ")} Continue?`)) return;
@@ -84,7 +109,6 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
         method: "POST", headers: { "content-type": "application/json" }, signal,
         body: JSON.stringify({ action: "replace-team", eventId, eventDate: date, expectedVersion: roster.version, reviewToken: roster.reviewToken,
           choices: [...choices.map((shift) => ({ shiftId: shift.shiftId,
-            ...(shift.needsMove ? { confirmMove: true } : {}),
             ...(!shift.coversEvent ? { confirmPartialCoverage: true } : {}),
           })), ...manualChoices.map((employee) => ({ manualEmployeeId: employee.employeeId }))],
         }),
@@ -115,13 +139,13 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
         <fieldset disabled={busy || stale} aria-label="Select employees from published shifts">
           {roster.shifts.map((shift) => {
             const checked = selected.includes(shift.shiftId);
-            return <label key={shift.shiftId}>
+            return <div key={shift.shiftId}><label>
               <input type="checkbox" checked={checked} disabled={!checked && (shift.conflict || employees.has(staffingEmployeeIdentity(shift)))}
                 onChange={() => setSelected((current) => checked ? current.filter((value) => value !== shift.shiftId) : [...current, shift.shiftId])} />
               <span>{shift.employeeName}<small>{formatClock(shift.startAt)} – {formatClock(shift.endAt)}
-                {shift.conflict ? " · Existing assignment needs review" : shift.needsMove ? " · Assigned to another event" : ""}
+                {shift.conflict ? " · Existing assignment needs review" : shift.existingAssignments?.length ? " · Also assigned to other events" : ""}
                 {!shift.coversEvent ? " · Partial coverage" : ""}</small></span>
-            </label>;
+            </label><ExistingAssignments assignments={shift.existingAssignments} /></div>;
           })}
         </fieldset>
       </details> : <p>No published employee shifts for this day.</p>}
@@ -129,11 +153,11 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
         <legend>Manual assignment · not a published shift</legend>
         {roster.manualEmployees.map((employee) => {
           const checked = selected.includes(employee.employeeId);
-          return <label key={employee.employeeId}>
+          return <div key={employee.employeeId}><label>
             <input type="checkbox" checked={checked} disabled={!checked && (employee.conflict || employees.has(staffingEmployeeIdentity(employee)))}
               onChange={() => setSelected((current) => checked ? current.filter((value) => value !== employee.employeeId) : [...current, employee.employeeId])} />
             <span>{employee.employeeName}<small>{employee.conflict ? "Existing assignment needs review" : "Manually assigned · schedule coverage not verified"}</small></span>
-          </label>;
+          </label><ExistingAssignments assignments={employee.existingAssignments} /></div>;
         })}
       </fieldset> : null}
       {blocked ? <p role="status">Remove the conflicting shift before saving.</p> : null}

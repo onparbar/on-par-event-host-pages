@@ -82,6 +82,7 @@ export async function refreshStaffing(dependencies: Dependencies = {}, expectedV
 }
 
 export type StaffingAssignmentChoice =
+  // Legacy confirmation is accepted for compatibility; selecting a shift never moves another event's assignment.
   | { shiftId: string; manualEmployeeId?: never; confirmPartialCoverage?: boolean; confirmMove?: boolean }
   | { manualEmployeeId: string; shiftId?: never; confirmPartialCoverage?: never; confirmMove?: never };
 
@@ -96,14 +97,29 @@ export type StaffingAdminChange = { expectedVersion: number } & (
   | { action: "policy"; earlyStartMinutes: number; allowIntermediateStarts: boolean }
 );
 
-function hasOverlappingAssignment(shift: { employeeId: string; employeeName: string; shiftId?: string | null }, event: StaffingEvent, assignments: readonly StaffingAssignment[], events: readonly StaffingEvent[]) {
-  return assignments.some((row) => {
-    if (staffingEmployeeIdentity(row) !== staffingEmployeeIdentity(shift) || row.eventId === event.eventId || (shift.shiftId && row.shiftId === shift.shiftId)) return false;
-    const other = events.find((item) => item.eventId === row.eventId && item.date === row.eventDate);
+export type StaffingExistingAssignment = {
+  eventId: string; eventDate: string; eventName: string | null; startAt: string | null; endAt: string | null;
+  verified: boolean; overlaps: boolean;
+};
+
+function existingStaffingAssignments(employee: { employeeId: string; employeeName: string }, event: StaffingEvent, assignments: readonly StaffingAssignment[], events: readonly StaffingEvent[]): StaffingExistingAssignment[] {
+  const references = new Map<string, StaffingExistingAssignment>();
+  for (const row of assignments) {
+    if (staffingEmployeeIdentity(row) !== staffingEmployeeIdentity(employee) ||
+        (row.eventId === event.eventId && row.eventDate === event.date)) continue;
+    const matching = events.filter((item) => item.eventId === row.eventId && item.date === row.eventDate);
+    const other = matching.length === 1 ? matching[0] : undefined;
     const start = staffingInstant(other?.startAt ?? null), end = staffingInstant(other?.endAt ?? null);
-    return !(start < end) || localDateForIso(other!.startAt!) !== row.eventDate ||
-      (start < staffingInstant(event.endAt) && end > staffingInstant(event.startAt));
-  });
+    const verified = start < end && localDateForIso(other!.startAt!) === row.eventDate;
+    references.set(JSON.stringify([row.eventId, row.eventDate]), { eventId: row.eventId, eventDate: row.eventDate,
+      eventName: other?.eventName ?? null, startAt: verified ? other!.startAt : null, endAt: verified ? other!.endAt : null,
+      verified, overlaps: verified && start < staffingInstant(event.endAt) && end > staffingInstant(event.startAt) });
+  }
+  return [...references.values()].sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.eventId.localeCompare(b.eventId));
+}
+
+function hasOverlappingAssignment(employee: { employeeId: string; employeeName: string }, event: StaffingEvent, assignments: readonly StaffingAssignment[], events: readonly StaffingEvent[]) {
+  return existingStaffingAssignments(employee, event, assignments, events).some((row) => !row.verified || row.overlaps);
 }
 
 function manualBrookeAvailable(state: StaffingState, event: StaffingEvent) {
@@ -125,15 +141,17 @@ export function staffingEditorRoster(state: StaffingState, eventId: string, date
     .map((shift) => ({
       shiftId: shift.shiftId, employeeId: shift.employeeId, employeeName: shift.employeeName, startAt: shift.startAt, endAt: shift.endAt,
       coversEvent: staffingShiftCoversEvent(shift, event),
-      needsMove: assignments.some((row) => row.shiftId === shift.shiftId && row.eventId !== eventId),
+      needsMove: false,
       conflict: hasOverlappingAssignment(shift, event, assignments, state.events),
+      existingAssignments: existingStaffingAssignments(shift, event, assignments, state.events),
     }))
     .sort((a, b) => a.employeeName.localeCompare(b.employeeName) || staffingInstant(a.startAt) - staffingInstant(b.startAt));
   const available = new Set(shifts.map((shift) => shift.shiftId));
   const selectedShiftIds = assignments.flatMap((row) => row.eventId === eventId && row.eventDate === date && row.shiftId && available.has(row.shiftId) ? [row.shiftId] : []);
   const selectedManualEmployeeIds = assignments.flatMap((row) => row.eventId === eventId && row.eventDate === date && approvedManualStaffingAssignment(row) ? [row.employeeId] : []);
   const manualEmployees = manualBrookeAvailable(state, event) ? [{ ...MANUAL_BROOKE,
-    conflict: hasOverlappingAssignment(MANUAL_BROOKE, event, assignments, state.events) }] : [];
+    conflict: hasOverlappingAssignment(MANUAL_BROOKE, event, assignments, state.events),
+    existingAssignments: existingStaffingAssignments(MANUAL_BROOKE, event, assignments, state.events) }] : [];
   return { version: state.version, selectedShiftIds, shifts, selectedManualEmployeeIds, manualEmployees };
 }
 
@@ -169,7 +187,6 @@ export async function updateStaffingOverride(change: StaffingAdminChange, depend
       const eventStart = staffingInstant(event.startAt), eventEnd = staffingInstant(event.endAt);
       if (choices.length && !(eventStart < eventEnd)) throw new StaffingReviewError("The event time could not be verified.");
       const employeeIdentities = new Set<string>();
-      const shiftIds = new Set<string>();
       const manual: StaffingAssignment[] = [];
       for (const choice of choices) {
         if (choice.manualEmployeeId !== undefined) {
@@ -191,20 +208,13 @@ export async function updateStaffingOverride(change: StaffingAdminChange, depend
         if (!staffingShiftCoversEvent(shift, event) && choice.confirmPartialCoverage !== true) {
           throw new StaffingReviewError("Confirm that this shift does not cover the full event.");
         }
-        const previousEvents = assignments.filter((row) => row.shiftId === shift.shiftId && row.eventId !== event.eventId);
-        if (previousEvents.length && choice.confirmMove !== true) {
-          throw new StaffingReviewError("Confirm moving the shift from its current event.");
-        }
         if (hasOverlappingAssignment(shift, event, assignments, previous.events)) throw new StaffingReviewError("This employee's existing assignment overlaps or could not be verified. Review it before assigning this event.");
-        for (const row of previousEvents) suppress(row.eventId, row.eventDate, row.employeeId);
         employeeIdentities.add(staffingEmployeeIdentity(shift));
-        shiftIds.add(shift.shiftId);
         manual.push({ eventId: event.eventId, eventDate: event.date, employeeId: shift.employeeId,
           employeeName: shift.employeeName, shiftId: shift.shiftId, source: "manual" });
       }
       if (change.action === "replace-team") manualTeams.set(event.eventId, event.date);
-      assignments = [...assignments.filter((row) => !(row.shiftId && shiftIds.has(row.shiftId)) &&
-        !(row.eventId === event.eventId && row.eventDate === event.date &&
+      assignments = [...assignments.filter((row) => !(row.eventId === event.eventId && row.eventDate === event.date &&
           (change.action === "replace-team" || employeeIdentities.has(staffingEmployeeIdentity(row))))), ...manual];
     } else if (change.action === "remove-manual") {
       assignments = assignments.filter((row) => row.source !== "manual" || row.eventId !== event.eventId ||

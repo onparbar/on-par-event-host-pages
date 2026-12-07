@@ -212,7 +212,7 @@ describe("passwordless operational staffing review", () => {
     expect(result.suppressedAssignments).toContainEqual(saved.suppressedAssignments[0]);
   });
 
-  it("requires explicit move confirmation, removes only that shift's former assignments, and retains suppressions", async () => {
+  it("blocks an overlapping same-shift assignment without removing the existing team, even with legacy confirmation", async () => {
     const other = { ...event, eventId: "other", eventName: "Other event" };
     const initial = await fresh([event, other]);
     const row: StaffingAssignment = { eventId: other.eventId, eventDate: date, employeeId: shifts[0].employeeId,
@@ -221,14 +221,16 @@ describe("passwordless operational staffing review", () => {
     initial.manualTeams = [{ eventId: other.eventId, eventDate: date }];
     const dep = dependencies(persistence(initial), [event, other]);
     const roster = (await loadOperationalStaffingRoster(event.eventId, date, dep))!;
-    expect(roster.shifts.find((shift) => shift.shiftId === shifts[0].shiftId)!.needsMove).toBe(true);
-    await expect(saveOperationalStaffingTeam(change(roster), dep)).rejects.toThrow("Confirm moving");
+    expect(roster.shifts.find((shift) => shift.shiftId === shifts[0].shiftId)).toMatchObject({ needsMove: false, conflict: true,
+      existingAssignments: [{ eventId: other.eventId, eventDate: date, eventName: other.eventName, verified: true, overlaps: true }] });
+    await expect(saveOperationalStaffingTeam(change(roster), dep)).rejects.toThrow("overlaps or could not be verified");
     expect(dep.save).not.toHaveBeenCalled();
-    await saveOperationalStaffingTeam({ ...change(roster), choices: [{ shiftId: shifts[0].shiftId, confirmMove: true }] }, dep);
+    await expect(saveOperationalStaffingTeam({ ...change(roster), choices: [{ shiftId: shifts[0].shiftId, confirmMove: true }] }, dep))
+      .rejects.toThrow("overlaps or could not be verified");
     const saved = await dep.load();
     expect(saved.reconciliation!.assignments).toHaveLength(1);
-    expect(saved.reconciliation!.assignments[0]).toMatchObject({ eventId: event.eventId, source: "manual" });
-    expect(saved.suppressedAssignments).toContainEqual({ eventId: other.eventId, eventDate: date, employeeId: shifts[0].employeeId });
+    expect(saved.reconciliation!.assignments[0]).toEqual(row);
+    expect(saved.suppressedAssignments).toEqual(initial.suppressedAssignments);
     expect(saved.manualTeams).toContainEqual({ eventId: other.eventId, eventDate: date });
   });
 

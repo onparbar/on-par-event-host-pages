@@ -187,7 +187,7 @@ export function reconcileStaffing(input: {
   const kept = previous.filter((row) => row.source === "manual" || invalidTimes.has(row.eventId) ||
     (!inWindow(row.eventDate) && !selectedEventIds.has(row.eventId)));
   const manual = kept.filter((row) => row.source === "manual");
-  const manualByShift = new Map(manual.flatMap((row) => row.shiftId ? [[row.shiftId, row] as const] : []));
+  const manualShiftIds = new Set(manual.flatMap((row) => row.shiftId ? [row.shiftId] : []));
   const shiftById = new Map(input.shifts.map((shift) => [shift.shiftId, shift]));
   const manualReviewEventIds = new Set<string>();
   for (const row of manual) {
@@ -198,9 +198,9 @@ export function reconcileStaffing(input: {
       continue;
     }
     if (!event) continue;
-    if (approvedManualStaffingAssignment(row) && (event.date !== row.eventDate || manual.some((other) =>
-      other.eventId !== row.eventId && staffingEmployeeIdentity(other) === staffingEmployeeIdentity(row) &&
-      (eventById.get(other.eventId)?.date !== other.eventDate || !eventTimes.has(other.eventId))))) {
+    if ((approvedManualStaffingAssignment(row) && event.date !== row.eventDate) || manual.some((other) =>
+      (other.eventId !== row.eventId || other.eventDate !== row.eventDate) && staffingEmployeeIdentity(other) === staffingEmployeeIdentity(row) &&
+      (eventById.get(other.eventId)?.date !== other.eventDate || !eventTimes.has(other.eventId)))) {
       reviews.push({ code: "unverified-assignment", eventIds: [row.eventId] });
       manualReviewEventIds.add(row.eventId);
     }
@@ -231,8 +231,37 @@ export function reconcileStaffing(input: {
   });
   const automatic: StaffingAssignment[] = [];
   for (const shift of shifts) {
-    if (shift.corporate === false || manualByShift.has(shift.shiftId)) continue;
+    if (shift.corporate === false) continue;
     const time = shiftIntervals.get(shift.shiftId)!;
+    if (manualShiftIds.has(shift.shiftId)) {
+      // Revalidate existing automatic memberships only; a manual choice must not
+      // consume the shift or infer additional automatic event assignments.
+      for (const row of previous.filter((item) => item.source === "automatic" && item.shiftId === shift.shiftId && item.employeeId === shift.employeeId)) {
+        const event = eventById.get(row.eventId), eventTime = eventTimes.get(row.eventId);
+        if (!event || !eventTime || event.date !== row.eventDate || !inWindow(event.date) ||
+            keepClear.has(event.eventId) || manualTeamDates.get(event.eventId) === event.date ||
+            suppressed.has(JSON.stringify([event.eventId, event.date, shift.employeeId])) ||
+            kept.some((item) => item.eventId === event.eventId && item.eventDate === event.date && staffingEmployeeIdentity(item) === staffingEmployeeIdentity(shift))) continue;
+        const reviewed = (code: StaffingReview["code"]) => reviews.push({ code, eventIds: [event.eventId], shiftId: shift.shiftId });
+        const hints = eventHints(shift.notes, events);
+        if (hints.some((ids) => !ids.includes(event.eventId))) { reviewed("conflicting-note"); continue; }
+        const lead = eventTime.start - time.start;
+        if (lead < 0 || time.end < eventTime.end || (lead > 0 && lead < leadMs && !input.policy?.allowIntermediateStarts)) {
+          reviewed("uncertain-start"); continue;
+        }
+        const otherManual = manual.filter((item) => staffingEmployeeIdentity(item) === staffingEmployeeIdentity(shift) &&
+          (item.eventId !== event.eventId || item.eventDate !== event.date));
+        if (otherManual.some((item) => eventById.get(item.eventId)?.date !== item.eventDate || !eventTimes.has(item.eventId))) {
+          reviewed("unverified-assignment"); continue;
+        }
+        if (otherManual.some((item) => overlaps(eventTime, eventTimes.get(item.eventId)!)) ||
+            shifts.some((other) => other.employeeId === shift.employeeId && other.shiftId !== shift.shiftId && overlaps(time, shiftIntervals.get(other.shiftId)!))) {
+          reviewed("overlapping-shifts"); continue;
+        }
+        automatic.push(row);
+      }
+      continue;
+    }
     const possible = events.filter((event) => {
       const eventTime = eventTimes.get(event.eventId);
       return eventTime && overlaps(time, eventTime);

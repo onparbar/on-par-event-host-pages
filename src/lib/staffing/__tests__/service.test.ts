@@ -168,7 +168,7 @@ describe("Staffing snapshot service", () => {
     });
   });
 
-  it("requires confirmation to move one shift and rejects duplicating the employee via a different shift", async () => {
+  it("blocks overlapping employee assignments through the same or another shift, even with legacy move confirmation", async () => {
     const second = { ...event, eventId: "456", eventName: "Second party", startAt: "2026-11-10T23:30:00Z" };
     const anotherShift = { ...shift, corporate: false, shiftId: "2" };
     const firstShift = { ...shift, corporate: false };
@@ -177,10 +177,10 @@ describe("Staffing snapshot service", () => {
     const assign = { action: "assign" as const, expectedVersion: current.version, eventId: event.eventId, shiftId: firstShift.shiftId };
     const assigned = await updateStaffingOverride(assign, deps);
     const move = { ...assign, eventId: second.eventId, expectedVersion: assigned.version };
-    await expect(updateStaffingOverride(move, deps)).rejects.toThrow("Confirm moving the shift");
+    await expect(updateStaffingOverride(move, deps)).rejects.toThrow("existing assignment overlaps or could not be verified");
     await expect(updateStaffingOverride({ ...move, shiftId: anotherShift.shiftId, confirmMove: true }, deps)).rejects.toThrow("existing assignment overlaps or could not be verified");
-    const moved = await updateStaffingOverride({ ...move, confirmMove: true }, deps);
-    expect(moved.reconciliation?.assignments).toMatchObject([{ eventId: second.eventId, shiftId: firstShift.shiftId, source: "manual" }]);
+    await expect(updateStaffingOverride({ ...move, confirmMove: true }, deps)).rejects.toThrow("existing assignment overlaps or could not be verified");
+    expect((await deps.load()).reconciliation?.assignments).toEqual(assigned.reconciliation?.assignments);
   });
 
   it("enforces a reviewed version for assignment and persists manager decisions without faking a sync", async () => {
@@ -267,18 +267,22 @@ describe("Staffing snapshot service", () => {
     expect(saved.reconciliation?.assignments).toMatchObject([{ eventId: event.eventId, eventDate: event.date, source: "manual" }]);
   });
 
-  it("does not automatically reassign an employee to the previous event after a confirmed move", async () => {
+  it("shares a shift without removing its prior automatic assignment, including after target removal and refresh", async () => {
     const second = { ...event, eventId: "456", eventName: "Second party", startAt: "2026-11-11T01:00:00Z", endAt: "2026-11-11T02:00:00Z" };
     const movedShift = { ...shift, endAt: second.endAt, notes: "Event ID: 123" };
     const untouched = { ...shift, shiftId: "2", employeeId: "33", employeeName: "One More" };
     const deps = { ...persistence(), now, readEvents: async () => [event, second], readShifts: async () => [movedShift, untouched] };
     const current = await refreshStaffing(deps, 0);
     const move = { action: "replace-team" as const, eventId: second.eventId, expectedVersion: current.version };
-    await expect(updateStaffingOverride({ ...move, choices: [{ shiftId: movedShift.shiftId }] }, deps)).rejects.toThrow("Confirm moving the shift");
-    const moved = await updateStaffingOverride({ ...move, choices: [{ shiftId: movedShift.shiftId, confirmMove: true }] }, deps);
-    const removed = await updateStaffingOverride({ ...move, expectedVersion: moved.version, choices: [] }, deps);
+    const shared = await updateStaffingOverride({ ...move, choices: [{ shiftId: movedShift.shiftId, confirmMove: true }] }, deps);
+    expect(shared.reconciliation?.assignments).toHaveLength(3);
+    expect(shared.reconciliation?.assignments).toContainEqual(current.reconciliation!.assignments.find((row) => row.shiftId === movedShift.shiftId));
+    expect(shared.suppressedAssignments).toEqual([]);
+    const refreshed = await refreshStaffing(deps, shared.version);
+    expect(refreshed.reconciliation?.assignments).toEqual(shared.reconciliation?.assignments);
+    const removed = await updateStaffingOverride({ ...move, expectedVersion: refreshed.version, choices: [] }, deps);
     const after = await refreshStaffing(deps, removed.version);
-    expect(after.reconciliation?.assignments).toMatchObject([{ eventId: event.eventId, employeeId: untouched.employeeId }]);
+    expect(after.reconciliation?.assignments).toEqual(current.reconciliation?.assignments);
   });
 });
 

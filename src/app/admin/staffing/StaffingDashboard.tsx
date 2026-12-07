@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { PortalCard, PortalPageHeader, PortalShell, PortalStatusBadge } from "@/app/_components/PortalShell";
-import { formatClock } from "@/lib/entertainment/time";
+import { formatClock, localDateForIso } from "@/lib/entertainment/time";
 import { formatEventDate } from "@/lib/event-format";
-import { MAX_STAFFING_EARLY_START_MINUTES, staffingShiftCoversEvent, staffingShiftIsOnEventDay, type StaffingReview } from "@/lib/staffing/domain";
+import { MAX_STAFFING_EARLY_START_MINUTES, staffingEmployeeIdentity, staffingInstant, staffingShiftCoversEvent, staffingShiftIsOnEventDay, type StaffingReview } from "@/lib/staffing/domain";
 import type { StaffingAdminChange } from "@/lib/staffing/service";
 import type { StaffingState } from "@/lib/staffing/storage";
 
@@ -74,10 +74,12 @@ export default function StaffingDashboard({ rolloutEnabled, initialState, initia
   const canAssign = Boolean(rolloutEnabled && verifiedForTarget && state?.dailyScheduleComplete && selected && !busy);
   const otherAssignment = (id: string) => reconciled?.assignments.find((row) => row.shiftId === id && row.eventId !== eventId);
   const overlappingAssignment = (shift: StaffingState["shifts"][number]) => selected && reconciled?.assignments.find((row) => {
-    if (row.employeeId !== shift.employeeId || row.eventId === eventId || row.shiftId === shift.shiftId) return false;
-    const other = state?.events.find((event) => event.eventId === row.eventId && event.date === row.eventDate);
-    return !other?.startAt || !other.endAt || !Number.isFinite(Date.parse(other.startAt)) || !Number.isFinite(Date.parse(other.endAt)) ||
-      Boolean(selected.startAt && selected.endAt && Date.parse(other.startAt) < Date.parse(selected.endAt) && Date.parse(other.endAt) > Date.parse(selected.startAt));
+    if (staffingEmployeeIdentity(row) !== staffingEmployeeIdentity(shift) || (row.eventId === eventId && row.eventDate === selected.date)) return false;
+    const matches = state?.events.filter((event) => event.eventId === row.eventId && event.date === row.eventDate) ?? [];
+    const other = matches.length === 1 ? matches[0] : undefined;
+    const start = staffingInstant(other?.startAt ?? null), end = staffingInstant(other?.endAt ?? null);
+    return !(start < end) || localDateForIso(other!.startAt!) !== row.eventDate ||
+      (start < staffingInstant(selected.endAt) && end > staffingInstant(selected.startAt));
   });
   const savedShiftIds = assignments.flatMap((row) => row.shiftId ? [row.shiftId] : []);
   const shiftIds = draftShiftIds ?? savedShiftIds;
@@ -177,12 +179,10 @@ export default function StaffingDashboard({ rolloutEnabled, initialState, initia
             <button className="button-link" disabled={!canAssign || (!chosenShifts.length && !assignments.length) || chosenConflict} type="button" onClick={() => {
               if ((!chosenShifts.length && !assignments.length) || chosenConflict) return;
               const choices = chosenShifts.map((shift) => ({ shiftId: shift.shiftId,
-                ...(otherAssignment(shift.shiftId) ? { confirmMove: true } : {}),
                 ...(!staffingShiftCoversEvent(shift, selected) ? { confirmPartialCoverage: true } : {}),
               }));
               const warnings = [
                 removesStaff ? "This will remove unchecked staff from this event." : "",
-                choices.some((choice) => choice.confirmMove) ? "This will move selected shifts from their current events." : "",
                 choices.some((choice) => choice.confirmPartialCoverage) ? "One or more shifts do not cover the full event. The event will still need review." : "",
               ].filter(Boolean);
               if (!warnings.length || globalThis.confirm(`${warnings.join(" ")} Continue?`)) {

@@ -80,7 +80,7 @@ export function EventCommandCenter({ events, initialNow, assignedStaffByEvent = 
         else { staffingTrigger.current = trigger; setStaffingId(key); }
       }
       return (
-        <article className={`event-command-card${selectedEvent?.eventId === item.event.eventId && selectedEvent.date === item.event.date ? " is-selected" : ""}`} key={eventKey(item)}>
+        <article id={`event-card-${item.event.date}-${item.event.eventId}`} className={`event-command-card${selectedEvent?.eventId === item.event.eventId && selectedEvent.date === item.event.date ? " is-selected" : ""}`} key={eventKey(item)}>
           <h5 className="event-command-card-title">{item.event.eventName}</h5>
           <p className="event-command-time">{item.event.time || "Time not confirmed"}</p>
           <dl className="event-command-facts">

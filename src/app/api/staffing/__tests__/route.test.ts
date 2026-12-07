@@ -41,6 +41,21 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); vi.useRealTimers(); });
 
 describe("passwordless event staffing roster", () => {
+  it("projects only event identity, name, timing and conflict metadata for existing memberships", async () => {
+    const reference = { eventId: "91", eventDate: date, eventName: "Existing event", startAt: `${date}T14:00:00Z`,
+      endAt: `${date}T15:00:00Z`, verified: true, overlaps: false };
+    const unsafe = { ...reference, notes: "private", customerEmail: "private", contractTotal: 12345, raw: { private: true } };
+    mocks.load.mockResolvedValue({ ...roster, shifts: [{ ...shift, existingAssignments: [unsafe] }],
+      manualEmployees: [{ ...MANUAL_BROOKE, conflict: true, existingAssignments: [{ ...unsafe, verified: false, overlaps: false,
+        eventName: null, startAt: null, endAt: null }] }] });
+    const response = await get();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ...roster, shifts: [{ ...shift, existingAssignments: [reference] }],
+      manualEmployees: [{ ...MANUAL_BROOKE, conflict: true, existingAssignments: [{ ...reference, verified: false,
+        eventName: null, startAt: null, endAt: null }] }] });
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
   it("returns only the approved manual option's minimal public fields", async () => {
     mocks.load.mockResolvedValue({ ...roster, selectedManualEmployeeIds: [MANUAL_BROOKE.employeeId],
       manualEmployees: [{ ...MANUAL_BROOKE, conflict: false, notes: "not public" }] });
@@ -194,14 +209,14 @@ describe("passwordless event team replacement", () => {
     expect(mocks.save).toHaveBeenLastCalledWith({ ...saved, choices: [] });
   });
 
-  it("forwards only explicit move and partial-coverage confirmations", async () => {
+  it("forwards partial coverage but strips obsolete move flags so other memberships are not removed", async () => {
     expect((await post({ ...change, policy: "ignored", choices: [
       { shiftId: "111", confirmMove: "true", confirmPartialCoverage: true, employeeName: "ignored" },
       { shiftId: "112", confirmMove: true, confirmPartialCoverage: false },
     ] })).status).toBe(200);
     const { action: _action, ...saved } = change;
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ ...saved, choices: [
-      { shiftId: "111", confirmPartialCoverage: true }, { shiftId: "112", confirmMove: true },
+      { shiftId: "111", confirmPartialCoverage: true }, { shiftId: "112" },
     ] });
   });
 
