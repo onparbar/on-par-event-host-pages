@@ -45,6 +45,7 @@ export type FoodState = {
 };
 
 export const CHECKLIST_CLOSEOUT_CONFIRMATION_KEY = "workspace:closeout:contract-warnings";
+export type ChecklistBwaOrigin = { version: 1; mode: "automatic" | "manual"; value: string };
 
 export type EventChecklistState = {
   bwa: string;
@@ -53,7 +54,7 @@ export type EventChecklistState = {
   extrasAdded: string;
   remainingDrinkCardBalance: string;
   tasks: Record<string, boolean>;
-  taskEvidence?: Record<string, { employeeName: string; completedAt: string; sourceFingerprint?: string; contractWarnings?: string[]; automaticSubmission?: AutomaticChecklistSubmission }>;
+  taskEvidence?: Record<string, { employeeName: string; completedAt: string; sourceFingerprint?: string; contractWarnings?: string[]; automaticSubmission?: AutomaticChecklistSubmission; bwaOrigin?: ChecklistBwaOrigin }>;
   entertainment: Record<string, EntertainmentState>;
   food: Record<string, FoodState>;
 };

@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventStaffingPicker } from "../EventStaffingPicker";
 import { MANUAL_BROOKE } from "@/lib/staffing/domain";
 
+const staffingUpdates = vi.hoisted(() => ({ broadcast: vi.fn() }));
+vi.mock("@/lib/staffing/live-updates", () => ({ broadcastStaffingUpdate: staffingUpdates.broadcast }));
+
 const hooks = vi.hoisted(() => ({ index: 0, states: [] as unknown[], refIndex: 0,
   refs: [] as Array<{ current: unknown }>, effects: [] as Array<() => unknown> }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(),
@@ -46,6 +49,7 @@ function body(request: ReturnType<typeof vi.fn>, index: number) { return JSON.pa
 beforeEach(() => {
   hooks.index = 0; hooks.states = []; hooks.refIndex = 0; hooks.refs = []; hooks.effects = [];
   onSaved.mockReset(); vi.stubGlobal("confirm", vi.fn(() => true));
+  staffingUpdates.broadcast.mockReset();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -90,6 +94,7 @@ describe("password-free inline staffing picker", () => {
     expect(html).toContain("Jordan"); expect(html).toContain("Casey");
     for (const text of ["passphrase", 'type="password"', 'href="/admin', "Unlock staff", "Load employees for this day"]) expect(html).not.toContain(text);
     expect(onSaved).not.toHaveBeenCalled();
+    expect(staffingUpdates.broadcast).not.toHaveBeenCalled();
   });
 
   it("saves multiple choices to the staffing-only API with the exact event, version and review token", async () => {
@@ -99,7 +104,25 @@ describe("password-free inline staffing picker", () => {
     expect(body(request, 1)).toEqual({ action: "replace-team", eventId: "501", eventDate: props.date, expectedVersion: 7,
       reviewToken: roster.reviewToken, choices: [{ shiftId: "shift-1" }, { shiftId: "shift-2" }] });
     expect(render()).toContain("Staffing team saved."); expect(onSaved).toHaveBeenCalledOnce();
+    expect(staffingUpdates.broadcast).toHaveBeenCalledExactlyOnceWith(props.eventId, props.date);
     expect(render()).not.toContain("passphrase");
+  });
+
+  it("notifies other views only after the staffing POST confirms a saved version", async () => {
+    let respond!: (response: Response) => void;
+    const request = vi.fn().mockResolvedValueOnce(Response.json(roster))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { respond = resolve; }));
+    vi.stubGlobal("fetch", request); await load();
+    button("Save staffing team (2)").props.onClick!(); await flush();
+    expect(staffingUpdates.broadcast).not.toHaveBeenCalled();
+    respond(Response.json({ version: 8 })); await flush();
+    expect(staffingUpdates.broadcast).toHaveBeenCalledExactlyOnceWith(props.eventId, props.date);
+  });
+
+  it("does not notify other views for a response without a confirmed saved version", async () => {
+    const request = vi.fn().mockResolvedValueOnce(Response.json(roster)).mockResolvedValueOnce(Response.json({ version: "8" }));
+    vi.stubGlobal("fetch", request); await load(); await click("Save staffing team (2)");
+    expect(staffingUpdates.broadcast).not.toHaveBeenCalled(); expect(onSaved).not.toHaveBeenCalled();
   });
 
   it("lets a user select multiple previously unassigned staff before Save", async () => {
@@ -196,6 +219,7 @@ describe("password-free inline staffing picker", () => {
     const request = vi.fn().mockResolvedValue(Response.json(roster)); vi.stubGlobal("fetch", request);
     await load(); checkboxes()[0].props.onChange!(); await click("Save staffing team (1)");
     expect(request).toHaveBeenCalledTimes(1); expect(onSaved).not.toHaveBeenCalled();
+    expect(staffingUpdates.broadcast).not.toHaveBeenCalled();
   });
 
   it("allows every listed shift while replacing the previous choice for the same employee", async () => {
@@ -228,6 +252,7 @@ describe("password-free inline staffing picker", () => {
     expect(button("Save staffing team (2)").props.disabled).toBe(true);
     expect(render()).toContain("Reload employees"); expect(render()).not.toContain("passphrase");
     expect(request).toHaveBeenCalledTimes(2); expect(onSaved).not.toHaveBeenCalled();
+    expect(staffingUpdates.broadcast).not.toHaveBeenCalled();
     await click("Reload employees"); expect(request).toHaveBeenCalledTimes(3);
     expect(request.mock.calls[2][0]).toBe(query);
   });

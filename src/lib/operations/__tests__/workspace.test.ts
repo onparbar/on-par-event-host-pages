@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyWorkspaceAction as applyAction, buildWorkspacePayload, normalizeWorkspaceSettings, workspaceActivityTaskKey, workspaceReminders, type WorkspaceAction, type WorkspacePayload } from "../workspace";
 import { workspaceEvent, workspaceRecord, workspaceReservation } from "./workspace-fixtures";
+import { prefillChecklistBwa } from "../checklist-bwa";
 
 function payload(record = workspaceRecord(), reservation = workspaceReservation()) {
   return buildWorkspacePayload({ event: workspaceEvent, record, reservations: [reservation], scheduleAvailable: true });
@@ -139,6 +140,19 @@ describe("reminder stages and shared actual status", () => {
     expect(result.record.bwa).toBe(original.record!.bwa);
     expect(result.record.tasks.existing).toBe(true);
     expect(() => applyWorkspaceAction({ ...original, assignedStaffNames:["x".repeat(2001)] }, { action:"FOOD_OUT",expectedUpdatedAt:original.record!.updatedAt }, new Date())).toThrow("too long");
+  });
+  it("does not reuse an old automatically filled BWA after team removal, but preserves manual and prior task evidence", () => {
+    const originalRecord = workspaceRecord({ bwa: "", taskEvidence: { existing: { employeeName: "Earlier Recorded Staff", completedAt: "2026-10-23T18:00:00Z" } } });
+    const automatic = { ...originalRecord, ...prefillChecklistBwa(originalRecord, ["Old Assigned Staff"]) };
+    const removed = { ...payload(automatic), assignedStaffNames: [] };
+    const action = { action: "FOOD_OUT" as const, expectedUpdatedAt: automatic.updatedAt };
+    expect(() => applyWorkspaceAction(removed, action, new Date())).toThrow(/Assign staff/);
+    const updated = applyWorkspaceAction({ ...removed, assignedStaffNames: ["New Assigned Staff"] }, action, new Date());
+    expect(updated.record.taskEvidence?.["food-kitchen-window"].employeeName).toBe("New Assigned Staff");
+    expect(updated.record.taskEvidence?.existing).toEqual(automatic.taskEvidence?.existing);
+    expect(automatic.bwa).toBe("Old Assigned Staff");
+    expect(() => applyWorkspaceAction({ ...payload(workspaceRecord({ bwa: "Manual BWA" })), assignedStaffNames: [] },
+      { action: "FOOD_OUT", expectedUpdatedAt: workspaceRecord().updatedAt }, new Date())).not.toThrow();
   });
   it("rejects changed source information even when checklist revision is unchanged", () => {
     const original = payload();

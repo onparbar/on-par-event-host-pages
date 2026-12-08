@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import type { WorkspacePayload } from "@/lib/operations/workspace";
+import { STAFFING_UPDATE_CHANNEL, STAFFING_UPDATE_EVENT } from "@/lib/staffing/live-updates";
 
 const hooks = vi.hoisted(() => ({
   stateIndex: 0, refIndex: 0, memoIndex: 0, effectIndex: 0,
@@ -8,7 +9,7 @@ const hooks = vi.hoisted(() => ({
   memos: [] as { value: any; deps: unknown[] }[],
   effects: [] as { deps: unknown[]; cleanup?: () => void }[], pending: [] as (() => void)[],
   pathname: "/checklists", event: { eventId: "77", date: "2026-12-04" } as any,
-  workspace: null as any, channels: [] as EventTarget[],
+  workspace: null as any, channels: [] as Array<EventTarget & { name: string; close: () => void }>,
 }));
 function same(left: unknown[], right: unknown[]) { return left.length === right.length && left.every((value, index) => Object.is(value, right[index])); }
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(),
@@ -66,12 +67,89 @@ beforeEach(() => {
   browser = Object.assign(new EventTarget(), { setInterval, clearInterval });
   page = Object.assign(new EventTarget(), { visibilityState: "visible" }); connection = { onLine: true };
   vi.stubGlobal("window", browser); vi.stubGlobal("document", page); vi.stubGlobal("navigator", connection);
-  vi.stubGlobal("BroadcastChannel", class extends EventTarget { constructor(_name: string) { super(); hooks.channels.push(this); } close() {} });
+  vi.stubGlobal("BroadcastChannel", class extends EventTarget { close = vi.fn(); constructor(readonly name: string) { super(); hooks.channels.push(this); } });
   vi.stubGlobal("fetch", fetchMock); fetchMock.mockReset(); fetchMock.mockResolvedValue(Response.json(payload()));
 });
 afterEach(() => { unmount(); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("shared workspace single-flight reads", () => {
+  it("refreshes the exact event/date after a staffing save and deduplicates both transports", async () => {
+    provider(); effects(); await settle();
+    const update = { eventId: "77", date: "2026-12-04", messageId: "staffing-1" };
+    const staffingChannel = hooks.channels.find((channel) => channel.name === STAFFING_UPDATE_CHANNEL)!;
+    browser.dispatchEvent(new CustomEvent(STAFFING_UPDATE_EVENT, { detail: { ...update, eventId: "88", messageId: "other-event" } }));
+    staffingChannel.dispatchEvent(new MessageEvent("message", { data: { ...update, date: "2026-12-05", messageId: "other-date" } }));
+    await settle(); expect(fetchMock).toHaveBeenCalledOnce();
+    fetchMock.mockResolvedValueOnce(Response.json({ ...payload(), assignedStaffNames: ["New team"] }));
+    browser.dispatchEvent(new CustomEvent(STAFFING_UPDATE_EVENT, { detail: update })); await settle();
+    staffingChannel.dispatchEvent(new MessageEvent("message", { data: update })); await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(provider().payload.assignedStaffNames).toEqual(["New team"]);
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+    unmount(); expect(staffingChannel.close).toHaveBeenCalledOnce();
+    browser.dispatchEvent(new CustomEvent(STAFFING_UPDATE_EVENT, { detail: { ...update, messageId: "after-unmount" } }));
+    staffingChannel.dispatchEvent(new MessageEvent("message", { data: { ...update, messageId: "closed-tab" } }));
+    await settle(); expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("staffing notifications retain hidden/offline and in-flight read guards", async () => {
+    provider(); effects(); await settle();
+    let revision = 0;
+    const notify = () => browser.dispatchEvent(new CustomEvent(STAFFING_UPDATE_EVENT, { detail: {
+      eventId: "77", date: "2026-12-04", messageId: `staffing-${revision++}`,
+    } }));
+    page.visibilityState = "hidden"; notify(); await settle();
+    page.visibilityState = "visible"; connection.onLine = false; notify(); await settle();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    connection.onLine = true;
+    const slow = deferred(); fetchMock.mockReturnValueOnce(slow.promise);
+    notify(); notify(); notify(); expect(fetchMock).toHaveBeenCalledTimes(2);
+    slow.resolve(Response.json(payload())); await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    notify(); await settle(); expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("coalesces staffing changes during an older GET into one immediate follow-up read", async () => {
+    const older = deferred();
+    fetchMock.mockReturnValueOnce(older.promise).mockResolvedValueOnce(Response.json({ ...payload(), assignedStaffNames: ["Team B"] }));
+    provider(); effects();
+    for (let i = 0; i < 3; i++) browser.dispatchEvent(new CustomEvent(STAFFING_UPDATE_EVENT, { detail: {
+      eventId: "77", date: "2026-12-04", messageId: `pending-staffing-${i}`,
+    } }));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    older.resolve(Response.json({ ...payload(), assignedStaffNames: ["Team A"] })); await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2); expect(provider().payload.assignedStaffNames).toEqual(["Team B"]);
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  });
+
+  it("drains a staffing hint after the outstanding action without replaying its POST", async () => {
+    provider(); effects(); await settle(); const context = provider(); effects();
+    const write = deferred(); fetchMock.mockReturnValueOnce(write.promise)
+      .mockResolvedValueOnce(Response.json({ ...payload(), assignedStaffNames: ["Team B"] }));
+    const saving = context.act({ action: "FOOD_OUT" });
+    for (let i = 0; i < 3; i++) browser.dispatchEvent(new CustomEvent(STAFFING_UPDATE_EVENT, { detail: {
+      eventId: "77", date: "2026-12-04", messageId: `action-staffing-${i}`,
+    } }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    write.resolve(Response.json({ ...payload(), assignedStaffNames: ["Team A"] })); await saving; await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(3); expect(provider().payload.assignedStaffNames).toEqual(["Team B"]);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(fetchMock.mock.calls[2][1]?.method).toBeUndefined();
+  });
+
+  it.each(["unmount", "switch"])("discards queued staffing hints on %s instead of starting a late read", async (navigation) => {
+    const older = deferred(); fetchMock.mockReturnValueOnce(older.promise).mockResolvedValueOnce(Response.json(payload(88)));
+    provider(); effects();
+    browser.dispatchEvent(new CustomEvent(STAFFING_UPDATE_EVENT, { detail: {
+      eventId: "77", date: "2026-12-04", messageId: "leaving-staffing",
+    } }));
+    if (navigation === "unmount") unmount();
+    else { hooks.event = { eventId: "88", date: "2026-12-05" }; provider(); effects(); }
+    older.resolve(Response.json(payload())); await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(navigation === "unmount" ? 1 : 2);
+    if (navigation === "switch") expect(provider().payload.event.id).toBe(88);
+  });
+
   it("uses every assigned staff name instead of a remembered personal name or earlier BWA", async () => {
     const assigned = { ...payload(), assignedStaffNames: ["Staff A", "Staff B"] };
     fetchMock.mockResolvedValue(Response.json(assigned));

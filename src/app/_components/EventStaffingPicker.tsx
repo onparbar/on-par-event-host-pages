@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatClock } from "@/lib/entertainment/time";
 import { staffingEmployeeIdentity } from "@/lib/staffing/domain";
+import { broadcastStaffingUpdate } from "@/lib/staffing/live-updates";
 
 type ExistingAssignment = {
   eventId: string;
@@ -117,6 +118,7 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
       }
       setSaved(true);
       setMessage("Staffing team saved.");
+      broadcastStaffingUpdate(eventId, date);
       onSaved();
     } catch (error) {
       if (!signal?.aborted) setMessage(error instanceof Error ? error.message : "The team couldn’t be saved.");

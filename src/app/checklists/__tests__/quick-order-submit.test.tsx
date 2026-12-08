@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import type { ChecklistEvent } from "@/lib/checklist-events";
 import type { ChecklistRecord, EventChecklistState } from "@/lib/checklist-model";
 import { defaultChecklistState } from "@/lib/checklist-model";
+import { CHECKLIST_BWA_ORIGIN_KEY } from "@/lib/operations/checklist-bwa";
 import AddOnQuickOrder, { type QuickOrderInput } from "../AddOnQuickOrder";
 import ChecklistsClient from "../ChecklistsClient";
 
@@ -95,6 +96,55 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe("simplified add-on explicit submission", () => {
+  it("lets a saved manual BWA explicitly resume automatic team updates without changing prior sign-offs", () => {
+    const before = structuredClone(initialRecords![0]);
+    const fetch = acceptFetch();
+    hooks.workspacePayload = { event: { id: event.id, date: event.date }, assignedStaffNames: ["Assigned A"] };
+    let tree = render("checklist");
+    const automatic = findElement(tree, (element) => element.type === "button" && treeText(element) === "Use assigned staff automatically")!;
+    expect(automatic.props.disabled).toBe(false);
+    automatic.props.onClick();
+    expect(currentState().bwa).toBe("Assigned A");
+    hooks.workspacePayload = { event: { id: event.id, date: event.date }, assignedStaffNames: ["Assigned B"] };
+    tree = render("checklist");
+    expect(findElement(tree, (element) => element.props?.label === "BWA")!.props.value).toBe("Assigned B");
+    expect(currentState().taskEvidence!["shift-lead-checkout"]).toEqual(before.taskEvidence!["shift-lead-checkout"]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("updates an automatically saved A team to B and then empty without another save or rewriting earlier evidence", async () => {
+    initialRecords = [{ ...initialRecord(event), bwa: "" }];
+    const before = structuredClone(initialRecords[0]);
+    const fetch = acceptFetch();
+    const tree = render("addons", { "77": ["Assigned A"] });
+    await findElement(tree, (element) => element.type === AddOnQuickOrder)!.props.onSubmit(foodOrder);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(currentState().bwa).toBe("Assigned A");
+    expect(currentState().taskEvidence![CHECKLIST_BWA_ORIGIN_KEY].bwaOrigin).toEqual({ version: 1, mode: "automatic", value: "Assigned A" });
+    hooks.workspacePayload = { event: { id: 77, date: event.date }, assignedStaffNames: ["Assigned B", "Assigned C"] };
+    const updated = render("checklist", { "77": ["Assigned A"] });
+    expect(findElement(updated, (element) => element.props?.label === "BWA")!.props.value).toBe("Assigned B, Assigned C");
+    hooks.workspacePayload = { event: { id: 77, date: event.date }, assignedStaffNames: [] };
+    const removed = render("checklist", { "77": ["Assigned A"] });
+    expect(findElement(removed, (element) => element.props?.label === "BWA")!.props.value).toBe("");
+    const task = findElement(removed, (element) => element.type === "label" && treeText(element).includes("Confirm 2 copies of the contract"))!;
+    expect(task.props.children[0].props.disabled).toBe(true);
+    expect(currentState().taskEvidence!["shift-lead-checkout"]).toEqual(before.taskEvidence!["shift-lead-checkout"]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(initialRecords[0]).toEqual(before);
+  });
+
+  it.each(["Manual override", ""])("keeps an explicitly typed BWA override across assignment changes, including blank: %j", (value) => {
+    initialRecords = [];
+    const fetch = acceptFetch();
+    const tree = render("checklist", { "77": ["Assigned A"] });
+    findElement(tree, (element) => element.props?.label === "BWA")!.props.onChange(value);
+    hooks.workspacePayload = { event: { id: 77, date: event.date }, assignedStaffNames: ["Assigned B"] };
+    const updated = render("checklist", { "77": ["Assigned A"] });
+    expect(findElement(updated, (element) => element.props?.label === "BWA")!.props.value).toBe(value);
+    expect(currentState().taskEvidence![CHECKLIST_BWA_ORIGIN_KEY].bwaOrigin).toEqual({ version: 1, mode: "manual", value });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("attributes new tasks to the full event team, ignoring stale personal preference while preserving manual BWA and earlier evidence", () => {
     hooks.staffName = "Unrelated remembered person";
     const before = structuredClone(initialRecords![0]);
@@ -157,7 +207,7 @@ describe("simplified add-on explicit submission", () => {
     expect(currentState().bwa).toBe("");
     expect(currentState().taskEvidence).toEqual({});
     expect(hooks.states[6]).toEqual([]);
-    expect(treeText(tree)).toContain("Checklist completion team:");
+    expect(treeText(tree)).toContain("Current assigned staff:");
     expect(fetch).not.toHaveBeenCalled();
     field.props.onChange("Assigned Jordan");
     expect(currentState().bwa).toBe("Assigned Jordan");

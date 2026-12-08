@@ -3,12 +3,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useEventContext } from "./EventContext";
-import { workspaceReminders, type WorkspaceAction, type WorkspacePayload } from "@/lib/operations/workspace";
+import { workspaceAssignedStaff, workspaceReminders, type WorkspaceAction, type WorkspacePayload } from "@/lib/operations/workspace";
 import { workspaceTimeline, workspaceTimelinePosition } from "@/lib/operations/workspace-timeline";
 import { eventFoodDeliveryState, type EventFoodDelivery } from "@/lib/gotab/delivery";
 import { formatEntertainmentIntervalHours } from "@/lib/entertainment/duration";
 import { ENTERTAINMENT_UPDATE_CHANNEL } from "@/lib/entertainment/live-updates";
-import { assignedTeamActor } from "@/lib/operations/assigned-team-actor";
+import { subscribeStaffingUpdates } from "@/lib/staffing/live-updates";
 
 const WORKSPACE_PATHS = new Set(["/checklists", "/set-up", "/floor-plans", "/entertainment-schedules", "/event-host-addons", "/itineraries"]);
 type WorkspaceContextValue = {
@@ -41,12 +41,14 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
   const actionInFlight = useRef<{ visit: typeof visit } | null>(null);
   const refreshInFlight = useRef<{ scope: string; controller: AbortController } | null>(null);
   const requestSequence = useRef(0);
+  const pendingStaffingRefresh = useRef<typeof visit | null>(null);
   const payload = snapshot?.scope === scope ? snapshot.payload : null;
-  const actor = assignedTeamActor(payload?.assignedStaffNames, payload?.record?.bwa);
+  const actor = workspaceAssignedStaff(payload);
   const endpoint = scope && selectedEvent ? `/api/events/${encodeURIComponent(selectedEvent.eventId)}/workspace?date=${encodeURIComponent(selectedEvent.date)}` : null;
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<void> => {
     if (!endpoint || !scope || visitRef.current !== visit || actionInFlight.current?.visit === visit || !navigator.onLine || document.visibilityState !== "visible" || refreshInFlight.current?.scope === scope) return;
+    if (pendingStaffingRefresh.current === visit) pendingStaffingRefresh.current = null;
     refreshInFlight.current?.controller.abort();
     const controller = new AbortController();
     refreshInFlight.current = { scope, controller };
@@ -60,7 +62,10 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
     } catch (cause) {
       if (!controller.signal.aborted && visitRef.current === visit && scopeRef.current === scope && sequence === requestSequence.current) { setError(cause instanceof Error ? cause.message : "Event progress is unavailable."); setState("error"); }
     } finally {
-      if (refreshInFlight.current?.controller === controller) refreshInFlight.current = null;
+      if (refreshInFlight.current?.controller === controller) {
+        refreshInFlight.current = null;
+        if (visitRef.current === visit && pendingStaffingRefresh.current === visit) void refresh();
+      }
     }
   }, [endpoint, scope, visit]);
 
@@ -72,12 +77,20 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
     const timer = window.setInterval(onRefresh, 15_000);
     const clock = window.setInterval(() => setNow(new Date()), 1_000);
     const onChecklist = () => void refresh();
+    const stopStaffingUpdates = subscribeStaffingUpdates(({ eventId, date }) => {
+      if (`${eventId}|${date}` === scope && visitRef.current === visit) {
+        pendingStaffingRefresh.current = visit;
+        void refresh();
+      }
+    });
     const entertainment = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(ENTERTAINMENT_UPDATE_CHANNEL);
     entertainment?.addEventListener("message", onChecklist);
     window.addEventListener("event-host:checklist-updated", onChecklist);
     window.addEventListener("focus", onRefresh); window.addEventListener("online", onRefresh);
     document.addEventListener("visibilitychange", onRefresh);
     return () => {
+      stopStaffingUpdates();
+      if (pendingStaffingRefresh.current === visit) pendingStaffingRefresh.current = null;
       if (refreshInFlight.current?.scope === scope) { refreshInFlight.current.controller.abort(); refreshInFlight.current = null; }
       entertainment?.close(); window.clearInterval(timer); window.clearInterval(clock); window.removeEventListener("event-host:checklist-updated", onChecklist); window.removeEventListener("focus", onRefresh); window.removeEventListener("online", onRefresh); document.removeEventListener("visibilitychange", onRefresh);
     };
@@ -99,8 +112,13 @@ export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
       window.dispatchEvent(new CustomEvent("event-host:workspace-updated", { detail: { eventId: body.event.id, record: body.record } }));
     } catch (cause) {
       if (visitRef.current === visit && actionInFlight.current === pendingAction) { setState("error"); setError(cause instanceof Error ? cause.message : "Unable to save this action."); }
-    } finally { if (actionInFlight.current === pendingAction) actionInFlight.current = null; }
-  }, [endpoint, scope, payload, actor, visit]);
+    } finally {
+      if (actionInFlight.current === pendingAction) {
+        actionInFlight.current = null;
+        if (visitRef.current === visit && pendingStaffingRefresh.current === visit) void refresh();
+      }
+    }
+  }, [endpoint, scope, payload, actor, visit, refresh]);
 
   // Reload stale revisions without silently replaying a staff action.
   useEffect(() => { if (state === "error" && error.startsWith("Another staff")) void refresh(); }, [state, error, refresh]);
@@ -125,7 +143,7 @@ export function EventWorkspaceReminders() {
   }, [sound, dueKey]);
   if (!workspace?.payload) return workspace?.error ? <p role="alert">{workspace.error} <button onClick={workspace.refresh} type="button">Retry progress</button></p> : null;
   const { payload, state, error } = workspace;
-  const disabled = state === "saving" || !assignedTeamActor(payload.assignedStaffNames, payload.record?.bwa) || payload.record?.status === "submitted";
+  const disabled = state === "saving" || !workspaceAssignedStaff(payload) || payload.record?.status === "submitted";
   return <section className="event-workspace-reminders" aria-label="Event reminders">
     <div className="workspace-section-heading"><strong>{due.length ? `${due.length} event reminder${due.length === 1 ? "" : "s"}` : "Event reminders"}</strong><span role="status">{state === "saving" ? "Saving…" : state === "error" ? "Not saved" : "Shared progress saved"}</span></div>
     <button type="button" aria-pressed={sound} onClick={() => { if (!sound) { audio.current ??= new AudioContext(); void audio.current.resume(); } setSound(!sound); }}>{sound ? "Mute sound" : "Enable sound"}</button>
@@ -155,7 +173,7 @@ export function EventWorkspaceTimeline() {
   const entries = useMemo(() => workspace?.payload ? workspaceTimeline(workspace.payload) : [], [workspace?.payload]);
   if (!workspace?.payload) return null;
   const position = workspaceTimelinePosition(entries, workspace.now);
-  return <section className="event-workspace-panel workspace-timeline" aria-label="Event operating itinerary"><h2>Event operating timeline</h2><p>Assigned staff: {assignedTeamActor(workspace.payload.assignedStaffNames, workspace.payload.record?.bwa) || "Not assigned"} · POC: {workspace.payload.record?.poc || "Not assigned"}</p>
+  return <section className="event-workspace-panel workspace-timeline" aria-label="Event operating itinerary"><h2>Event operating timeline</h2><p>Assigned staff: {workspaceAssignedStaff(workspace.payload) || "Not assigned"} · POC: {workspace.payload.record?.poc || "Not assigned"}</p>
     <ol>{entries.map((item) => <li key={item.id} data-position={item.id === position.current ? "current" : item.id === position.next ? "next" : ""}><time>{item.at ? workspaceClock(item.at, true) : "Untimed"}</time><div><strong>{item.label} {item.completed ? "✓" : ""}</strong>{item.id === position.current ? <span>Current</span> : item.id === position.next ? <span>Next</span> : null}<p>{item.location || "Location needs review"}</p><small>{item.instruction}</small></div></li>)}</ol>
   </section>;
 }
@@ -209,7 +227,7 @@ export function EventWorkspaceRequests() {
     {history && history.eventId === id ? history.deliveries.length ? <div className="workspace-activity-grid">{history.deliveries.map((delivery) => {
       const key = `workspace:request:${delivery.requestId}:fulfilled`;
       const fulfilled = workspace.payload?.record?.taskEvidence?.[key];
-      return <article className="workspace-activity" key={delivery.requestId}><strong>{delivery.quantity} × {delivery.foodName} {delivery.panSize}</strong><p>{eventFoodDeliveryState(delivery).label}</p><small>{delivery.requesterName || "Requester not recorded"} · {delivery.requestedAt ? workspaceClock(delivery.requestedAt, true) : "Request time not recorded"}</small>{delivery.notes ? <p>{delivery.notes}</p> : null}{delivery.error ? <p role="alert">{delivery.error}</p> : null}{fulfilled ? <p>Fulfilled by {fulfilled.employeeName} · {workspaceClock(fulfilled.completedAt, true)}</p> : delivery.status === "SENT" ? <button disabled={workspace.state === "saving" || !assignedTeamActor(workspace.payload?.assignedStaffNames, workspace.payload?.record?.bwa) || workspace.payload?.cancelled || workspace.payload?.record?.status === "submitted"} onClick={() => void workspace.act({ action: "FULFILL_REQUEST", requestId: delivery.requestId })} type="button">Mark Fulfilled</button> : null}</article>;
+      return <article className="workspace-activity" key={delivery.requestId}><strong>{delivery.quantity} × {delivery.foodName} {delivery.panSize}</strong><p>{eventFoodDeliveryState(delivery).label}</p><small>{delivery.requesterName || "Requester not recorded"} · {delivery.requestedAt ? workspaceClock(delivery.requestedAt, true) : "Request time not recorded"}</small>{delivery.notes ? <p>{delivery.notes}</p> : null}{delivery.error ? <p role="alert">{delivery.error}</p> : null}{fulfilled ? <p>Fulfilled by {fulfilled.employeeName} · {workspaceClock(fulfilled.completedAt, true)}</p> : delivery.status === "SENT" ? <button disabled={workspace.state === "saving" || !workspaceAssignedStaff(workspace.payload) || workspace.payload?.cancelled || workspace.payload?.record?.status === "submitted"} onClick={() => void workspace.act({ action: "FULFILL_REQUEST", requestId: delivery.requestId })} type="button">Mark Fulfilled</button> : null}</article>;
     })}</div> : <p>No saved food requests for this event.</p> : <p>Loading saved requests…</p>}
   </FoodRequestsDisclosure>;
 }

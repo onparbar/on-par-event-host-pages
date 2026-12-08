@@ -8,6 +8,7 @@ import { FoodDeliveryPanel, KitchenExpoPanel, KitchenProductionPanel } from "./K
 import type { EventFoodDelivery } from "@/lib/gotab/delivery";
 import { KitchenSheetViewport } from "./KitchenSheetViewport";
 import { kitchenAssignedEventStaff, kitchenFoodRunnerPrefill, type KitchenSheetChecklist } from "./staff-prefill";
+import { subscribeStaffingUpdates } from "@/lib/staffing/live-updates";
 import { servingChafingSetup } from "@/lib/operations/setup";
 import {
   useCallback,
@@ -648,15 +649,19 @@ export default function KitchenDashboard() {
     }
 
     let refreshing = false;
+    let pendingStaffingRefresh = false;
+    let cancelled = false;
     const refresh = async () => {
-      if (refreshing || document.visibilityState !== "visible") {
+      if (cancelled || refreshing || document.visibilityState !== "visible") {
         return;
       }
       refreshing = true;
+      pendingStaffingRefresh = false;
       try {
         await loadDay(selectedDate, undefined, true);
       } finally {
         refreshing = false;
+        if (pendingStaffingRefresh && !cancelled) void refresh();
       }
     };
     const interval = window.setInterval(
@@ -668,10 +673,19 @@ export default function KitchenDashboard() {
         void refresh();
       }
     };
+    const stopStaffingUpdates = subscribeStaffingUpdates(({ date }) => {
+      if (date === selectedDate && !cancelled) {
+        pendingStaffingRefresh = true;
+        void refresh();
+      }
+    });
     window.addEventListener("focus", refreshOnVisible);
     window.addEventListener("online", refreshOnVisible);
     document.addEventListener("visibilitychange", refreshOnVisible);
     return () => {
+      cancelled = true;
+      pendingStaffingRefresh = false;
+      stopStaffingUpdates();
       window.clearInterval(interval);
       window.removeEventListener("focus", refreshOnVisible);
       window.removeEventListener("online", refreshOnVisible);

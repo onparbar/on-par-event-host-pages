@@ -8,6 +8,7 @@ import { StaleSaveError } from "@/lib/stale-save";
 import { reconcileChecklistSetup, setupTaskFingerprint } from "./setup";
 import { addCalendarDays } from "@/lib/entertainment/time";
 import { assignedTeamActor } from "./assigned-team-actor";
+import { prefillChecklistBwa } from "./checklist-bwa";
 
 export const MAX_WORKSPACE_ACTOR_LENGTH = 2000;
 
@@ -48,6 +49,12 @@ export type WorkspacePayload = {
   warnings: string[];
   settings: WorkspaceSettings;
 };
+
+/** An old automatic BWA is not a manual fallback after its assignment is removed. */
+export function workspaceAssignedStaff(payload: Pick<WorkspacePayload, "record" | "assignedStaffNames"> | null | undefined) {
+  return assignedTeamActor(payload?.assignedStaffNames, payload?.record
+    ? prefillChecklistBwa(payload.record, payload.assignedStaffNames).bwa : undefined);
+}
 export type WorkspaceReminder = {
   id: string;
   activityId: string | null;
@@ -224,7 +231,7 @@ export function applyWorkspaceAction(payload: WorkspacePayload, action: Workspac
   if (action.expectedSourceFingerprint !== payload.sourceFingerprint) throw new StaleSaveError("The contract or saved activity schedule changed. Refresh and review the current event before saving.");
   if ((previous?.updatedAt ?? null) !== action.expectedUpdatedAt) throw new StaleSaveError();
   if (payload.cancelled || previous?.status === "submitted") throw new WorkspaceValidationError("This event is closed; workspace changes are unavailable.");
-  const actor = assignedTeamActor(payload.assignedStaffNames, previous?.bwa);
+  const actor = workspaceAssignedStaff(payload);
   if (!actor) throw new WorkspaceValidationError("Assign staff or enter the BWA name before completing workspace actions.");
   if (actor.length > MAX_WORKSPACE_ACTOR_LENGTH) throw new WorkspaceValidationError("The assigned staff label is too long to record. Review the event team before completing this action.");
   if (!Number.isFinite(now.getTime())) throw new WorkspaceValidationError("Invalid action timestamp.");

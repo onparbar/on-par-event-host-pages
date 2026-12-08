@@ -19,6 +19,7 @@ import { useEventWorkspace } from "@/app/_components/EventWorkspace";
 import AddOnQuickOrder, { addQuickOrderQuantity, isValidQuickOrder, type QuickOrderInput, type QuickOrderResult } from "./AddOnQuickOrder";
 import { operationalEventFromPlan } from "@/lib/operations/event-context";
 import { assignedTeamActor } from "@/lib/operations/assigned-team-actor";
+import { prefillChecklistBwa, setChecklistBwaManually, useAssignedChecklistBwa } from "@/lib/operations/checklist-bwa";
 import { contractSetup, reconcileChecklistSetup, setupTaskFingerprint } from "@/lib/operations/setup";
 import { eventFoodDeliveryState, type EventFoodDelivery } from "@/lib/gotab/delivery";
 import {
@@ -66,11 +67,6 @@ const EMPTY_META: EventChecklistMeta = { status: "draft", updatedAt: null, submi
 function recordForEvent(records: ReadonlyMap<number, ChecklistRecord>, event: ChecklistEvent) {
   const record = records.get(event.id);
   return record?.eventDate === event.date ? record : undefined;
-}
-
-function prefillChecklistBwa(state: EventChecklistState, names?: readonly string[]) {
-  const assigned = assignedTeamActor(names);
-  return !state.bwa.trim() && assigned ? { ...state, bwa: assigned } : state;
 }
 
 function buildInitialChecklistMap(events: readonly ChecklistEvent[], records: ReadonlyMap<number, ChecklistRecord>) {
@@ -162,7 +158,7 @@ export default function ChecklistsClient({
   const namesForEvent = (event: ChecklistEvent) => workspacePayload && workspacePayload.event.date === event.date &&
     (workspacePayload.event.source_event_id ?? String(workspacePayload.event.id)) === (event.source_event_id ?? String(event.id)) &&
     Array.isArray(workspacePayload.assignedStaffNames) ? workspacePayload.assignedStaffNames : staffingPrefills?.[event.source_event_id ?? String(event.id)];
-  const completionActor = (event: ChecklistEvent, state: EventChecklistState) => assignedTeamActor(namesForEvent(event), state.bwa);
+  const completionActor = (event: ChecklistEvent, state: EventChecklistState) => assignedTeamActor(namesForEvent(event), prefillChecklistBwa(state, namesForEvent(event)).bwa);
   const requester = (event: ChecklistEvent, state: EventChecklistState) => {
     const name = completionActor(event, state);
     return name && name.length <= 120 && !/[\r\n\x00-\x1f\x7f]/.test(name) ? { requesterName: name } : {};
@@ -779,7 +775,11 @@ export default function ChecklistsClient({
                 placeholder="Type employee name"
                 onChange={(value) => enterBwa(value)}
               />
-              {assignedNames.length ? <p className="meta">Checklist completion team: {assignedTeamActor(assignedNames)}. This is event staffing attribution, not individual sign-in.</p> : null}
+              {assignedNames.length ? <p className="meta">Current assigned staff: {assignedTeamActor(assignedNames)}. This is event staffing attribution, not individual sign-in.</p> : null}
+              {isEditable ? <button type="button" className="button-link" disabled={!Array.isArray(namesForEvent(activeEvent))} onClick={() => {
+                touchedBwaEventIds.current.delete(activeEvent.id);
+                updateEventChecklist(activeEvent.id, (current) => useAssignedChecklistBwa(current, namesForEvent(activeEvent) ?? []));
+              }}>Use assigned staff automatically</button> : null}
             </div>
           </div>
           <div className="notes-grid">
@@ -911,7 +911,7 @@ export default function ChecklistsClient({
   function enterBwa(value: string) {
     if (!activeEvent) return;
     touchedBwaEventIds.current.add(activeEvent.id);
-    updateEventChecklist(activeEvent.id, (current) => ({ ...current, bwa: value }));
+    updateEventChecklist(activeEvent.id, (current) => setChecklistBwaManually(current, value));
   }
 
   function updateEventChecklist(eventId: number, updater: (current: EventChecklistState) => EventChecklistState) {
