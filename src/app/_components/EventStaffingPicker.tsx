@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { formatClock, isValidEntertainmentDate } from "@/lib/entertainment/time";
-import { formatEventDate } from "@/lib/event-format";
+import { formatClock } from "@/lib/entertainment/time";
 import { staffingEmployeeIdentity } from "@/lib/staffing/domain";
 
 type ExistingAssignment = {
@@ -27,22 +26,6 @@ type Shift = {
 type ManualEmployee = { employeeId: string; employeeName: string; conflict: boolean; existingAssignments?: ExistingAssignment[] };
 type Roster = { version: number; selectedShiftIds: string[]; shifts: Shift[]; reviewToken: string;
   selectedManualEmployeeIds?: string[]; manualEmployees?: ManualEmployee[] };
-
-function ExistingAssignments({ assignments = [] }: { assignments?: ExistingAssignment[] }) {
-  return assignments.length ? <ul aria-label="Existing event assignments">{assignments.map((assignment) => {
-    if (!isValidEntertainmentDate(assignment.eventDate) || !/^[A-Za-z0-9:_-]{1,128}$/.test(assignment.eventId)) {
-      return <li key={`${assignment.eventDate}:${assignment.eventId}`}>Existing assignment · event details need review</li>;
-    }
-    const query = new URLSearchParams({ date: assignment.eventDate, eventId: assignment.eventId });
-    const anchor = `event-card-${assignment.eventDate}-${assignment.eventId}`;
-    return <li key={`${assignment.eventDate}:${assignment.eventId}`}>
-      <a href={`/?${query}#${encodeURIComponent(anchor)}`}>{assignment.eventName || `Event ${assignment.eventId}`} · {formatEventDate(assignment.eventDate)}
-        {assignment.verified && assignment.startAt && assignment.endAt ? ` · ${formatClock(assignment.startAt)} – ${formatClock(assignment.endAt)}` : " · Time needs review"}
-        {assignment.overlaps ? " · Overlaps this event" : ""}
-      </a>
-    </li>;
-  })}</ul> : null;
-}
 
 export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
   id: string;
@@ -157,8 +140,10 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
                 onChange={() => toggleEmployee(shift.shiftId, shift)} />
               <span>{shift.employeeName}<small>{formatClock(shift.startAt)} – {formatClock(shift.endAt)}
                 {shift.conflict ? " · Existing assignment needs review" : shift.existingAssignments?.length ? " · Also assigned to other events" : ""}
+                {shift.existingAssignments?.some((assignment) => assignment.overlaps) ? " · Overlaps this event" : ""}
+                {shift.existingAssignments?.some((assignment) => !assignment.verified) ? " · Time needs review" : ""}
                 {!shift.coversEvent ? " · Partial coverage" : ""}</small></span>
-            </label><ExistingAssignments assignments={shift.existingAssignments} /></div>;
+            </label></div>;
           })}
         </fieldset>
       </details> : <p>No published employee shifts for this day.</p>}
@@ -169,8 +154,11 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
           return <div key={employee.employeeId}><label>
             <input type="checkbox" checked={checked} disabled={busy || stale}
               onChange={() => toggleEmployee(employee.employeeId, employee)} />
-            <span>{employee.employeeName}<small>{employee.conflict ? "Existing assignment needs review" : "Manually assigned · schedule coverage not verified"}</small></span>
-          </label><ExistingAssignments assignments={employee.existingAssignments} /></div>;
+            <span>{employee.employeeName}<small>{employee.conflict ? "Existing assignment needs review" : "Manually assigned · schedule coverage not verified"}
+              {!employee.conflict && employee.existingAssignments?.length ? " · Also assigned to other events" : ""}
+              {employee.existingAssignments?.some((assignment) => assignment.overlaps) ? " · Overlaps this event" : ""}
+              {employee.existingAssignments?.some((assignment) => !assignment.verified) ? " · Time needs review" : ""}</small></span>
+          </label></div>;
         })}
       </fieldset> : null}
       <button className="button" type="button" disabled={!canSave} onClick={() => void save()}>{busy ? "Saving…" : `Save staffing team (${choiceCount})`}</button>

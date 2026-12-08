@@ -123,7 +123,7 @@ describe("password-free inline staffing picker", () => {
     expect(body(request, 1).choices).toEqual([{ shiftId: "shift-2" }]);
   });
 
-  it("links existing assignments outside checkbox labels while allowing verified non-overlapping sharing", async () => {
+  it("keeps employee names and shift hours without listing prior event names or links", async () => {
     const assignment = { eventId: "702", eventDate: "2026-11-30", eventName: "Earlier party", startAt: "2026-11-30T17:00:00Z",
       endAt: "2026-11-30T19:00:00Z", verified: true, overlaps: false };
     const request = vi.fn().mockResolvedValueOnce(Response.json({ ...roster, selectedShiftIds: [], shifts: [
@@ -131,9 +131,10 @@ describe("password-free inline staffing picker", () => {
     ] })).mockResolvedValueOnce(Response.json({ version: 8 }));
     vi.stubGlobal("fetch", request); await load();
     const html = render();
-    expect(html).toContain('href="/?date=2026-11-30&amp;eventId=702#event-card-2026-11-30-702"');
-    expect(html).toContain("Earlier party"); expect(html).toContain("12:00 PM – 2:00 PM");
-    expect(html).toMatch(/<\/label><ul aria-label="Existing event assignments">/);
+    expect(html).toContain("Jordan"); expect(html).toContain("Casey");
+    expect(html).toContain("3:00 PM – 8:00 PM");
+    expect(html).toContain("Also assigned to other events");
+    for (const text of ["Earlier party", "12:00 PM – 2:00 PM", "702", "Existing event assignments", "<a ", "<ul"]) expect(html).not.toContain(text);
     expect(checkboxes()[0].props.disabled).toBe(false);
     checkboxes()[0].props.onChange!(); checkboxes()[1].props.onChange!();
     await click("Save staffing team (2)");
@@ -141,19 +142,20 @@ describe("password-free inline staffing picker", () => {
     expect(globalThis.confirm).not.toHaveBeenCalled();
   });
 
-  it("saves overlapping and unverified-prior-event choices with advisory links, without a conflict modal", async () => {
+  it("keeps overlapping and unverified-prior-event choices selectable with generic notes, not named events or links", async () => {
     const assignment = { eventId: "702", eventDate: "2026-11-30", eventName: "Concurrent party", startAt: "2026-11-30T20:00:00Z",
       endAt: "2026-12-01T01:00:00Z", verified: true, overlaps: true };
     const request = vi.fn().mockResolvedValueOnce(Response.json({ ...roster, selectedShiftIds: [], shifts: [
       { ...roster.shifts[0], conflict: true, coversEvent: false, existingAssignments: [assignment] },
-    ], manualEmployees: [{ ...MANUAL_BROOKE, conflict: true, existingAssignments: [{ ...assignment, eventId: "703", eventName: null,
+    ], manualEmployees: [{ ...MANUAL_BROOKE, conflict: true, existingAssignments: [{ ...assignment, eventId: "703", eventName: "Unverified manual party",
       startAt: null, endAt: null, verified: false, overlaps: false }] }] })).mockResolvedValueOnce(Response.json({ version: 8 }));
     vi.stubGlobal("fetch", request);
     await load();
     const html = render();
     expect(checkboxes().every((checkbox) => !checkbox.props.disabled)).toBe(true);
-    expect(html).toContain('href="/?date=2026-11-30&amp;eventId=702#event-card-2026-11-30-702"');
-    expect(html).toContain('href="/?date=2026-11-30&amp;eventId=703#event-card-2026-11-30-703"');
+    expect(html).toContain("Jordan"); expect(html).toContain(MANUAL_BROOKE.employeeName);
+    expect(html).toContain("Existing assignment needs review");
+    for (const text of ["Concurrent party", "Unverified manual party", "702", "703", "<a ", "<ul"]) expect(html).not.toContain(text);
     expect(html).toContain("Overlaps this event"); expect(html).toContain("Time needs review");
     expect(html).toContain("Partial coverage");
     checkboxes()[0].props.onChange!(); checkboxes()[1].props.onChange!();
@@ -164,13 +166,29 @@ describe("password-free inline staffing picker", () => {
     expect(globalThis.confirm).not.toHaveBeenCalled();
   });
 
-  it("does not create links or render invalid legacy event metadata as dates", async () => {
+  it("shows only a generic review note for invalid legacy metadata", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...roster, shifts: [{ ...roster.shifts[0],
       existingAssignments: [{ eventId: "unsafe/id", eventDate: "not-a-date", eventName: "Unverified", startAt: null, endAt: null, verified: false, overlaps: false }],
     }] })));
     await load();
-    expect(render()).toContain("Existing assignment · event details need review");
-    expect(render()).not.toContain('href="/?');
+    expect(render()).toContain("Also assigned to other events");
+    expect(render()).toContain("Time needs review");
+    for (const text of ["unsafe/id", "not-a-date", "Unverified", "href=", "<ul"]) expect(render()).not.toContain(text);
+  });
+
+  it("keeps approved manual employee names visible with a generic other-event note", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...roster, shifts: [], selectedShiftIds: [],
+      manualEmployees: [{ ...MANUAL_BROOKE, conflict: false, existingAssignments: [{ eventId: "manual-prior-704", eventDate: props.date,
+        eventName: "Prior manual party", startAt: "2026-11-30T17:00:00Z", endAt: "2026-11-30T19:00:00Z", verified: true, overlaps: false }] }],
+    })));
+    await load();
+    const html = render();
+    expect(html).toContain(MANUAL_BROOKE.employeeName);
+    expect(html).toContain("Also assigned to other events");
+    expect(checkboxes()[0].props.disabled).toBe(false);
+    for (const text of ["Prior manual party", "manual-prior-704", "href=", "<ul"]) expect(html).not.toContain(text);
+    checkboxes()[0].props.onChange!();
+    expect(button("Save staffing team (1)").props.disabled).toBe(false);
   });
 
   it("does not save when confirmation is cancelled", async () => {
