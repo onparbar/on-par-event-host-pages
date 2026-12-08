@@ -7,7 +7,7 @@ import { kitchenProgress } from "@/lib/kitchen/production";
 import { FoodDeliveryPanel, KitchenExpoPanel, KitchenProductionPanel } from "./KitchenOperationsPanel";
 import type { EventFoodDelivery } from "@/lib/gotab/delivery";
 import { KitchenSheetViewport } from "./KitchenSheetViewport";
-import { kitchenFoodRunnerPrefill, type KitchenSheetChecklist } from "./staff-prefill";
+import { kitchenAssignedEventStaff, kitchenFoodRunnerPrefill, type KitchenSheetChecklist } from "./staff-prefill";
 import { servingChafingSetup } from "@/lib/operations/setup";
 import {
   useCallback,
@@ -127,6 +127,8 @@ type StaffAssignmentDraft = {
   pocs: string[];
   preppedBy: string;
   verifiedBy: string;
+  /** Local edit intent only; never stored as a kitchen assignment. */
+  foodRunnerEdited?: true;
 };
 type FoodDescriptionItem = {
   foodName: string;
@@ -1021,15 +1023,16 @@ export default function KitchenDashboard() {
   async function saveStaffAssignments(checklist: KitchenChecklist) {
     const eventKey = String(checklist.event.eventId);
     if (savingStaffRef.current.has(eventKey) || staffConflicts.includes(eventKey)) return;
-    const assignments = staffDrafts[eventKey] ?? {
+    const draft = staffDrafts[eventKey] ?? {
       setup: [],
       foodRunners: [],
       pocs: [],
       preppedBy: "",
       verifiedBy: "",
     };
+    const { foodRunnerEdited: _foodRunnerEdited, ...assignments } = draft;
     const expectedUpdatedAt = Object.hasOwn(staffRevisionRef.current, eventKey) ? staffRevisionRef.current[eventKey] : checklist.assignmentUpdatedAt ?? null;
-    const submitted = JSON.stringify(assignments);
+    const submitted = JSON.stringify(draft);
     savingStaffRef.current.add(eventKey);
     setBwaSaveStates((current) => ({ ...current, [eventKey]: "saving" }));
 
@@ -2046,14 +2049,15 @@ export function KitchenChecklistSheet({
     .sort((left, right) => categoryOrder.indexOf(left.category) - categoryOrder.indexOf(right.category));
   const dropReminder = appetizerDropReminder(checklist);
   const servingSetup = servingChafingSetup(checklist);
-  const foodRunnerPrefill = kitchenFoodRunnerPrefill(checklist);
+  const automaticFoodRunner = kitchenFoodRunnerPrefill(checklist);
+  const foodRunnerPrefill = kitchenFoodRunnerPrefill(checklist, staffDraft.foodRunnerEdited);
   const reviewMessages = [
     ...new Set([
       ...checklist.warnings.map((warning) => warning.message),
       ...checklist.referenceConflicts.map((conflict) => `${conflict.title}: ${conflict.currentResolution}`),
     ]),
   ];
-  const bwaChanged =
+  const bwaChanged = Boolean(staffDraft.foodRunnerEdited && automaticFoodRunner && !staffDraft.foodRunners.length) ||
     JSON.stringify(staffDraft.setup) !== JSON.stringify(checklist.setup ?? []) ||
     JSON.stringify(staffDraft.foodRunners) !==
       JSON.stringify(checklist.foodRunners ?? []) ||
@@ -2155,6 +2159,8 @@ export function KitchenChecklistSheet({
 
       <VipKitchenPreorder checklist={checklist} />
 
+      {kitchenAssignedEventStaff(checklist) ? <div className="kitchen-assigned-event-staff" style={{ padding: "0.4rem 0.75rem", borderBottom: "1px solid #969E74", color: "#18332F" }}><strong>Assigned event staff: </strong>{kitchenAssignedEventStaff(checklist)}</div> : null}
+
       <div className="kitchen-checklist-schedule">
         <div className="kitchen-checklist-bwa">
           <div className="kitchen-bwa-field">
@@ -2169,7 +2175,7 @@ export function KitchenChecklistSheet({
               defaultLabel={foodRunnerPrefill}
               label="Food Runner"
               onChange={(foodRunners) =>
-                onStaffChange({ ...staffDraft, foodRunners })
+                onStaffChange({ ...staffDraft, foodRunners, foodRunnerEdited: true })
               }
               options={availableBwaOptions}
               selected={staffDraft.foodRunners}

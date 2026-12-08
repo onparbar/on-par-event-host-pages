@@ -365,10 +365,39 @@ describe("kitchen checklist day layout", () => {
       staffingFoodRunners: ["Sample Staff A", "Sample Staff B"],
     };
     const html = renderToStaticMarkup(createElement(KitchenChecklistSheet, { checklist, bwaSaveState: "idle" }));
-    expect(html).toContain('<span>Food Runner</span><strong style="white-space:normal;overflow-wrap:anywhere">Sample Staff A, Sample Staff B (from event staffing; not saved here)</strong>');
+    expect(html).toContain('<span>Food Runner</span><strong style="white-space:normal;overflow-wrap:anywhere">Sample Staff A, Sample Staff B</strong>');
     expect(html).toMatch(/<button class="kitchen-primary-button kitchen-bwa-save" disabled=""/);
     expect(html).not.toContain("Unsaved staff changes");
-    expect(renderToStaticMarkup(createElement(KitchenExpoPanel, { events: [checklist] }))).toContain("<td>Sample Staff A, Sample Staff B (from event staffing; not saved here)</td>");
+    expect(renderToStaticMarkup(createElement(KitchenExpoPanel, { events: [checklist] }))).toContain("<td>Sample Staff A, Sample Staff B</td>");
+    expect(checklist.foodRunnerOrBwa).toBe("");
+    expect(checklist.preppedBy).toBeUndefined();
+    expect(checklist.verifiedBy).toBeUndefined();
+  });
+
+  it("keeps a locally cleared Food Runner blank and allows saving the explicit clear without restoring the automatic names", () => {
+    const checklist = { ...generateKitchenChecklist(MOCK_KITCHEN_EVENTS[0]), staffingFoodRunners: ["Assigned Staff"] };
+    const html = renderToStaticMarkup(createElement(KitchenChecklistSheet, {
+      checklist, bwaSaveState: "idle",
+      staffDraft: { setup: [], foodRunners: [], pocs: [], preppedBy: "", verifiedBy: "", foodRunnerEdited: true },
+    }));
+    expect(html).not.toContain("Assigned Staff");
+    expect(html).toContain("Unsaved staff changes");
+    expect(html).not.toMatch(/<button class="kitchen-primary-button kitchen-bwa-save" disabled=""/);
+  });
+
+  it("updates and removes only the automatic team display when event staffing changes", () => {
+    const checklist = generateKitchenChecklist(MOCK_KITCHEN_EVENTS[0]);
+    const render = (staffingFoodRunners: string[]) => renderToStaticMarkup(createElement(KitchenChecklistSheet, {
+      checklist: { ...checklist, staffingFoodRunners }, bwaSaveState: "idle",
+    }));
+    expect(render(["Original Team"])).toContain("Original Team");
+    const replaced = render(["New Team A", "New Team B"]);
+    expect(replaced).toContain("New Team A, New Team B");
+    expect(replaced).not.toContain("Original Team");
+    const removed = render([]);
+    expect(removed).not.toContain("New Team");
+    expect(removed).toContain("Select employees");
+    expect(checklist.foodRunnerOrBwa).toBe("");
   });
 
   it("does not show the event staffing default over a kitchen assignment or explicit saved blank", () => {
@@ -380,6 +409,19 @@ describe("kitchen checklist day layout", () => {
       const html = renderToStaticMarkup(createElement(KitchenChecklistSheet, { checklist: { ...checklist, ...override }, bwaSaveState: "idle" }));
       expect(html).not.toContain("Sample Staff A");
     }
+  });
+
+  it("shows assigned event staff on the printable sheet and Expo even when saved kitchen roles remain separate", () => {
+    const checklist = { ...generateKitchenChecklist(MOCK_KITCHEN_EVENTS[0]), assignedStaffNames: ["Event Staff A", "Event Staff B"],
+      foodRunners: ["Saved Runner"], preppedBy: "Prep Cook", verifiedBy: "Different Cook", assignmentUpdatedAt: "2026-12-07T19:00:00Z" };
+    const before = structuredClone(checklist);
+    const html = renderToStaticMarkup(createElement(KitchenChecklistSheet, { checklist, bwaSaveState: "idle" }));
+    expect(html).toContain('class="kitchen-assigned-event-staff"');
+    expect(html).toContain('<strong>Assigned event staff: </strong>Event Staff A, Event Staff B</div>');
+    const expo = renderToStaticMarkup(createElement(KitchenExpoPanel, { events: [checklist] }));
+    expect(expo).toContain("Assigned event staff: Event Staff A, Event Staff B");
+    expect(expo).toContain("<td>Saved Runner</td>");
+    expect(checklist).toEqual(before);
   });
 
   it("renders independent Prepped, Verified and Ready controls in workflow order", () => {

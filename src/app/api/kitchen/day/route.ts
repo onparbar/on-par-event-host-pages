@@ -7,7 +7,8 @@ import {
   getKitchenDay,
 } from "@/lib/kitchen/sync";
 import { GoTabIntegrationStorage } from "@/lib/gotab/storage";
-import { loadStaffingPrefills } from "@/lib/staffing/service";
+import { loadStaffingCards } from "@/lib/staffing/service";
+import { kitchenEventInterval } from "@/lib/kitchen/lifecycle";
 import { vipFoodReleaseState } from "@/lib/vip-checkin/service";
 
 export const dynamic = "force-dynamic";
@@ -26,8 +27,9 @@ export async function GET(request: Request) {
 
   try {
     const day = await getKitchenDay(date, { staffPrep: true });
-    const candidates = day.events.filter(canPrefillKitchenFoodRunner);
-    const staffingDefaults = candidates.length ? loadStaffingForKitchenDay(candidates) : Promise.resolve({});
+    const candidates = day.events.filter((checklist) => !checklist.event.vipBooking && !String(checklist.event.eventId).startsWith("vip-") &&
+      checklist.event.localDate === date && /^[A-Za-z0-9:_-]{1,128}$/.test(String(checklist.event.eventId)));
+    const staffingDefaults = candidates.length ? loadStaffingForKitchenDay(candidates) : Promise.resolve(null);
     const integrationStorage = new GoTabIntegrationStorage();
     const delivery = await integrationStorage
       .listEventFoodDelivery(day.events.map((event) => String(event.event.eventId)))
@@ -46,13 +48,14 @@ export async function GET(request: Request) {
       const release = await vipFoodReleaseState(eventId, integrationStorage, checklist.event.vipBooking).catch(() => ({ foodStatus: "FOOD_UNCERTAIN", scheduledReleaseAt: null, itemIssues: ["Saved food delivery could not be verified. Do not resubmit blindly."] }));
       return { ...checklist, vipArrival: { checkedInAt: checkin.checked_in_at, checkedInBy: checkin.employee_name, foodStatus: release.foodStatus, scheduledReleaseAt: release.scheduledReleaseAt, itemIssues: release.itemIssues } };
     }));
-    const prefills: Record<string, string[]> = await staffingDefaults;
+    const prefills: Record<string, string[]> | null = await staffingDefaults;
     const candidatesSet = new Set(candidates);
     return NextResponse.json({
       ...day,
       events: events.map((checklist) => {
-        const staffingFoodRunners = candidatesSet.has(checklist) ? prefills[String(checklist.event.eventId)] : undefined;
-        return staffingFoodRunners?.length ? { ...checklist, staffingFoodRunners } : checklist;
+        const assignedStaffNames = prefills && candidatesSet.has(checklist) ? prefills[`${checklist.event.localDate}:${checklist.event.eventId}`] : undefined;
+        return assignedStaffNames ? { ...checklist, assignedStaffNames,
+          ...(canPrefillKitchenFoodRunner(checklist) && assignedStaffNames.length ? { staffingFoodRunners: assignedStaffNames } : {}) } : checklist;
       }),
       ...delivery,
       serverTime: new Date().toISOString(),
@@ -65,16 +68,20 @@ export async function GET(request: Request) {
   }
 }
 
-async function loadStaffingForKitchenDay(events: Awaited<ReturnType<typeof getKitchenDay>>["events"]): Promise<Record<string, string[]>> {
+async function loadStaffingForKitchenDay(events: Awaited<ReturnType<typeof getKitchenDay>>["events"]): Promise<Record<string, string[]> | null> {
   try {
     const allowPublicAssignments = process.env.EVENT_HOST_PUBLIC_STAFFING_ENABLED === "true";
     const allowAdminPreview = !allowPublicAssignments && requiresStrongAdminSession() && hasAdminSession(await cookies());
-    if (!allowPublicAssignments && !allowAdminPreview) return {};
-    return await loadStaffingPrefills(events.map(({ event }) => ({
-      eventId: String(event.eventId), date: event.localDate, startAt: event.startTime, endAt: event.endTime,
-    })), allowPublicAssignments ? { allowPublicAssignments: true } : { allowAdminPreview: true });
+    if (!allowPublicAssignments && !allowAdminPreview) return null;
+    const cards = await loadStaffingCards(events.map(({ event }) => {
+      const interval = kitchenEventInterval(event);
+      return { eventId: String(event.eventId), date: event.localDate,
+        startAt: interval.startAt === null ? null : new Date(interval.startAt).toISOString(),
+        endAt: interval.endAt === null ? null : new Date(interval.endAt).toISOString() };
+    }), allowPublicAssignments ? { allowPublicAssignments: true } : { allowAdminPreview: true });
+    return Object.fromEntries(Object.entries(cards).map(([key, card]) => [key, card.names]));
   } catch {
     // Staffing is optional; an outage can't hide or rewrite a kitchen sheet.
-    return {};
+    return null;
   }
 }
