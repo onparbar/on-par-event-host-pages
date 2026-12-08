@@ -23,7 +23,8 @@ import { floorPlanEventView } from "@/lib/floor-plans/event-view";
 import { ENTERTAINMENT_UPDATE_CHANNEL } from "@/lib/entertainment/live-updates";
 import { STAFF_FLOOR_PLAN_INCOMPLETE, STAFF_FLOOR_PLAN_REFRESH_ERROR, type StaffFloorPlanPayload } from "@/lib/floor-plans/staff-publication";
 import FloorPlanDayHighlights, { FloorPlanDayHighlightNotice } from "./FloorPlanDayHighlights";
-import { formatFullDate } from "@/lib/entertainment/time";
+import { addCalendarDays, formatFullDate, todayInEntertainmentTimeZone } from "@/lib/entertainment/time";
+import { floorPlanArchiveRefreshDelay } from "@/lib/floor-plans/lifecycle";
 
 const FLOOR_PLAN_ZOOM_MIN = 50;
 const FLOOR_PLAN_ZOOM_MAX = 200;
@@ -595,7 +596,7 @@ export default function FloorPlansClient({
   plans,
   publications,
   specialPages,
-  today,
+  today: serverToday,
   planningMonth = "2026-12",
   highlightsByDate = {},
 }: {
@@ -609,6 +610,7 @@ export default function FloorPlansClient({
 }) {
   const router = useRouter();
   const eventContext = useEventContext();
+  const [today, setToday] = useState(serverToday);
   const organized = useMemo(
     () =>
       organizeFloorPlanAssets(
@@ -628,16 +630,25 @@ export default function FloorPlansClient({
   const pendingPublications = useMemo(
     () => publications.filter(
       (publication) =>
-        publication.plan.status !== "Approved" || !publication.payload,
+        publication.plan.eventDate >= today && (publication.plan.status !== "Approved" || !publication.payload),
     ),
-    [publications],
+    [publications, today],
   );
   const allUpcoming = useMemo(
-    () => buildUpcomingFloorPlanEntries(organized.upcoming, savedPublications, Object.fromEntries(
-      Object.entries(highlightsByDate).filter(([date]) => date >= today || date === eventContext.requestedDate),
+    () => buildUpcomingFloorPlanEntries(organized.upcoming, savedPublications.filter(({ plan }) => plan.eventDate >= today), Object.fromEntries(
+      Object.entries(highlightsByDate).filter(([date]) => date >= today),
     )),
-    [organized.upcoming, savedPublications, highlightsByDate, today, eventContext.requestedDate],
+    [organized.upcoming, savedPublications, highlightsByDate, today],
   );
+  const archived = useMemo(
+    () => buildUpcomingFloorPlanEntries(
+      organized.archived.filter((asset) => !savedPublications.some(({ plan }) => plan.eventDate >= today && plan.eventDate === asset.date)),
+      savedPublications.filter(({ plan }) => plan.eventDate < today),
+      Object.fromEntries(Object.entries(highlightsByDate).filter(([date]) => date < today)),
+    ).sort((left, right) => right.date.localeCompare(left.date)),
+    [organized.archived, savedPublications, highlightsByDate, today],
+  );
+  const archivedPending = publications.filter(({ plan, payload }) => plan.eventDate < today && !payload && !archived.some((entry) => entry.date === plan.eventDate && entry.kind !== "notes"));
   const monthPrefix = `${planningMonth}-`;
   const december = allUpcoming.filter((entry) => entry.date.startsWith(monthPrefix));
   const upcoming = allUpcoming.filter((entry) => !entry.date.startsWith(monthPrefix));
@@ -646,7 +657,7 @@ export default function FloorPlansClient({
   const monthName = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(new Date(`${planningMonth}-01T12:00:00Z`));
   const focusedDate = eventContext.requestedDate ?? eventContext.selectedEvent?.date ?? null;
   const [openAssetKey, setOpenAssetKey] = useState<string | null>(
-    allUpcoming.find((entry) => entry.date === focusedDate)?.key ?? upcoming[0]?.key ?? organized.archived[0]?.image ?? null,
+    [...allUpcoming, ...archived].find((entry) => entry.date === focusedDate)?.key ?? upcoming[0]?.key ?? null,
   );
   const [liveByDate, setLiveByDate] = useState<Record<string, FloorPlanLiveState>>({});
   const [windowSyncState, setWindowSyncState] = useState<{
@@ -661,8 +672,31 @@ export default function FloorPlansClient({
   useEffect(() => {
     const date = eventContext.requestedDate ?? eventContext.selectedEvent?.date;
     if (!eventContext.ready || !date) return;
-    setOpenAssetKey(allUpcoming.find((entry) => entry.date === date)?.key ?? organized.archived.find((asset) => asset.date === date)?.image ?? null);
-  }, [eventContext.ready, eventContext.requestedDate, eventContext.selectedEvent?.date, allUpcoming, organized.archived]);
+    setOpenAssetKey([...allUpcoming, ...archived].find((entry) => entry.date === date)?.key ?? null);
+  }, [eventContext.ready, eventContext.requestedDate, eventContext.selectedEvent?.date, allUpcoming, archived]);
+
+  useEffect(() => {
+    setToday((current) => current > serverToday ? current : serverToday);
+  }, [serverToday]);
+
+  useEffect(() => {
+    let timer: number;
+    const refreshDate = () => {
+      const now = new Date();
+      if (document.visibilityState === "visible") {
+        const currentDate = todayInEntertainmentTimeZone(now);
+        setToday((current) => current > currentDate ? current : currentDate);
+        if (currentDate > serverToday && navigator.onLine) router.refresh();
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refreshDate, floorPlanArchiveRefreshDelay(now));
+    };
+    refreshDate();
+    window.addEventListener("focus", refreshDate);
+    window.addEventListener("online", refreshDate);
+    document.addEventListener("visibilitychange", refreshDate);
+    return () => { window.clearTimeout(timer); window.removeEventListener("focus", refreshDate); window.removeEventListener("online", refreshDate); document.removeEventListener("visibilitychange", refreshDate); };
+  }, [router, serverToday]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
@@ -837,7 +871,7 @@ export default function FloorPlansClient({
               </PortalStatusBadge>
             ) : null}
             <PortalStatusBadge>
-              {organized.archived.length} archived
+              {archived.length + archivedPending.length} archived loaded
             </PortalStatusBadge>
             <PortalStatusBadge>View only</PortalStatusBadge>
           </div>
@@ -862,14 +896,14 @@ export default function FloorPlansClient({
           </div>
         ) : (
           <PortalCard className="floor-plan-empty-card">
-            {december.length || decemberPending.length ? `${monthLabel} plans are in the separate folder below.` : "No upcoming floor plans are available yet. The newest past plan is open in the archive."}
+            {december.length || decemberPending.length ? `${monthLabel} plans are in the separate folder below.` : "No upcoming floor plans are available yet. Past plans are retained in the archive below."}
           </PortalCard>
         )}
       </section>
 
       <details
         className="floor-plan-archive floor-plan-planning-month"
-        open={Boolean(focusedDate?.startsWith(monthPrefix))}
+        open={Boolean(focusedDate && focusedDate >= today && focusedDate.startsWith(monthPrefix))}
       >
         <summary>
           <span>
@@ -893,7 +927,7 @@ export default function FloorPlansClient({
 
       <details
         className="floor-plan-archive"
-        open={!allUpcoming.length && !decemberPending.length}
+        open={Boolean(eventContext.requestedDate && eventContext.requestedDate < today)}
       >
         <summary>
           <span>
@@ -901,11 +935,20 @@ export default function FloorPlansClient({
             <strong>Floor-plan archive</strong>
           </span>
           <span className="floor-plan-archive-count">
-            {organized.archived.length} plan{organized.archived.length === 1 ? "" : "s"}
+            {archived.length + archivedPending.length} loaded plan{archived.length + archivedPending.length === 1 ? "" : "s"}
           </span>
         </summary>
         <div className="floor-plan-display-list">
-          {organized.archived.map(renderPlan)}
+          <p>Past dates move here automatically at midnight Eastern. Saved layouts, notes, and edits are retained. This folder lists loaded plans; choose an older date to open its saved plan.</p>
+          <form action="/floor-plans" method="get" className="floor-plan-live-sync-bar">
+            <label>Archived floor-plan date <input aria-label="Archived floor-plan date" type="date" name="date" max={addCalendarDays(today, -1)} defaultValue={eventContext.requestedDate && eventContext.requestedDate < today ? eventContext.requestedDate : addCalendarDays(today, -1)} required /></label>
+            <button className="floor-plan-live-sync-button" type="submit">Open archived date</button>
+          </form>
+          {[
+            ...archived.map((entry) => ({ date: entry.date, view: renderUpcomingPlan(entry) })),
+            ...archivedPending.map(({ plan }) => ({ date: plan.eventDate, view: <PendingFloorPlanCard key={plan.id} plan={plan} /> })),
+          ].sort((left, right) => right.date.localeCompare(left.date)).map(({ view }) => view)}
+          {!archived.length && !archivedPending.length ? <PortalCard className="floor-plan-empty-card">No past floor plans are loaded. Choose a past date to open a saved plan.</PortalCard> : null}
         </div>
       </details>
 

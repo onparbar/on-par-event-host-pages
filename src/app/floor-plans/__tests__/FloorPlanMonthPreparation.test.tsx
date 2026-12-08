@@ -28,7 +28,7 @@ function findButton(node: unknown, text: string): ReactElement<{ disabled: boole
   return findButton(element.props?.children, text);
 }
 function button(text = "Prepare December drafts") { hooks.index = 0; return findButton(FloorPlansClient(props), text)!; }
-function state() { return hooks.states[4] as { status: string; message: string }; }
+function state() { return hooks.states[5] as { status: string; message: string }; }
 async function settle() { await new Promise<void>((resolve) => setImmediate(resolve)); }
 
 beforeEach(() => { hooks.index = 0; hooks.states = []; hooks.refresh.mockClear(); });
@@ -58,7 +58,7 @@ describe("December missing-draft preparation", () => {
     expect(state().message).toContain("not finalized");
     expect(state().message).not.toContain("1 date needs attention");
     expect(hooks.refresh).toHaveBeenCalledOnce();
-    expect(hooks.states[1]).toEqual({}); // No existing live map data was replaced locally.
+    expect(hooks.states[2]).toEqual({}); // No existing live map data was replaced locally.
   });
 
   it("clearly reports zero created drafts when all dates were skipped", async () => {
@@ -84,7 +84,7 @@ describe("December missing-draft preparation", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: "Source unavailable; existing drafts remain saved." }, { status })));
     button().props.onClick(); await settle();
     expect(state()).toEqual({ status: "error", message: "Unable to prepare this month’s floor plans. Existing plans are unchanged." });
-    expect(hooks.states[1]).toEqual({});
+    expect(hooks.states[2]).toEqual({});
     expect(hooks.refresh).not.toHaveBeenCalled();
     expect(button().props.disabled).toBe(false);
   });
