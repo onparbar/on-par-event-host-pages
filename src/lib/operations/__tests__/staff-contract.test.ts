@@ -73,16 +73,24 @@ describe("read-only staff-safe contract projection", () => {
   });
 
   it("uses only known quantity/time/duration fields and never emits price fields or source categories", async () => {
-    const row = stored(); row.plan.entertainment = [{ name: "Bowling", quantity: "3.50", time: "6:00 PM - 7:00 PM", duration: "1.5 hours", price: 99 }];
+    const row = stored(); row.plan.entertainment = [{ name: "Bowling", quantity: "3.5", time: "6:00 PM - 7:00 PM", duration: "1.5 hours", price: 99 }];
     row.sourceSnapshot.selections = [{ name: "Account service", quantity: 999, isFood: false, sourceCategory: "Payments" }, { name: "Mini Golf", quantity: 25, sourceCategory: "Entertainment" }];
     const result = await loadStaffContract("77", "2026-12-10", dependencies(row));
-    expect(result?.food).toEqual([{ name: "Taco Bar", quantity: null }]); expect(result?.entertainment).toEqual([{ name: "Bowling", quantity: "3.50", time: "6:00 PM - 7:00 PM", duration: "1.5 hours" }]);
+    expect(result?.food).toEqual([{ name: "Taco Bar", quantity: null }]); expect(result?.entertainment).toEqual([{ name: "Bowling", quantity: "3.5", time: "6:00 PM - 7:00 PM", duration: "1.5 hours" }]);
     expect(JSON.stringify(result)).not.toMatch(/Account|Payments|sourceCategory|price/);
   });
 
   it("labels confirmed contract-evidence snapshots without claiming they are the live original", async () => {
     const row = stored(); row.sourceSnapshot.sourceSystem = "contract-evidence"; row.plan.needs_review = true;
     expect(await loadStaffContract("77", "2026-12-10", dependencies(row))).toMatchObject({ sourceLabel: "Saved contract evidence", needsReview: true });
+  });
+
+  it.each(["Taco Bar 47.99 per guest", "Package 1,500.00 each", "Dinner 47.99", "Card ending 1234", "Last four 1234", "Visa 1234", "p\u200baid 100"])("omits price-like and payment-identifier text without currency symbols: %s", async (value) => {
+    const row = stored(); row.plan.food = [value]; row.plan.drink_options = [value];
+    row.sourceSnapshot.selections = [{ name: value, isFood: true, quantity: 25 }];
+    const result = await loadStaffContract("77", "2026-12-10", dependencies(row));
+    expect(result).toMatchObject({ food: [], beverages: [], detailsOmitted: true, needsReview: true });
+    expect(JSON.stringify(result)).not.toContain(value);
   });
 
   it("does not normalize invalid calendar timestamps into misleading source update dates", async () => {

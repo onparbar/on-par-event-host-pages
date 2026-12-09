@@ -16,7 +16,7 @@ export type StaffContract = {
 
 // The anonymous staff view omits whole contaminated fields rather than guessing
 // which part of a price, contact detail, link, or HTML fragment is operational.
-const PRIVATE_TEXT = /[\p{Sc}<>@%\u0000-\u001f\u007f]|(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:|tel:|javascript:|data:)|&(?:#\w+|[a-z][a-z0-9]+);|\b(?:billing|bill|invoice|deposits?|payments?|payable|paid|due|subtotal|total|gratuity|refunds?|credit|debit|bank|routing|account|contact|phone|mobile|e-?mail|balance|pricing|prices?|costs?|rates?|charges?|amount|owed|fees?|discounts?|tips?|tax(?:es)?|dollars?|usd|eur|gbp|cad|aud)\b|(?:\+?\d[\s().-]*){7,}/iu;
+const PRIVATE_TEXT = /[\p{Sc}\p{Cf}<>@%\u0000-\u001f\u007f]|(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:|tel:|javascript:|data:)|&(?:#\w+|[a-z][a-z0-9]+);|\b\d[\d,]*\.\d{2}\b|\b(?:card\s*(?:ending|ends|last|number|no\.?|#)|last\s*(?:four|4)|visa|mastercard|amex|american\s+express|discover)\b|\b(?:billing|bill|invoice|deposits?|payments?|payable|paid|due|subtotal|total|gratuity|refunds?|credit|debit|bank|routing|account|contact|phone|mobile|e-?mail|balance|pricing|prices?|costs?|rates?|charges?|amount|owed|fees?|discounts?|tips?|tax(?:es)?|dollars?|usd|eur|gbp|cad|aud)\b|(?:\+?\d[\s().-]*){7,}/iu;
 const SAFE_QUANTITY = /^\d+(?:\.\d+)?(?:\s+(?:guests?|people|persons?|players?|lanes?|tables?|rooms?|rounds?|holes?|sets?|hours?|minutes?|tokens?|coins?))?$/i;
 const SAFE_TIME = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)(?:\s*[-–—]\s*\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)?$/i;
 const SAFE_DURATION = /^\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?)$/i;

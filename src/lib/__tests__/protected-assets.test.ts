@@ -15,7 +15,7 @@ describe("operational asset access", () => {
   });
 
   it("runs the proxy for private fallback JSON and review-protected APIs, not public assets", () => {
-    expect(config.matcher).toEqual(["/data/event-plan-data.json", "/api/:path*"]);
+    expect(config.matcher).toEqual(["/contract", "/data/event-plan-data.json", "/api/:path*"]);
   });
 
   it("never serves the build-time fallback event JSON directly", () => {
