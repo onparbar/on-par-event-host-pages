@@ -6,6 +6,13 @@ const PRIVATE_DATA_PATH = "/data/event-plan-data.json";
 export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
+  if (pathname === "/contract") {
+    const response = NextResponse.next();
+    response.headers.set("cache-control", "private, no-store, max-age=0");
+    response.headers.set("referrer-policy", "no-referrer");
+    return response;
+  }
+
   if (pathname === PRIVATE_DATA_PATH) {
     return new NextResponse(null, {
       status: 404,
@@ -22,5 +29,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/data/event-plan-data.json", "/api/:path*"],
+  matcher: ["/contract", "/data/event-plan-data.json", "/api/:path*"],
 };
