@@ -30,7 +30,7 @@ describe("read-only staff-safe contract projection", () => {
     const result = await loadStaffContract("77", "2026-12-10", deps);
     expect(result).toEqual({
       event: { eventId: "77", name: "Synthetic Party", date: "2026-12-10", time: "6:00 PM - 8:00 PM", guestCount: 25, rooms: ["VIP 1"] },
-      food: [{ name: "Taco Bar", quantity: 25 }], beverages: ["Soft drinks"], entertainment: [{ name: "Mini Golf", quantity: "25 guests", time: "6:30 PM", duration: "1 hour" }],
+      food: [{ name: "Taco Bar", quantity: 25 }], foodPackages: ["Taco Bar"], beverages: ["Soft drinks"], entertainment: [{ name: "Mini Golf", quantity: "25 guests", time: "6:30 PM", duration: "1 hour" }],
       sourceUpdatedAt: "2026-12-08T20:00:00.000Z", syncedAt: "2026-12-08T20:05:00.000Z", sourceLabel: "Saved Tripleseat details", detailsOmitted: false, needsReview: false,
     });
     expect(JSON.stringify(result)).not.toMatch(/PRIVATE|billing|invoice|contact|description|document|pdf|itinerary_edit|special_instructions|operational_notes|review_reasons/);
@@ -76,13 +76,22 @@ describe("read-only staff-safe contract projection", () => {
     const row = stored(); row.plan.entertainment = [{ name: "Bowling", quantity: "3.5", time: "6:00 PM - 7:00 PM", duration: "1.5 hours", price: 99 }];
     row.sourceSnapshot.selections = [{ name: "Account service", quantity: 999, isFood: false, sourceCategory: "Payments" }, { name: "Mini Golf", quantity: 25, sourceCategory: "Entertainment" }];
     const result = await loadStaffContract("77", "2026-12-10", dependencies(row));
-    expect(result?.food).toEqual([{ name: "Taco Bar", quantity: null }]); expect(result?.entertainment).toEqual([{ name: "Bowling", quantity: "3.5", time: "6:00 PM - 7:00 PM", duration: "1.5 hours" }]);
+    expect(result?.food).toEqual([]); expect(result?.foodPackages).toEqual(["Taco Bar"]); expect(result?.entertainment).toEqual([{ name: "Bowling", quantity: "3.5", time: "6:00 PM - 7:00 PM", duration: "1.5 hours" }]);
     expect(JSON.stringify(result)).not.toMatch(/Account|Payments|sourceCategory|price/);
   });
 
   it("labels confirmed contract-evidence snapshots without claiming they are the live original", async () => {
     const row = stored(); row.sourceSnapshot.sourceSystem = "contract-evidence"; row.plan.needs_review = true;
     expect(await loadStaffContract("77", "2026-12-10", dependencies(row))).toMatchObject({ sourceLabel: "Saved contract evidence", needsReview: true });
+  });
+
+  it("keeps food packages visible when source selections contain only an add-on, without inventing package quantities", async () => {
+    const row = stored(); row.plan.food = ["Taco Bar", "Assorted Desserts"];
+    row.sourceSnapshot.selections = [{ name: "Assorted dessert platter", quantity: 4, isFood: true }];
+    const result = await loadStaffContract("77", "2026-12-10", dependencies(row));
+    expect(result?.foodPackages).toEqual(["Taco Bar", "Assorted Desserts"]);
+    expect(result?.food).toEqual([{ name: "Assorted dessert platter", quantity: 4 }]);
+    expect(result?.food).not.toContainEqual(expect.objectContaining({ name: "Taco Bar" }));
   });
 
   it.each(["Taco Bar 47.99 per guest", "Package 1,500.00 each", "Dinner 47.99", "Card ending 1234", "Last four 1234", "Visa 1234", "p\u200baid 100"])("omits price-like and payment-identifier text without currency symbols: %s", async (value) => {

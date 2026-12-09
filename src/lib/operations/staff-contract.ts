@@ -5,6 +5,7 @@ import { getEventPlanStorage, type EventPlanStorage } from "@/lib/event-plans/st
 export type StaffContract = {
   event: { eventId: string; name: string; date: string; time: string; guestCount: number | null; rooms: string[] };
   food: Array<{ name: string; quantity: number | null }>;
+  foodPackages: string[];
   beverages: string[];
   entertainment: Array<{ name: string; quantity: string | null; time: string | null; duration: string | null }>;
   sourceUpdatedAt: string | null;
@@ -69,7 +70,7 @@ export async function loadStaffContract(eventId: string, date: string, options: 
     const quantity = typeof selection.quantity === "number" && Number.isFinite(selection.quantity) && selection.quantity >= 0 ? selection.quantity : null;
     return [{ name, quantity }];
   }) : [];
-  if (!food.length) food.push(...list(plan.food).map((name) => ({ name, quantity: null })));
+  const foodPackages = list(plan.food);
   const beverages = list(plan.drink_options);
   const entertainment = Array.isArray(plan.entertainment) ? plan.entertainment.flatMap((item) => {
     const activity = object(item);
@@ -78,7 +79,7 @@ export async function loadStaffContract(eventId: string, date: string, options: 
   }) : [];
   return {
     event: { eventId, name: eventName, date, time, guestCount, rooms },
-    food, beverages, entertainment,
+    food, foodPackages, beverages, entertainment,
     sourceUpdatedAt: timestamp(row.sourceUpdatedAt), syncedAt: timestamp(row.syncedAt),
     sourceLabel: source.sourceSystem === "contract-evidence" ? "Saved contract evidence" : "Saved Tripleseat details",
     detailsOmitted, needsReview: detailsOmitted || plan.needs_review === true || guestCount === null || !rooms.length || time === "Time not confirmed",

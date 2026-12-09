@@ -43,8 +43,10 @@ export default function ContractClient({ contract, selectionProvided }: { contra
       <div className={styles.grid}>
         <section className={styles.card} aria-label="Contract food selections">
           <h2>Food</h2>
+          {contract.foodPackages.length ? <><h3>Saved food packages</h3><ul>{contract.foodPackages.map((name, index) => <li key={`${index}:${name}`}>{name}</li>)}</ul><p>Package names from the operational summary; not additional purchased quantities.</p></> : null}
+          <h3>Source selections</h3>
           <p>Source selection quantities—not kitchen prep calculations.</p>
-          {contract.food.length ? <table><thead><tr><th scope="col">Selection</th><th scope="col">Quantity listed</th></tr></thead><tbody>{contract.food.map((item, index) => <tr key={`${index}:${item.name}`}><th scope="row">{item.name}</th><td>{item.quantity ?? "Not confirmed"}</td></tr>)}</tbody></table> : <p>No food selections are listed in this staff view. Confirm with a manager if food is expected.</p>}
+          {contract.food.length ? <table><thead><tr><th scope="col">Selection</th><th scope="col">Quantity listed</th></tr></thead><tbody>{contract.food.map((item, index) => <tr key={`${index}:${item.name}`}><th scope="row">{item.name}</th><td>{item.quantity ?? "Not confirmed"}</td></tr>)}</tbody></table> : <p>{contract.foodPackages.length ? "Separate source item quantities are not available for these packages. Confirm quantities with a manager." : "No food selections are listed in this staff view. Confirm with a manager if food is expected."}</p>}
         </section>
         <section className={styles.card} aria-label="Contract drink selections"><h2>Drinks</h2>{contract.beverages.length ? <ul>{contract.beverages.map((item, index) => <li key={`${index}:${item}`}>{item}</li>)}</ul> : <p>No drink selections are listed in this staff view.</p>}</section>
       </div>

@@ -15,7 +15,7 @@ import ContractClient from "../ContractClient";
 
 const contract: StaffContract = {
   event: { eventId: "501", name: "Synthetic staff event", date: "2026-12-10", time: "6:00 PM - 8:00 PM", guestCount: 20, rooms: ["VIP 1"] },
-  food: [{ name: "Taco Bar", quantity: 20 }], beverages: ["Soft drinks"],
+  food: [{ name: "Taco Bar", quantity: 20 }], foodPackages: ["Taco Bar"], beverages: ["Soft drinks"],
   entertainment: [{ name: "Mini Golf", quantity: "20 guests", time: "6:00 PM - 8:00 PM", duration: "2 hours" }],
   sourceUpdatedAt: "2026-12-08T15:00:00Z", syncedAt: "2026-12-08T16:00:00Z", sourceLabel: "Saved Tripleseat details", detailsOmitted: true, needsReview: false,
 };
