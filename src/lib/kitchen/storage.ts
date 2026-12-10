@@ -3,6 +3,7 @@ import { isValidEntertainmentDate } from "../entertainment/time";
 import { translateEventHostFoodAddOns } from "./addons";
 import type { KitchenEventAddOnFood } from "./addons";
 import { KITCHEN_RULE_CONFIG } from "./config";
+import { approvedTacoPrepConfig } from "./approved-taco-prep";
 import { legacyTaterKegSelection } from "./legacy-tater-keg-selection";
 import { quantityAwareReadinessKey } from "./readiness";
 import { generateKitchenChecklist } from "./rules";
@@ -266,11 +267,12 @@ function checklistForCurrentRules(
   liveFoodAddOns: readonly KitchenLiveFoodAddOn[],
   staffPrep: boolean,
 ): KitchenChecklist {
+  const config = staffPrep && sourceEvent ? approvedTacoPrepConfig(sourceEvent) ?? KITCHEN_RULE_CONFIG : KITCHEN_RULE_CONFIG;
   const confirmedTacoGuests = staffPrep && sourceEvent ? confirmedTacoPrepGuests(sourceEvent) : null;
   const taterKegs = staffPrep && sourceEvent ? legacyTaterKegSelection(sourceEvent) : undefined;
   if (
     sourceEvent &&
-    (storedChecklist.ruleVersion !== KITCHEN_RULE_CONFIG.ruleVersion ||
+    (storedChecklist.ruleVersion !== config.ruleVersion ||
       liveFoodAddOns.length > 0 || confirmedTacoGuests != null || taterKegs)
   ) {
     return generateKitchenChecklist(
@@ -279,7 +281,7 @@ function checklistForCurrentRules(
         selections: sourceEvent.selections.map((selection) =>
           selection === taterKegs ? { ...selection, isFood: true } : selection),
       } : sourceEvent,
-      KITCHEN_RULE_CONFIG,
+      config,
       liveFoodAddOns,
       confirmedTacoGuests,
     );
