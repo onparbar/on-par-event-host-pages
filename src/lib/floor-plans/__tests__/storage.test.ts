@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { floorPlanStorageAtVersion, MemoryFloorPlanStorage, SupabaseFloorPlanStorage } from "../storage";
-import type { FloorPlanDocument } from "../types";
+import { encodeFloorPlanReservationState } from "../reservation-state";
+import type { FloorPlanDocument, FloorPlanRevision } from "../types";
 
 const draft: FloorPlanDocument = {
   id: "floor-plan-2026-08-06",
@@ -16,6 +17,57 @@ const draft: FloorPlanDocument = {
   events: [],
   reservations: [],
 };
+
+function assignedPlan(date: string): FloorPlanDocument {
+  const id = `floor-plan-${date}`;
+  const eventId = "floor-plan-event-6123";
+  return {
+    ...draft, id, eventDate: date,
+    events: [{
+      id: eventId, floorPlanId: id, tripleseatEventId: "6123", name: "Moved event", status: "Definite", guestCount: 18,
+      startAt: `${date}T18:00:00-05:00`, endAt: `${date}T20:00:00-05:00`, contractedAreaIds: ["vip-1"], unresolvedAreaNames: [],
+      color: "#297025", beoLastModifiedAt: null, fullBuyout: false,
+      source: { rooms: ["VIP 1"], food: [], entertainment: [], operationalNotes: [], reviewReasons: [], sourceEventIds: ["6123"], staffLayoutSavedAt: "2026-12-10T20:00:00Z" },
+    }],
+    reservations: [{
+      id: `${eventId}:room:vip-1`, floorPlanEventId: eventId, areaId: "vip-1", reservationType: "room",
+      startAt: `${date}T17:30:00-05:00`, endAt: `${date}T20:00:00-05:00`, label: "Saved Admin choice", source: "manual", lockedByUser: true,
+      timingSource: "staff-override", placementOverride: true, changeDetails: { fields: ["startAt"], reason: "Staff setup time" },
+    }],
+  };
+}
+
+/** Match the checked RPC's date CAS, global child PKs, FK, and scalar SQL document. */
+function checkedDatabase(initial: FloorPlanDocument[] = []) {
+  const plans = new Map(initial.map((plan) => [plan.eventDate, structuredClone(plan)]));
+  const history = new Map<string, FloorPlanRevision[]>();
+  const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (String(url).endsWith("rpc/event_host_floor_plan_document")) return Response.json(plans.get(body.p_event_date) ?? null);
+    if (String(url).endsWith("rpc/event_host_floor_plan_revisions")) return Response.json(history.get(body.p_floor_plan_id) ?? []);
+    const requested = body.p_document as FloorPlanDocument;
+    const previous = plans.get(requested.eventDate) ?? null;
+    if (requested.version !== (previous?.version ?? 0)) return Response.json({ code: "PT409" }, { status: 409 });
+    const otherDates = [...plans.values()].filter((plan) => plan.eventDate !== requested.eventDate);
+    if (requested.events.some((event) => otherDates.some((plan) => plan.events.some((existing) => existing.id === event.id))) ||
+      requested.reservations.some((row) => otherDates.some((plan) => plan.reservations.some((existing) => existing.id === row.id)))) {
+      return Response.json({ code: "23505" }, { status: 409 });
+    }
+    if (requested.reservations.some((row) => !requested.events.some((event) => event.id === row.floorPlanEventId))) {
+      return Response.json({ code: "23503" }, { status: 409 });
+    }
+    const saved = { ...requested, version: requested.version + 1, reservations: requested.reservations.map((row) => {
+      const { timingSource: _timing, placementOverride: _placement, changeDetails: _change, ...scalar } = row;
+      return scalar;
+    }) };
+    plans.set(saved.eventDate, structuredClone(saved));
+    history.set(saved.id, [{ id: `revision-${saved.id}-${saved.version}`, floorPlanId: saved.id, version: saved.version,
+      changedAt: saved.updatedAt, changedBy: body.p_changed_by, description: body.p_description,
+      previousValue: previous, newValue: structuredClone(saved) }, ...(history.get(saved.id) ?? [])]);
+    return Response.json(saved);
+  });
+  return { plans, history, fetchImpl };
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -65,6 +117,82 @@ describe("floor-plan persistence", () => {
     });
     await expect(storage.save(draft, "Stale")).rejects.toMatchObject({ status: 409 });
     expect(requests).toEqual(["https://example.supabase.co/rest/v1/rpc/save_event_host_floor_plan_checked"]);
+  });
+
+  it("saves a moved source event on another date without colliding with historical global child IDs", async () => {
+    const historical = { ...assignedPlan("2026-12-14"), version: 4 };
+    const db = checkedDatabase([encodeFloorPlanReservationState(historical)]);
+    const storage = new SupabaseFloorPlanStorage({
+      env: { NODE_ENV: "test", SUPABASE_URL: "https://example.supabase.co", SUPABASE_SECRET_KEY: "sb_secret_test" }, fetchImpl: db.fetchImpl,
+    });
+    const nextDate = assignedPlan("2026-12-15");
+
+    const saved = await storage.save(nextDate, "Saved floor-plan edits. Keep the moved event's staff choices");
+
+    expect(saved).toEqual({ ...nextDate, version: 1 });
+    await expect(storage.get(nextDate.eventDate)).resolves.toEqual(saved);
+    await expect(storage.get(historical.eventDate)).resolves.toEqual(historical);
+    expect(db.plans.get(historical.eventDate)).toEqual(encodeFloorPlanReservationState(historical));
+    const stored = db.plans.get(nextDate.eventDate)!;
+    expect(stored.events[0].id).not.toBe(historical.events[0].id);
+    expect(stored.reservations[0].id).not.toBe(historical.reservations[0].id);
+    expect(stored.reservations[0].floorPlanEventId).toBe(stored.events[0].id);
+    expect(stored.events[0].tripleseatEventId).toBe("6123");
+    expect(stored.events[0].source.sourceEventIds).toEqual(["6123"]);
+  });
+
+  it("round-trips repeated saves and legacy-to-scoped revisions without changing editor IDs or metadata", async () => {
+    const legacy = { ...assignedPlan("2026-12-15"), version: 3 };
+    const db = checkedDatabase([encodeFloorPlanReservationState(legacy)]);
+    const storage = new SupabaseFloorPlanStorage({
+      env: { NODE_ENV: "test", SUPABASE_URL: "https://example.supabase.co", SUPABASE_SECRET_KEY: "sb_secret_test" }, fetchImpl: db.fetchImpl,
+    });
+    const first = await storage.save(legacy, "Saved floor-plan edits. First");
+    const firstPersistent = structuredClone(db.plans.get(legacy.eventDate)!);
+    const second = await storage.save({ ...first, events: first.events.map((event) => ({ ...event, color: "#9333EA" })) }, "Saved floor-plan edits. Second");
+    const secondPersistent = db.plans.get(legacy.eventDate)!;
+
+    expect(firstPersistent.events[0].id).toBe(secondPersistent.events[0].id);
+    expect(firstPersistent.reservations[0].id).toBe(secondPersistent.reservations[0].id);
+    expect(first).toEqual({ ...legacy, version: 4 });
+    expect(second).toEqual({ ...first, version: 5, events: [{ ...first.events[0], color: "#9333EA" }] });
+    await expect(storage.get(legacy.eventDate)).resolves.toEqual(second);
+    const revisions = await storage.revisions(legacy.id);
+    expect(revisions.map((revision) => revision.previousValue)).toEqual([first, legacy]);
+    expect(revisions.map((revision) => revision.newValue)).toEqual([second, first]);
+    expect(revisions[0]).toMatchObject({ floorPlanId: legacy.id, changedBy: "authenticated-event-host-staff", description: "Saved floor-plan edits. Second" });
+    expect(db.fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body))).filter((body) => body.p_document)
+      .every((body) => body.p_document.version === 3 || body.p_document.version === 4)).toBe(true);
+  });
+
+  it("preserves logical IDs that contain a namespace-like prefix through repeated saves", async () => {
+    const plan = assignedPlan("2026-12-15");
+    const logicalEventId = `floor-plan-row:${plan.id}:${plan.events[0].id}`;
+    const logicalRowId = `floor-plan-row:floor-plan-2026-12-14:${plan.reservations[0].id}`;
+    plan.events[0].id = logicalEventId;
+    plan.reservations[0].id = logicalRowId;
+    plan.reservations[0].floorPlanEventId = logicalEventId;
+    const db = checkedDatabase();
+    const storage = new SupabaseFloorPlanStorage({
+      env: { NODE_ENV: "test", SUPABASE_URL: "https://example.supabase.co", SUPABASE_SECRET_KEY: "sb_secret_test" }, fetchImpl: db.fetchImpl,
+    });
+
+    const first = await storage.save(plan, "Saved floor-plan edits. Nested IDs");
+    const second = await storage.save(first, "Saved floor-plan edits. Same logical IDs");
+
+    expect(first).toEqual({ ...plan, version: 1 });
+    expect(second).toEqual({ ...plan, version: 2 });
+    await expect(storage.get(plan.eventDate)).resolves.toEqual(second);
+    expect((await storage.revisions(plan.id))[0].previousValue).toEqual(first);
+  });
+
+  it("does not misreport a PostgreSQL duplicate-key 409 as a stale staff save", async () => {
+    const storage = new SupabaseFloorPlanStorage({
+      env: { NODE_ENV: "test", SUPABASE_SECRET_KEY: "sb_secret_test" },
+      fetchImpl: async () => Response.json({ code: "23505" }, { status: 409 }),
+    });
+    await expect(storage.save(draft, "Rejected duplicate")).rejects.toThrow("Floor-plan database request failed (409).");
+    await expect(storage.save(draft, "Rejected duplicate")).rejects.not.toHaveProperty("status", 409);
   });
 
   it("fails closed when the checked database function is missing", async () => {

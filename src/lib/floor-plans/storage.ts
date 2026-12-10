@@ -56,6 +56,21 @@ function isJwt(value: string) {
   return /^eyJ[^.]*\.[^.]+\.[^.]+$/.test(value);
 }
 
+/** SQL child primary keys are global; editor identities belong to one date plan. */
+function floorPlanStorageIds(plan: FloorPlanDocument, encode: boolean): FloorPlanDocument {
+  const prefix = `floor-plan-row:${plan.id}:`;
+  const id = (value: string) => encode ? `${prefix}${value}` : value.startsWith(prefix) ? value.slice(prefix.length) : value;
+  return {
+    ...plan,
+    events: plan.events.map((event) => ({ ...event, id: id(event.id) })),
+    reservations: plan.reservations.map((row) => ({ ...row, id: id(row.id), floorPlanEventId: id(row.floorPlanEventId) })),
+  };
+}
+
+function decodeStoredFloorPlan(plan: FloorPlanDocument) {
+  return floorPlanStorageIds(decodeFloorPlanReservationState(plan), false);
+}
+
 export class SupabaseFloorPlanStorage implements FloorPlanStorage {
   readonly persistence = "database" as const;
   private readonly env: NodeJS.ProcessEnv;
@@ -81,7 +96,7 @@ export class SupabaseFloorPlanStorage implements FloorPlanStorage {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null) as { code?: string } | null;
-      if (response.status === 409 || error?.code === "PT409") throw new StaleSaveError();
+      if (error?.code === "PT409") throw new StaleSaveError();
       if (error?.code === "PGRST202" || response.status === 404) throw new Error("Floor-plan safety migration is not installed. No edits were saved; ask an administrator to finish the reviewed database update.");
       throw new Error(`Floor-plan database request failed (${response.status}).`);
     }
@@ -96,12 +111,12 @@ export class SupabaseFloorPlanStorage implements FloorPlanStorage {
     const plan = await this.rpc<FloorPlanDocument | null>("event_host_floor_plan_document", {
       p_event_date: date,
     });
-    return plan ? decodeFloorPlanReservationState(plan) : null;
+    return plan ? decodeStoredFloorPlan(plan) : null;
   }
 
   async save(plan: FloorPlanDocument, description: string) {
-    return decodeFloorPlanReservationState(await this.rpc<FloorPlanDocument>("save_event_host_floor_plan_checked", {
-      p_document: encodeFloorPlanReservationState(plan),
+    return decodeStoredFloorPlan(await this.rpc<FloorPlanDocument>("save_event_host_floor_plan_checked", {
+      p_document: encodeFloorPlanReservationState(floorPlanStorageIds(plan, true)),
       p_changed_by: "authenticated-event-host-staff",
       p_description: description.slice(0, 500),
     }));
@@ -113,8 +128,8 @@ export class SupabaseFloorPlanStorage implements FloorPlanStorage {
     });
     return revisions.map((revision) => ({
       ...revision,
-      previousValue: revision.previousValue ? decodeFloorPlanReservationState(revision.previousValue) : null,
-      newValue: decodeFloorPlanReservationState(revision.newValue),
+      previousValue: revision.previousValue ? decodeStoredFloorPlan(revision.previousValue) : null,
+      newValue: decodeStoredFloorPlan(revision.newValue),
     }));
   }
 
