@@ -215,6 +215,19 @@ function localInputFromIso(iso: string) {
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }
 
+export function manualEntertainmentReservationDraft(operatingDate: string, now: Date): ReservationDraft {
+  const currentMinute = (now.getTime() - Date.parse(isoForOperatingMinutes(operatingDate, 0))) / 60_000;
+  const startMinute = currentMinute >= 0 && currentMinute < OPERATING_MINUTES
+    ? Math.min(snapOperatingMinutes(currentMinute), OPERATING_MINUTES - 15)
+    : 0;
+  return {
+    reservation: null, operatingDate, eventId: "", eventName: "", resourceId: "",
+    startAt: localInputFromIso(isoForOperatingMinutes(operatingDate, startMinute)),
+    endAt: localInputFromIso(isoForOperatingMinutes(operatingDate, Math.min(startMinute + 60, OPERATING_MINUTES))),
+    eventColor: "#297025", notes: "", reason: "", needsReview: false,
+  };
+}
+
 function isoFromLocalInput(value: string) {
   const match = value.match(
     /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/,
@@ -482,6 +495,7 @@ export function ReservationModal({
           <label className="entertainment-field entertainment-field-wide">
             <span>Event name</span>
             <input
+              autoFocus={!value.reservation}
               disabled={sourceReservation}
               maxLength={200}
               onChange={(event) =>
@@ -527,6 +541,7 @@ export function ReservationModal({
               required
               value={value.resourceId}
             >
+              {!value.reservation ? <option value="">Choose a resource</option> : null}
               {resourcesForCategory(selectedCategory).map((resource) => (
                 <option key={resource.id} value={resource.id}>
                   {resource.canonicalName}
@@ -798,6 +813,7 @@ export default function EntertainmentScheduleDashboard({
   const ignoredRequestedDateRef = useRef<string | null>(null);
   const handledEditRequestRef = useRef<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  const addReservationDisabled = !payload?.canEdit || payload.date !== selectedDate || state !== "ready" || syncInFlight || syncInFlightRef.current || Boolean(modal);
   const preferredEvent = findEntertainmentEventByIdentity(payload?.events ?? [], eventContext.preferredEventId);
   const selectedContextEvent = preferredEvent ?? (!eventContext.preferredEventId ? payload?.events.find((event) => eventKey(event) === selectedEvent) : null) ?? null;
   const contextForEvent = (event: EntertainmentEventSnapshot) => ({
@@ -1143,6 +1159,11 @@ export default function EntertainmentScheduleDashboard({
       reason: "",
       needsReview: event?.needsReview ?? false,
     });
+  }
+
+  function addManualReservation() {
+    if (addReservationDisabled || syncInFlightRef.current) return;
+    setModal(manualEntertainmentReservationDraft(selectedDate, new Date()));
   }
 
   async function mutationFetch(
@@ -1907,6 +1928,16 @@ export default function EntertainmentScheduleDashboard({
                 type="button"
               >
                 Edit
+              </button>
+              <button
+                aria-label="Add reservation"
+                className="entertainment-secondary-button entertainment-add-reservation-button"
+                disabled={addReservationDisabled}
+                onClick={addManualReservation}
+                title="Add reservation"
+                type="button"
+              >
+                +
               </button>
               <button
                 className="entertainment-primary-button entertainment-save-mode-button"

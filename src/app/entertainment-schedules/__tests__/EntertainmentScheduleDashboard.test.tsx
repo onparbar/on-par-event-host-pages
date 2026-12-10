@@ -24,6 +24,7 @@ import EntertainmentScheduleDashboard, {
   calculateEntertainmentColumnSlotUnits,
   calculateEntertainmentFitRowHeight,
   calculateEntertainmentFitZoom,
+  manualEntertainmentReservationDraft,
   ReservationModal,
 } from "../EntertainmentScheduleDashboard";
 
@@ -134,6 +135,55 @@ describe("entertainment schedule kiosk fit", () => {
 });
 
 describe("entertainment schedule dashboard controls", () => {
+  it("places an accessible plus immediately between Edit and Save for a loaded day", () => {
+    const html = renderToStaticMarkup(createElement(EntertainmentScheduleDashboard, {
+      initialDate: loadedPayload.date, initialPayload: loadedPayload,
+    }));
+    expect(html).toMatch(/>Edit<\/button><button aria-label="Add reservation"/);
+    const add = html.match(/<button[^>]*aria-label="Add reservation"[^>]*>/)?.[0];
+    expect(add).toContain('title="Add reservation"');
+    expect(add).not.toContain("disabled");
+    expect(html.indexOf('aria-label="Add reservation"')).toBeLessThan(html.indexOf(">Save</button>"));
+    expect(html).toContain("entertainment-schedule-card is-locked");
+  });
+
+  it.each([
+    ["loading", undefined],
+    ["read-only", { ...loadedPayload, canEdit: false }],
+    ["another date", { ...loadedPayload, date: "2026-08-15" }],
+  ] as const)("disables the plus when the schedule is %s", (_label, initialPayload) => {
+    const html = renderToStaticMarkup(createElement(EntertainmentScheduleDashboard, {
+      initialDate: loadedPayload.date, initialPayload,
+    }));
+    expect(html.match(/<button[^>]*aria-label="Add reservation"[^>]*>/)?.[0]).toContain("disabled");
+  });
+
+  it("opens a blank manual name and color form that requires an exact resource choice", () => {
+    const draft = manualEntertainmentReservationDraft("2026-08-14", new Date("2026-08-14T16:00:00Z"));
+    const html = renderToStaticMarkup(createElement(ReservationModal, {
+      draft, events: [], conflicts: [], saving: false,
+      onClose: vi.fn(), onRemove: vi.fn(), onRevert: vi.fn(), onSave: vi.fn(),
+    }));
+    expect(draft).toMatchObject({ reservation: null, eventId: "", eventName: "", resourceId: "", eventColor: "#297025", notes: "", reason: "", needsReview: false });
+    expect(html).toContain("Manual / unlisted event");
+    expect(html).toMatch(/<option value="" selected="">Choose a resource<\/option>/);
+    expect(html).not.toMatch(/<option value="bowling-1" selected/);
+    expect(html).toMatch(/<input(?=[^>]*autofocus)(?=[^>]*maxlength="200")/i);
+    expect(html).toContain('value="#297025"');
+    expect(html).toContain("Start date and time");
+    expect(html).toContain("End date and time");
+  });
+
+  it("does not add a blank resource or autofocus to an existing reservation editor", () => {
+    const saved = reservation();
+    const html = renderToStaticMarkup(createElement(ReservationModal, {
+      draft: { reservation: saved, operatingDate: saved.operatingDate, eventId: "77", eventName: saved.eventName, resourceId: saved.resourceId, startAt: "2026-08-14T12:00", endAt: "2026-08-14T14:00", eventColor: saved.eventColor, notes: "", reason: "", needsReview: false },
+      events: [], conflicts: [], saving: false, onClose: vi.fn(), onRemove: vi.fn(), onRevert: vi.fn(), onSave: vi.fn(),
+    }));
+    expect(html).not.toContain("Choose a resource");
+    expect(html).not.toContain("autofocus");
+  });
+
   it("shows exact partial hours with clock times in schedule text and accessible details", () => {
     const html = renderToStaticMarkup(createElement(EntertainmentScheduleDashboard, {
       initialDate: "2026-08-14", initialPayload: { ...loadedPayload, reservations: [reservation({ startAt: "2026-08-14T21:30:00.000Z", endAt: "2026-08-14T23:00:00.000Z" })] },
@@ -288,5 +338,20 @@ describe("entertainment schedule dashboard controls", () => {
     expect(html).toContain("12–2p");
     expect(html).not.toContain("entertainment-source-icon");
     expect(html).not.toContain("entertainment-conflict-icon");
+  });
+});
+
+describe("new manual reservation time defaults", () => {
+  it.each([
+    ["2026-12-10", "2026-12-10T14:59:59Z", "2026-12-10T10:00", "2026-12-10T11:00"],
+    ["2026-12-10", "2026-12-10T15:00:00Z", "2026-12-10T10:00", "2026-12-10T11:00"],
+    ["2026-12-10", "2026-12-10T18:37:00Z", "2026-12-10T13:30", "2026-12-10T14:30"],
+    ["2026-12-10", "2026-12-10T18:38:00Z", "2026-12-10T13:45", "2026-12-10T14:45"],
+    ["2026-12-10", "2026-12-11T05:59:59Z", "2026-12-11T00:45", "2026-12-11T01:00"],
+    ["2026-12-10", "2026-12-11T06:00:00Z", "2026-12-10T10:00", "2026-12-10T11:00"],
+    ["2026-12-11", "2026-12-10T18:00:00Z", "2026-12-11T10:00", "2026-12-11T11:00"],
+    ["2026-07-02", "2026-07-03T04:45:00Z", "2026-07-03T00:45", "2026-07-03T01:00"],
+  ])("uses the selected Eastern operating day %s at %s", (date, now, startAt, endAt) => {
+    expect(manualEntertainmentReservationDraft(date, new Date(now))).toMatchObject({ operatingDate: date, startAt, endAt, resourceId: "", eventId: "", eventName: "" });
   });
 });
