@@ -19,6 +19,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/kitchen/morning-refresh",
+      "schedule": "0,5,10 13,14 * * *"
+    },
+    {
       "path": "/api/gotab/reconcile",
       "schedule": "*/5 * * * *"
     }

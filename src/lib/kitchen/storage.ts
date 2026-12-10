@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isValidEntertainmentDate } from "../entertainment/time";
 import { translateEventHostFoodAddOns } from "./addons";
 import type { KitchenEventAddOnFood } from "./addons";
 import { KITCHEN_RULE_CONFIG } from "./config";
@@ -93,6 +94,7 @@ function assignmentTimestamp(expected?: string | null) {
 export interface KitchenStorage {
   readonly persistence: "database" | "memory";
   getDay(date: string, options?: { staffPrep?: boolean }): Promise<StoredKitchenDay>;
+  getContractSnapshot?(eventId: string, date: string): Promise<unknown | null>;
   getEventDate(eventId: string): Promise<string | null>;
   saveEvent(event: StoredKitchenEvent): Promise<void>;
   replaceDay(date: string, events: readonly StoredKitchenEvent[]): Promise<void>;
@@ -213,6 +215,20 @@ type TokenRow = {
 
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+function validContractIdentity(eventId: string, date: string) {
+  return /^[1-9]\d{0,15}$/.test(eventId) && Number.isSafeInteger(Number(eventId)) && isValidEntertainmentDate(date);
+}
+
+function contractSnapshot(source: unknown, eventId: string, date: string): unknown | null {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return null;
+  const snapshot = source as Record<string, unknown>;
+  if ((typeof snapshot.eventId !== "string" && typeof snapshot.eventId !== "number") ||
+      String(snapshot.eventId) !== eventId || snapshot.localDate !== date ||
+      !Object.prototype.hasOwnProperty.call(snapshot, "staffContractDocument")) return null;
+  const document = snapshot.staffContractDocument;
+  return document && typeof document === "object" && !Array.isArray(document) ? clone(document) : null;
 }
 
 function savedBwaOptions() {
@@ -699,6 +715,16 @@ export class SupabaseKitchenStorage implements KitchenStorage {
       sync: syncStateFromRow(syncRows[0]),
       ...alertMetadata,
     };
+  }
+
+  async getContractSnapshot(eventId: string, date: string): Promise<unknown | null> {
+    if (!validContractIdentity(eventId, date)) return null;
+    const rows = await this.jsonRequest<unknown>("kitchen_event_snapshots", new URLSearchParams({
+      select: "event_id,event_date,source_snapshot", event_id: `eq.${eventId}`, event_date: `eq.${date}`, limit: "2",
+    }), { method: "GET", redirect: "error", signal: AbortSignal.timeout(5000) });
+    if (!Array.isArray(rows) || rows.length !== 1 || !rows[0] || typeof rows[0] !== "object") return null;
+    const row = rows[0] as Record<string, unknown>;
+    return row.event_id === eventId && row.event_date === date ? contractSnapshot(row.source_snapshot, eventId, date) : null;
   }
 
   async getEventDate(eventId: string) {
@@ -1325,6 +1351,12 @@ export class MemoryKitchenStorage implements KitchenStorage {
       sync: clone(this.syncRuns.get(date) ?? null),
       ...alertMetadata,
     };
+  }
+
+  async getContractSnapshot(eventId: string, date: string): Promise<unknown | null> {
+    if (!validContractIdentity(eventId, date)) return null;
+    const events = (this.days.get(date) ?? []).filter(({ sourceEvent }) => String(sourceEvent.eventId) === eventId);
+    return events.length === 1 ? contractSnapshot(events[0].sourceEvent, eventId, date) : null;
   }
 
   async getEventDate(eventId: string) {

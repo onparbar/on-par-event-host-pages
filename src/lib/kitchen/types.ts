@@ -1,4 +1,5 @@
 import type { VipPrepReservation } from "@/lib/vip-prep/types";
+import type { OriginalContractSnapshot } from "@/lib/operations/contract-source";
 
 export const KITCHEN_TIME_ZONE = "America/New_York" as const;
 
@@ -41,6 +42,7 @@ export type KitchenSourceEvent = {
   foodNotes?: readonly KitchenFoodNote[];
   specialNotes?: readonly string[];
   sourceUpdatedAt?: string | null;
+  staffContractDocument?: OriginalContractSnapshot;
   sourceState?: "fresh" | "stale" | "sync-failed";
   vipBooking?: VipPrepReservation;
 };

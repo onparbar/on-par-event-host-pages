@@ -47,6 +47,7 @@ export interface EventPlanStorage {
     plans: readonly EventPlanWrite[],
   ): Promise<void>;
   replaceEvent(plan: EventPlanWrite, expectedSyncedAt: string): Promise<void>;
+  saveContractSnapshot?(eventId: string, date: string, sourceSnapshot: EventPlanDocument, expectedSyncedAt: string, expectedContractCheckedAt: string | null): Promise<void>;
   plansForWindow(window: EventPlanWindow): Promise<StoredEventPlan[]>;
   findById(eventId: string): Promise<StoredEventPlan | null>;
   getSyncState(): Promise<EventPlanSyncState | null>;
@@ -88,6 +89,23 @@ type EventPlanSyncRow = {
 
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+function contractCheckedAt(sourceSnapshot: EventPlanDocument): string | null {
+  const document = sourceSnapshot.staffContractDocument;
+  if (!document || typeof document !== "object" || Array.isArray(document)) return null;
+  const checkedAt = (document as Record<string, unknown>).checkedAt;
+  return checkedAt == null ? null : typeof checkedAt === "string" ? checkedAt : JSON.stringify(checkedAt) ?? null;
+}
+
+function requiredContractSnapshot(eventId: string, date: string, sourceSnapshot: EventPlanDocument, expectedSyncedAt: string, expectedContractCheckedAt: string | null) {
+  const timestamp = (value: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+  if (!/^[1-9]\d{0,15}$/.test(eventId) || !Number.isSafeInteger(Number(eventId)) || !isValidEventPlanDate(date) ||
+      !sourceSnapshot || typeof sourceSnapshot !== "object" || Array.isArray(sourceSnapshot) ||
+      sourceSnapshot.eventId !== eventId || sourceSnapshot.localDate !== date || !timestamp(expectedSyncedAt) ||
+      expectedContractCheckedAt !== null && !timestamp(expectedContractCheckedAt)) {
+    throw new Error("Contract snapshot identity or revision is invalid.");
+  }
 }
 
 function cleanBaseUrl(value: string) {
@@ -373,6 +391,18 @@ export class SupabaseEventPlanStorage implements EventPlanStorage {
     if (rows.length !== 1 || rows[0].event_id !== plan.eventId) throw new StaleSaveError();
   }
 
+  async saveContractSnapshot(eventId: string, date: string, sourceSnapshot: EventPlanDocument, expectedSyncedAt: string, expectedContractCheckedAt: string | null) {
+    requiredContractSnapshot(eventId, date, sourceSnapshot, expectedSyncedAt, expectedContractCheckedAt);
+    const rows = await this.jsonRequest<{ event_id: string }[]>("event_host_event_plans", new URLSearchParams({
+      event_id: `eq.${eventId}`, event_date: `eq.${date}`, active: "eq.true", synced_at: `eq.${expectedSyncedAt}`,
+      "source_snapshot->>eventId": `eq.${eventId}`, "source_snapshot->>localDate": `eq.${date}`,
+      "source_snapshot->staffContractDocument->>checkedAt": expectedContractCheckedAt === null ? "is.null" : `eq.${expectedContractCheckedAt}`,
+      select: "event_id",
+    }), { method: "PATCH", headers: { Prefer: "return=representation" }, redirect: "error", signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({ source_snapshot: clone(sourceSnapshot) }) });
+    if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.event_id !== eventId) throw new StaleSaveError();
+  }
+
   async findById(requestedEventId: string) {
     const eventId = requiredEventId(requestedEventId);
     const rows = await this.jsonRequest<EventPlanRow[]>(
@@ -530,6 +560,15 @@ export class MemoryEventPlanStorage implements EventPlanStorage {
     const previous = this.plans.get(plan.eventId);
     if (!previous?.active || previous.eventDate !== plan.eventDate || previous.syncedAt !== expectedSyncedAt) throw new StaleSaveError();
     this.plans.set(plan.eventId, { ...clone(plan), active: true, syncedAt: this.now().toISOString() });
+  }
+
+  async saveContractSnapshot(eventId: string, date: string, sourceSnapshot: EventPlanDocument, expectedSyncedAt: string, expectedContractCheckedAt: string | null) {
+    requiredContractSnapshot(eventId, date, sourceSnapshot, expectedSyncedAt, expectedContractCheckedAt);
+    const previous = this.plans.get(eventId);
+    if (!previous?.active || previous.eventDate !== date || previous.syncedAt !== expectedSyncedAt ||
+        String(previous.sourceSnapshot.eventId) !== eventId || previous.sourceSnapshot.localDate !== date ||
+        contractCheckedAt(previous.sourceSnapshot) !== expectedContractCheckedAt) throw new StaleSaveError();
+    this.plans.set(eventId, { ...previous, sourceSnapshot: clone(sourceSnapshot) });
   }
 
   async findById(requestedEventId: string) {

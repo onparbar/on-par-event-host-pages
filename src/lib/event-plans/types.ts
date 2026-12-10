@@ -1,6 +1,7 @@
 import type { EntertainmentSourceItem, EntertainmentStartTimeSource } from "@/lib/entertainment/types";
 import type { KitchenSourceSelection } from "@/lib/kitchen/types";
 import type { ItineraryEdit } from "@/lib/itineraries/edits";
+import type { OriginalContractSnapshot } from "@/lib/operations/contract-source";
 
 export const EVENT_PLAN_TIME_ZONE = "America/New_York" as const;
 export const EVENT_PLAN_RULE_VERSION = "event-plan-v1.2.1" as const;
@@ -88,6 +89,7 @@ export type TripleseatEventPlanSource = {
   shortenedOperationalNoteFragmentCount?: number;
   sourceUpdatedAt: string | null;
   sourceSystem?: "tripleseat" | "contract-evidence";
+  staffContractDocument?: OriginalContractSnapshot;
 };
 
 export type EventPlanSyncState = {

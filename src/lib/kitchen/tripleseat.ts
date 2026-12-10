@@ -1,6 +1,7 @@
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   randomBytes,
 } from "node:crypto";
 import { getMockKitchenEventsForDate } from "./fixtures";
@@ -25,6 +26,7 @@ import type {
 import { canonicalCategoryForText } from "../entertainment/resources";
 import { extractEventPlanOperationalNotes } from "../event-plans/notes";
 import type { TripleseatEventPlanSource } from "../event-plans/types";
+import { readOriginalContractSource, type OriginalContractSnapshot } from "../operations/contract-source";
 
 const DEFAULT_API_BASE_URL = "https://api.tripleseat.com/v1";
 const DEFAULT_TOKEN_URL = "https://api.tripleseat.com/oauth2/token";
@@ -77,6 +79,12 @@ export type TripleseatDiagnostics = {
 export type TripleseatStaffingEvent = Pick<TripleseatEventPlanSource,
   "eventId" | "eventName" | "localDate" | "eventStartAt" | "eventEndAt">;
 
+/** Transient server-side source. Never serialize documents to a staff response. */
+export type TripleseatContractSource = {
+  eventId: string; date: string; eventName: string; sourceUpdatedAt: string | null;
+  documents: unknown[];
+};
+
 export interface TripleseatAdapter {
   readonly sourceMode: "live" | "mock";
   fetchEventsForDate(date: string): Promise<TripleseatKitchenSourceEvent[]>;
@@ -92,6 +100,7 @@ export interface TripleseatAdapter {
     date: string,
   ): Promise<EntertainmentSourceEvent[]>;
   fetchEventDateById(eventId: string): Promise<string | null>;
+  fetchContractSource?(eventId: string, date: string): Promise<TripleseatContractSource | null>;
   getDiagnostics(): TripleseatDiagnostics;
 }
 
@@ -873,6 +882,7 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
   private initialized: Promise<void> | null = null;
   private refreshInFlight: Promise<string> | null = null;
   private readonly warnings = new Set<string>();
+  private readonly contractReads = new Map<string, { at: number; value: Promise<OriginalContractSnapshot> }>();
 
   constructor(options: LiveAdapterOptions = {}) {
     this.env = options.env ?? process.env;
@@ -1200,15 +1210,41 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
     return events;
   }
 
-  private async eventDetail(eventId: string, staffingRequest?: StaffingRequest) {
+  private async eventDetail(eventId: string, staffingRequest?: StaffingRequest, init: RequestInit = {}) {
     const path = `events/${encodeURIComponent(eventId)}`;
-    const payload = await (staffingRequest ? staffingRequest(path) : this.requestJson(`${path}?show_financial=true`));
+    const payload = await (staffingRequest ? staffingRequest(path) : this.requestJson(`${path}?show_financial=true`, init));
     const envelope = asRecord(payload);
     const event = asRecord(envelope?.event ?? payload);
     if (!event) {
       throw new Error("Tripleseat event detail response was invalid.");
     }
     return event;
+  }
+
+  async fetchContractSource(eventId: string, date: string): Promise<TripleseatContractSource | null> {
+    if (!/^[1-9]\d{0,15}$/.test(eventId) || !Number.isSafeInteger(Number(eventId)) || !isValidKitchenDate(date)) return null;
+    const detail = await this.eventDetail(eventId, undefined, { redirect: "error", signal: AbortSignal.timeout(12_000) });
+    return this.contractSource(detail, eventId, date);
+  }
+
+  private contractSource(detail: UnknownRecord, eventId: string, date: string): TripleseatContractSource | null {
+    const localDate = normalizeDate(detail.event_date_iso8601) || normalizeDate(detail.start_date) || normalizeDate(detail.event_date);
+    if (sourceEventId(detail) !== eventId || asString(detail.location_id) !== this.locationId || localDate !== date ||
+        !/^(?:definite|tentative|closed)$/i.test(asString(detail.status)?.trim() ?? "")) return null;
+    return { eventId, date, eventName: stripMarkup(asString(detail.name) ?? ""),
+      sourceUpdatedAt: asString(detail.updated_at), documents: extractArray(detail.documents, ["documents"]) };
+  }
+
+  private async originalContract(detail: UnknownRecord, eventId: string, date: string) {
+    const source = this.contractSource(detail, eventId, date);
+    if (!source) return undefined;
+    const key = createHash("sha256").update(JSON.stringify(source)).digest("hex");
+    const cached = this.contractReads.get(key);
+    if (cached && this.now() - cached.at < 5 * 60_000) return cached.value;
+    if (this.contractReads.size >= 100) this.contractReads.delete(this.contractReads.keys().next().value!);
+    const value = readOriginalContractSource(source, { fetchImpl: this.fetchImpl, now: new Date(this.now()) });
+    this.contractReads.set(key, { at: this.now(), value });
+    return value;
   }
 
   private async bookingDocuments(
@@ -1523,6 +1559,7 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
       normalizeDate(summary.start_date) ||
       normalizeDate(summary.event_date);
     const localDate = verifiedLocalDate || requestedDate;
+    const staffContractDocument = await this.originalContract(detail, eventId, localDate);
 
     return {
       eventId,
@@ -1555,6 +1592,7 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
         documentMetadata(detail),
         bookingDocuments.metadata,
       ),
+      ...(staffContractDocument ? { staffContractDocument } : {}),
     };
   }
 
@@ -1616,6 +1654,8 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
       normalizeDate(summary.start_date) ||
       normalizeDate(summary.event_date);
 
+    const staffContractDocument = await this.originalContract(detail, eventId, verifiedLocalDate || requestedStartDate);
+
     return {
       eventId,
       bookingId,
@@ -1649,6 +1689,7 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
         operationalNoteResult.shortenedFragmentCount,
       sourceUpdatedAt: asString(detail.updated_at),
       ...(fullBuyout ? { fullBuyout: true } : {}),
+      ...(staffContractDocument ? { staffContractDocument } : {}),
     };
   }
 

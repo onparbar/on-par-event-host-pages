@@ -1,6 +1,9 @@
 import "server-only";
 import { isValidEntertainmentDate } from "@/lib/entertainment/time";
 import { getEventPlanStorage, type EventPlanStorage } from "@/lib/event-plans/storage";
+import { getKitchenStorage, type KitchenStorage } from "@/lib/kitchen/storage";
+import { validateOriginalContractSnapshot } from "./contract-source";
+import type { StaffContractDocument } from "./contract-document";
 
 export type StaffContract = {
   event: { eventId: string; name: string; date: string; time: string; guestCount: number | null; rooms: string[] };
@@ -13,6 +16,8 @@ export type StaffContract = {
   sourceLabel: "Saved Tripleseat details" | "Saved contract evidence";
   detailsOmitted: boolean;
   needsReview: boolean;
+  originalDocument?: StaffContractDocument;
+  originalCheckedAt?: string;
 };
 
 // The anonymous staff view omits whole contaminated fields rather than guessing
@@ -33,7 +38,7 @@ function timestamp(value: unknown) {
 }
 
 /** Exact stored source only: opening this view never syncs a provider or saves. */
-export async function loadStaffContract(eventId: string, date: string, options: { storage?: Pick<EventPlanStorage, "findById"> } = {}): Promise<StaffContract | null> {
+export async function loadStaffContract(eventId: string, date: string, options: { storage?: Pick<EventPlanStorage, "findById">; kitchen?: Pick<KitchenStorage, "getContractSnapshot"> } = {}): Promise<StaffContract | null> {
   if (!/^[1-9]\d{0,15}$/.test(eventId) || !Number.isSafeInteger(Number(eventId)) || !isValidEntertainmentDate(date)) return null;
   const row = await (options.storage ?? getEventPlanStorage()).findById(eventId);
   if (!row?.active || row.eventId !== eventId || row.eventDate !== date) return null;
@@ -41,7 +46,7 @@ export async function loadStaffContract(eventId: string, date: string, options: 
   if (!plan || !source || plan.id !== Number(eventId) || plan.date !== date ||
       (plan.source_event_id !== undefined && plan.source_event_id !== eventId) ||
       source.eventId !== eventId || source.localDate !== date ||
-      typeof source.status !== "string" || !/^definite$/i.test(source.status.trim()) ||
+      typeof source.status !== "string" || !/^(?:definite|tentative|closed)$/i.test(source.status.trim()) ||
       (source.sourceSystem !== undefined && source.sourceSystem !== "tripleseat" && source.sourceSystem !== "contract-evidence")) return null;
 
   let detailsOmitted = false;
@@ -77,11 +82,20 @@ export async function loadStaffContract(eventId: string, date: string, options: 
     const name = activity ? text(activity.name) : null;
     return activity && name ? [{ name, quantity: patterned(activity.quantity, SAFE_QUANTITY), time: patterned(activity.time, SAFE_TIME), duration: patterned(activity.duration, SAFE_DURATION) }] : [];
   }) : [];
+  const kitchen = options.kitchen ?? (!options.storage ? getKitchenStorage() : undefined);
+  const savedKitchen = await kitchen?.getContractSnapshot?.(eventId, date).catch(() => null);
+  const planOriginal = validateOriginalContractSnapshot(source.staffContractDocument, { eventId, date });
+  let kitchenOriginal = validateOriginalContractSnapshot(savedKitchen, { eventId, date });
+  // A newer source import with no document invalidates an older Kitchen copy.
+  if (!planOriginal && kitchenOriginal && Date.parse(kitchenOriginal.checkedAt) < Date.parse(row.syncedAt)) kitchenOriginal = null;
+  const original = [planOriginal, kitchenOriginal].filter((value) => value !== null)
+    .sort((left, right) => Date.parse(right.checkedAt) - Date.parse(left.checkedAt))[0];
   return {
     event: { eventId, name: eventName, date, time, guestCount, rooms },
     food, foodPackages, beverages, entertainment,
     sourceUpdatedAt: timestamp(row.sourceUpdatedAt), syncedAt: timestamp(row.syncedAt),
     sourceLabel: source.sourceSystem === "contract-evidence" ? "Saved contract evidence" : "Saved Tripleseat details",
     detailsOmitted, needsReview: detailsOmitted || plan.needs_review === true || guestCount === null || !rooms.length || time === "Time not confirmed",
+    ...(original?.content ? { originalDocument: original.content, originalCheckedAt: original.checkedAt } : {}),
   };
 }

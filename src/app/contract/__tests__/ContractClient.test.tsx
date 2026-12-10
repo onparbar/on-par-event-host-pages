@@ -44,6 +44,20 @@ describe("staff-safe Contract view", () => {
     state.effects.forEach((effect) => effect()); expect(state.replace).not.toHaveBeenCalled();
   });
 
+  it("shows the actual sanitized document, POC and source quantities without raw HTML or a sign-in", () => {
+    const originalDocument = { version: "tripleseat-staff-contract-v1" as const,
+      event: { eventId: "501", date: "2026-12-10", name: "Synthetic staff event", time: "6:15 pm – 8:15 pm", guestCount: null, areas: ["VIP 2"] },
+      poc: { name: "Pat Example", email: "pat@example.invalid", phone: "(937) 555-0100" },
+      sections: [{ title: "Food" as const, items: [{ quantity: "20", description: ["Taco Bar", "Soft drinks included"] }] }],
+      notes: ["Use the rear entrance."], detailsOmitted: true, needsReview: false };
+    const html = renderToStaticMarkup(<ContractClient contract={{ ...contract, originalDocument, originalCheckedAt: "2026-12-10T14:00:00Z" }} selectionProvided />);
+    for (const text of ["Tripleseat contract", "Staff copy", "Pat Example", "pat@example.invalid", "(937) 555-0100", "6:15 pm", "Contract quantity", "Use the rear entrance.", "Not listed in contract", "Print staff contract"]) expect(html).toContain(text);
+    expect(html).not.toContain('type="password"');
+    expect(html).not.toContain("Saved food packages");
+    expect(html).not.toContain("not the original signed contract");
+    expect(html).not.toContain("6:00 PM - 8:00 PM</dd>");
+  });
+
   it("resumes only a remembered exact event when the Contract URL contains no explicit selection", () => {
     state.context.selectedEvent = { eventId: "501", eventName: "Synthetic staff event", date: "2026-12-10", area: "VIP 1" };
     renderToStaticMarkup(<ContractClient contract={null} selectionProvided={false} />);
