@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryKitchenStorage } from "../storage";
 import { encryptTripleseatTokenState, LiveTripleseatAdapter } from "../tripleseat";
+import * as contractSource from "@/lib/operations/contract-source";
+import { EVENT_ORDER_MENU_HTML } from "@/lib/operations/__tests__/fixtures/event-order-menu";
 
 const NOW = Date.parse("2026-12-10T15:00:00Z");
 const DATE = "2026-12-10";
@@ -29,6 +31,32 @@ async function setup(detail: unknown = event(), status = 200) {
     now: () => NOW, storage, fetchImpl,
   });
   return { adapter, storage, fetchImpl, savedToken, saveToken };
+}
+
+async function normalRefreshSetup(readPortal: () => Promise<Response>, clock: () => number = () => NOW) {
+  const storage = createMemoryKitchenStorage(), portal = `https://portal.tripleseat.com/doc/${"a".repeat(40)}/261219`;
+  await storage.saveEncryptedTokenState({ encryptedTokens: encryptTripleseatTokenState({
+    accessToken: "synthetic-contract-access", refreshToken: "synthetic-contract-refresh", expiresAt: NOW + 3600_000,
+  }, KEY), expiresAt: new Date(NOW + 3600_000).toISOString() });
+  const detail = { ...event(), documents: [{ id: 123, deleted_at: null, views: [{ name: "Banquet Event Order", url: portal }] }] };
+  const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+    if ((init?.method ?? "GET") !== "GET") throw new Error("Unexpected provider write or token refresh");
+    const url = new URL(String(input));
+    if (String(input) === portal) return readPortal();
+    if (url.origin !== "https://api.tripleseat.com") throw new Error("Unexpected source destination");
+    if (url.pathname === "/v1/events/search") return Response.json({ results: [{ id: 77 }], total_pages: 1 });
+    if (url.pathname === "/v1/events/77") return Response.json({ event: detail });
+    if (url.pathname === "/v1/events/77/menu_item_selections") return Response.json([]);
+    if (url.pathname === "/v1/events/77/notes") return Response.json({ notes: [] });
+    throw new Error("Unexpected mocked source read");
+  });
+  const adapter = new LiveTripleseatAdapter({ env: { NODE_ENV: "test", TRIPLESEAT_CLIENT_ID: "synthetic-client", TRIPLESEAT_CLIENT_SECRET: "synthetic-secret",
+    TRIPLESEAT_TOKEN_ENCRYPTION_KEY: KEY, TRIPLESEAT_LOCATION_ID: "26059" }, storage, fetchImpl, now: clock });
+  return { adapter, fetchImpl, portal };
+}
+function recoveredContractResponse() {
+  return new Response(EVENT_ORDER_MENU_HTML.replaceAll("events/12345/", "events/77/").replaceAll("Example Party", "Synthetic Party"),
+    { headers: { "content-type": "text/html; charset=utf-8" } });
 }
 
 describe("server-side exact Tripleseat contract source", () => {
@@ -111,5 +139,66 @@ describe("server-side exact Tripleseat contract source", () => {
     const job = await setup(event(), 503);
     await expect(job.adapter.fetchContractSource("77", DATE)).rejects.toThrow("Tripleseat API request failed (503)");
     expect(job.fetchImpl).toHaveBeenCalledOnce(); expect(job.saveToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("normal-refresh original contract memoization", () => {
+  it.each(["Kitchen", "EventPlan"])("retries a completed failed %s read with the same source key and retains the recovered POC", async (kind) => {
+    const readPortal = vi.fn<() => Promise<Response>>().mockRejectedValueOnce(new Error("Synthetic transient document failure"))
+      .mockImplementation(async () => recoveredContractResponse());
+    const { adapter } = await normalRefreshSetup(readPortal);
+    const read = () => kind === "Kitchen" ? adapter.fetchEventsForDate(DATE) : adapter.fetchEventPlansForRange(DATE, DATE);
+    expect((await read())[0]?.staffContractDocument?.content).toBeNull();
+    const recovered = (await read())[0]?.staffContractDocument;
+    expect(recovered?.content?.poc).toEqual({ name: "Pat Example", email: "poc@example.test", phone: "(937) 555-0100" });
+    expect(recovered?.content?.event.eventId).toBe("77"); expect(readPortal).toHaveBeenCalledTimes(2);
+    expect((await read())[0]?.staffContractDocument).toEqual(recovered); expect(readPortal).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not replace a successful explicit backfill with an earlier cached failure", async () => {
+    let clock = NOW;
+    const readPortal = vi.fn<() => Promise<Response>>().mockRejectedValueOnce(new Error("Synthetic transient document failure"))
+      .mockImplementation(async () => recoveredContractResponse());
+    const job = await normalRefreshSetup(readPortal, () => clock);
+    expect((await job.adapter.fetchEventPlansForRange(DATE, DATE))[0]?.staffContractDocument?.content).toBeNull();
+    clock += 1000;
+    const source = (await job.adapter.fetchContractSource("77", DATE))!;
+    const backfill = await contractSource.readOriginalContractSource(source, { now: new Date(clock), fetchImpl: job.fetchImpl });
+    expect(backfill.content?.poc?.email).toBe("poc@example.test");
+    clock += 1000;
+    const normal = (await job.adapter.fetchEventPlansForRange(DATE, DATE))[0]?.staffContractDocument;
+    expect(normal?.content?.poc?.email).toBe("poc@example.test");
+    expect(Date.parse(normal!.checkedAt)).toBeGreaterThan(Date.parse(backfill.checkedAt));
+    expect(readPortal).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps in-flight reads deduplicated between Kitchen and EventPlan normalization", async () => {
+    let release!: () => void, started!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; }), began = new Promise<void>((resolve) => { started = resolve; });
+    const readPortal = vi.fn(async () => { started(); await waiting; return recoveredContractResponse(); });
+    const { adapter } = await normalRefreshSetup(readPortal);
+    const pending = Promise.all([adapter.fetchEventsForDate(DATE), adapter.fetchEventPlansForRange(DATE, DATE)]);
+    await began; expect(readPortal).toHaveBeenCalledOnce(); release();
+    const [kitchen, plans] = await pending;
+    expect(kitchen[0]?.staffContractDocument?.content?.poc?.email).toBe("poc@example.test");
+    expect(plans[0]?.staffContractDocument).toEqual(kitchen[0]?.staffContractDocument); expect(readPortal).toHaveBeenCalledOnce();
+  });
+
+  it("keeps successful same-key reads cached for five minutes", async () => {
+    let clock = NOW; const readPortal = vi.fn(async () => recoveredContractResponse());
+    const { adapter } = await normalRefreshSetup(readPortal, () => clock);
+    await adapter.fetchEventsForDate(DATE); clock += 5 * 60_000 - 1;
+    await adapter.fetchEventsForDate(DATE); expect(readPortal).toHaveBeenCalledOnce();
+    clock++; await adapter.fetchEventsForDate(DATE); expect(readPortal).toHaveBeenCalledTimes(2);
+  });
+
+  it("evicts a rejected memo entry so a later normal read can recover", async () => {
+    const readPortal = vi.fn(async () => recoveredContractResponse()), job = await normalRefreshSetup(readPortal);
+    const reader = vi.spyOn(contractSource, "readOriginalContractSource").mockRejectedValueOnce(new Error("Synthetic reader rejection"));
+    try {
+      await expect(job.adapter.fetchEventsForDate(DATE)).rejects.toThrow("Synthetic reader rejection");
+      expect((await job.adapter.fetchEventsForDate(DATE))[0]?.staffContractDocument?.content?.poc?.email).toBe("poc@example.test");
+      expect(reader).toHaveBeenCalledTimes(2); expect(readPortal).toHaveBeenCalledOnce();
+    } finally { reader.mockRestore(); }
   });
 });

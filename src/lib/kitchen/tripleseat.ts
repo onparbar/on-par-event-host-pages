@@ -1244,6 +1244,10 @@ export class LiveTripleseatAdapter implements TripleseatAdapter {
     if (this.contractReads.size >= 100) this.contractReads.delete(this.contractReads.keys().next().value!);
     const value = readOriginalContractSource(source, { fetchImpl: this.fetchImpl, now: new Date(this.now()) });
     this.contractReads.set(key, { at: this.now(), value });
+    const evict = () => {
+      if (this.contractReads.get(key)?.value === value) this.contractReads.delete(key);
+    };
+    void value.then((snapshot) => { if (!snapshot.content) evict(); }, evict);
     return value;
   }
 
