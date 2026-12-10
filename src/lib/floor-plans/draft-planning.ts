@@ -58,6 +58,18 @@ async function addMissingDraftSeating(
   if (payload.plan.version !== existing.version || payload.plan.id !== existing.id || payload.plan.eventDate !== date) throw new StaleSaveError();
   const preserved = { date, eventCount: existing.events.length, planStatus: existing.status };
   const review = { ...preserved, status: "needs-review", needsSeatingReview: true, message: "Some missing seating could not be verified or placed; existing assignments were preserved." } as const;
+  const keepStaffLayout = { ...preserved, status: "skipped", message: "An existing saved plan was preserved." } as const;
+  // Admin Save owns the entire date, including deliberate empty layouts.
+  if ([...existing.events, ...payload.plan.events].some((event) => event.source.staffLayoutSavedAt)) return keepStaffLayout;
+  let history: Awaited<ReturnType<FloorPlanStorage["revisions"]>> | undefined;
+  try {
+    const staffSave = storage.lastStaffLayoutSave ? await storage.lastStaffLayoutSave(existing.id)
+      : (history = await storage.revisions(existing.id)).some((revision) => revision.description.startsWith("Saved floor-plan edits."));
+    if (staffSave) return keepStaffLayout;
+  } catch {
+    // An unavailable audit trail cannot establish that automatic filling is safe.
+    return review;
+  }
   const candidates = payload.plan.events.filter((event) => eventIdentity(event).some((id) => /^\d+$/.test(id) && refreshedEventDates.get(id) === date));
   const unavailableSources = payload.sourceMode !== "live" || payload.warnings.some((warning) => /^(?:Tripleseat source could not be loaded|On Par Bookings is unavailable|The shared Entertainment Schedule could not be loaded)/.test(warning));
   const events = [...existing.events];
@@ -74,7 +86,6 @@ async function addMissingDraftSeating(
     saved.id === row.id && saved.floorPlanEventId === row.floorPlanEventId && saved.areaId === row.areaId &&
     saved.reservationType === row.reservationType && sameReservationInterval(saved, row)));
   let needsSeatingReview = false;
-  let history: Awaited<ReturnType<FloorPlanStorage["revisions"]>> | undefined;
   for (const current of candidates) {
     const currentIds = eventIdentity(current);
     const matches = events.filter((saved) => saved.id === current.id || eventIdentity(saved).some((id) => currentIds.includes(id)));

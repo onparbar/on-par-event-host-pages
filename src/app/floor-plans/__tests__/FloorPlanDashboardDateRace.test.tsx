@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminAssetOverlay } from "@/lib/admin-types";
 import type { FloorPlanDayPayload, FloorPlanEvent } from "@/lib/floor-plans/types";
+import type { EntertainmentReservation } from "@/lib/entertainment/types";
 
 const hooks = vi.hoisted(() => ({
   stateIndex: 0, states: [] as unknown[], refIndex: 0, refs: [] as Array<{ current: unknown }>,
@@ -91,10 +92,34 @@ function defer() {
   return { promise, resolve, reject };
 }
 
+function windowListener(name: string) {
+  return vi.mocked(window.addEventListener).mock.calls.find(([type]) => type === name)![1] as (event: Record<string, unknown>) => void;
+}
+function editColor() {
+  render().find((item) => item.type === "input" && item.props["aria-label"] === `Event name and highlight color for Party ${FIRST}`)!
+    .props.onChange!({ target: { value: "#445566" } });
+  render(); effects();
+}
+function selectBowling() {
+  const area = render().find((item) => item.type === "button" && item.props["aria-label"]?.startsWith("Bowling Lane 1,"))
+    ?? render().find((item) => item.type === "button" && item.props["aria-label"]?.startsWith("Bowling Lane 1 assigned"));
+  (area!.props.onClick as (event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => void)({ shiftKey: false, metaKey: false, ctrlKey: false });
+  render(); effects();
+}
+function withBowling(date: string) {
+  const value = payload(date), event = value.plan.events[0];
+  value.entertainmentReservations = [{ id: "saved-bowling", active: true, resourceId: "bowling-1", resourceCategory: "bowling", resourceName: "Bowling Lane 1",
+    localEventId: event.id, tripleseatEventId: event.tripleseatEventId, eventName: event.name, eventColor: event.color,
+    operatingDate: date, startAt: event.startAt!, endAt: event.endAt!, source: "manual", notes: "", reviewIssues: [],
+    contractedDurationMinutes: 120, colorSource: "manual", manualOverride: true } as EntertainmentReservation];
+  return value;
+}
+
 beforeEach(() => {
   hooks.states = []; hooks.refs = []; hooks.callbacks = []; hooks.deps = []; hooks.pending = []; hooks.cleanups = [];
   context.requestedDate = null;
-  vi.clearAllMocks(); vi.stubGlobal("window", { confirm: vi.fn(() => true), addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.clearAllMocks(); vi.stubGlobal("window", { confirm: vi.fn(() => true), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    location: { href: "https://eventhost.example/admin/floor-plans", origin: "https://eventhost.example" } });
   Object.assign(highlights, { dirty: false, canEdit: true, canSave: false, status: "idle", message: "Loaded", validation: "" });
 });
 afterEach(() => { for (const cleanup of hooks.cleanups) if (typeof cleanup === "function") cleanup(); vi.unstubAllGlobals(); });
@@ -220,5 +245,110 @@ describe("Admin floor-plan date request isolation", () => {
     const nodes = await settle();
     expect(visibleDate(nodes)).toBe(FIRST); expect(text(nodes)).toContain(`Party ${FIRST}`);
     expect(text(nodes)).toContain("The saved floor plan date could not be verified.");
+  });
+});
+
+describe("Admin floor-plan unsaved navigation protection", () => {
+  it("does not call a loading plan Saved and does not block unloading a clean saved plan", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(payload(FIRST))));
+    const loading = render(); effects();
+    expect(loading.some((item) => item.type === "strong" && item.props.children === "Working")).toBe(true);
+    await settle();
+    const event = { preventDefault: vi.fn(), returnValue: undefined };
+    windowListener("beforeunload")(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it.each(["floor-plan draft", "highlight draft", "floor-plan save", "highlight save"])("protects %s from page reload", async (condition) => {
+    const pending = defer();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(payload(FIRST))).mockReturnValueOnce(pending.promise));
+    render(); effects(); await settle();
+    if (condition.startsWith("floor-plan")) editColor();
+    else Object.assign(highlights, { dirty: true, status: condition === "highlight save" ? "saving" : "idle" });
+    if (condition === "floor-plan save") render().find((item) => item.type === "button" && text(item.props.children) === "Save floor plan")!.props.onClick!();
+    render(); effects();
+    const event = { preventDefault: vi.fn(), returnValue: undefined };
+    windowListener("beforeunload")(event);
+    expect(event.preventDefault).toHaveBeenCalledOnce(); expect(event.returnValue).toBe("");
+  });
+
+  it.each([false, true])("keeps the current draft when module navigation is declined and allows an explicit discard: %s", async (confirmed) => {
+    const fetch = vi.fn().mockResolvedValue(Response.json(payload(FIRST))); vi.stubGlobal("fetch", fetch);
+    render(); effects(); await settle(); editColor();
+    vi.mocked(window.confirm).mockReturnValue(confirmed);
+    const link = { href: "https://eventhost.example/kitchen", target: "", hasAttribute: () => false };
+    class Target { closest() { return link; } }
+    vi.stubGlobal("Element", Target);
+    const click = { target: new Target(), button: 0, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    windowListener("click")(click);
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("have not finished saving"));
+    expect(click.preventDefault).toHaveBeenCalledTimes(confirmed ? 0 : 1);
+    expect(click.stopPropagation).toHaveBeenCalledTimes(confirmed ? 0 : 1);
+    const color = render().find((item) => item.type === "input" && item.props["aria-label"] === `Event name and highlight color for Party ${FIRST}`)!;
+    expect(color.props.value).toBe("#445566"); expect(fetch).toHaveBeenCalledOnce();
+    if (confirmed) {
+      const unload = { preventDefault: vi.fn() }; windowListener("beforeunload")(unload);
+      expect(unload.preventDefault).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(["new tab", "download", "same page hash", "modified click", "already cancelled"])("does not interrupt %s when the draft stays on this page", async (mode) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(payload(FIRST))));
+    render(); effects(); await settle(); editColor();
+    const link = { href: mode === "same page hash" ? `${window.location.href}#map` : "https://eventhost.example/kitchen",
+      target: mode === "new tab" ? "_blank" : "", hasAttribute: () => mode === "download" };
+    class Target { closest() { return link; } }
+    vi.stubGlobal("Element", Target);
+    const click = { target: new Target(), button: 0, metaKey: mode === "modified click", defaultPrevented: mode === "already cancelled",
+      preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    windowListener("click")(click);
+    expect(window.confirm).not.toHaveBeenCalled(); expect(click.preventDefault).not.toHaveBeenCalled();
+  });
+});
+
+describe("shared entertainment floor-plan response isolation", () => {
+  it.each(["assign", "remove"].flatMap((action) => ["success", "failure"].map((result) => ({ action, result }))))(
+    "ignores a late shared $action $result after a context date switch", async ({ action, result }) => {
+      const pending = defer();
+      const fetch = vi.fn().mockResolvedValueOnce(Response.json(action === "remove" ? withBowling(FIRST) : payload(FIRST)))
+        .mockReturnValueOnce(pending.promise).mockResolvedValueOnce(Response.json(payload(SECOND)));
+      vi.stubGlobal("fetch", fetch); render(); effects(); await settle(); selectBowling();
+      render().find((item) => item.type === "button" && text(item.props.children).replace(/\s+/g, " ").trim() === (action === "remove" ? "Delete highlight" : `Add highlight for Party ${FIRST}`))!.props.onClick!();
+      render();
+      context.requestedDate = SECOND; render(); effects(); render(); effects();
+      expect(visibleDate(await settle())).toBe(SECOND);
+      if (result === "success") pending.resolve(Response.json({})); else pending.reject(new Error("Old shared operation failed"));
+      const nodes = await settle();
+      expect(visibleDate(nodes)).toBe(SECOND); expect(text(nodes)).toContain("Version 6 loaded from Event Host.");
+      expect(text(nodes)).not.toContain("Old shared operation failed");
+      expect(fetch.mock.calls.filter(([url]) => String(url).startsWith("/api/entertainment/schedule"))).toHaveLength(0);
+      expect(nodes.find((item) => item.type === "fieldset")!.props.disabled).toBe(false);
+    },
+  );
+
+  it.each(["success", "failure"])("ignores a late shared schedule %s after a context date switch", async (result) => {
+    const pending = defer();
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(payload(FIRST))).mockResolvedValueOnce(Response.json({}))
+      .mockReturnValueOnce(pending.promise).mockResolvedValueOnce(Response.json(payload(SECOND)));
+    vi.stubGlobal("fetch", fetch); render(); effects(); await settle(); selectBowling();
+    render().find((item) => item.type === "button" && text(item.props.children).replace(/\s+/g, " ").trim() === `Add highlight for Party ${FIRST}`)!.props.onClick!();
+    await settle();
+    context.requestedDate = SECOND; render(); effects(); render(); effects();
+    expect(visibleDate(await settle())).toBe(SECOND);
+    if (result === "success") pending.resolve(Response.json({ date: FIRST, reservations: [], conflicts: [] }));
+    else pending.reject(new Error("Old shared schedule failed"));
+    const nodes = await settle();
+    expect(visibleDate(nodes)).toBe(SECOND); expect(text(nodes)).toContain("Version 6 loaded from Event Host.");
+    expect(text(nodes)).not.toContain("Old shared schedule failed");
+  });
+
+  it("keeps the selected plan when the shared schedule returns a different date", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(payload(FIRST))).mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ date: SECOND, reservations: [], conflicts: [] })));
+    render(); effects(); await settle(); selectBowling();
+    render().find((item) => item.type === "button" && text(item.props.children).replace(/\s+/g, " ").trim() === `Add highlight for Party ${FIRST}`)!.props.onClick!();
+    const nodes = await settle();
+    expect(visibleDate(nodes)).toBe(FIRST); expect(text(nodes)).toContain(`Party ${FIRST}`);
+    expect(text(nodes)).toContain("The shared Entertainment Schedule date could not be verified. Your draft is retained.");
   });
 });

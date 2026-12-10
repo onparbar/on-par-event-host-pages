@@ -149,6 +149,22 @@ describe("Eastern midnight floor-plan rollover", () => {
     expect(hooks.refresh).toHaveBeenCalledOnce();
   });
 
+  it("reads newer Admin saves on same-day focus, visibility and reconnect without triggering a source sync", () => {
+    const { page, browser, connection, fetch } = clock();
+    expect(hooks.refresh).not.toHaveBeenCalled();
+    browser.dispatchEvent(new Event("focus"));
+    expect(hooks.refresh).toHaveBeenCalledOnce();
+    page.visibilityState = "hidden"; page.dispatchEvent(new Event("visibilitychange"));
+    expect(hooks.refresh).toHaveBeenCalledOnce();
+    page.visibilityState = "visible"; page.dispatchEvent(new Event("visibilitychange"));
+    expect(hooks.refresh).toHaveBeenCalledTimes(2);
+    connection.onLine = false; browser.dispatchEvent(new Event("focus"));
+    expect(hooks.refresh).toHaveBeenCalledTimes(2);
+    connection.onLine = true; browser.dispatchEvent(new Event("online"));
+    expect(hooks.refresh).toHaveBeenCalledTimes(3);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("catches up a hidden or sleeping tablet when it becomes visible or focused", () => {
     const { page, browser, fetch } = clock("hidden");
     vi.advanceTimersByTime(1); expect(hooks.refresh).not.toHaveBeenCalled();

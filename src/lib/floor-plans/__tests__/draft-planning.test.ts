@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareFloorPlanDraftWindow } from "../draft-planning";
 import { getFloorPlanDay } from "../service";
-import { MemoryFloorPlanStorage } from "../storage";
+import { MemoryFloorPlanStorage, type FloorPlanStorage } from "../storage";
 import { summarizeEventSeating } from "../seating-summary";
 import { FLOOR_PLAN_RULE_VERSION, type FloorPlanDayPayload, type FloorPlanDocument, type FloorPlanReservation } from "../types";
 import { vipPrepPayload } from "@/lib/vip-prep/__tests__/fixtures";
@@ -153,6 +153,53 @@ describe("opt-in add-only seating for existing planning drafts", () => {
     const after = (await storage.get(date))!;
     expect(after.events).toEqual(before.events);
     expect(summarizeEventSeating(corporate, after.reservations)).toMatchObject({ fullEventCoverage: true, foodAssigned: 1 });
+  });
+
+  it.each(["saved-marker", "projected-marker", "legacy-audit"] as const)("does not refill an intentionally empty Admin layout protected by %s", async (ownership) => {
+    const storage = new MemoryFloorPlanStorage();
+    const marked = { ...corporate, source: { ...corporate.source, staffLayoutSavedAt: "2026-12-08T12:00:00Z" } };
+    const before = await storage.save({ ...blank, events: [ownership === "saved-marker" ? marked : corporate], reservations: [] },
+      ownership === "legacy-audit" ? "Saved floor-plan edits. Kept this layout empty." : "Prepared an untouched draft.");
+    const dependencies = opts({ ...before, events: [ownership === "projected-marker" ? marked : before.events[0]] });
+    const revisions = await storage.revisions(before.id);
+    const result = await prepareFloorPlanDraftWindow(date, date, storage, dependencies);
+    expect(result.results[0]).toMatchObject({ status: "skipped" });
+    expect(await storage.get(date)).toEqual(before);
+    expect(await storage.revisions(before.id)).toEqual(revisions);
+  });
+
+  it.each(["saved-marker", "legacy-audit"] as const)("treats %s Admin ownership as date-wide, including newly discovered parties", async (ownership) => {
+    const storage = new MemoryFloorPlanStorage();
+    const marked = { ...staffEvent, source: { ...staffEvent.source, staffLayoutSavedAt: "2026-12-08T12:00:00Z" } };
+    const before = await storage.save({ ...mixed, events: [ownership === "saved-marker" ? marked : staffEvent] },
+      ownership === "legacy-audit" ? "Saved floor-plan edits. Changed event color." : "Prepared an untouched draft.");
+    const result = await prepareFloorPlanDraftWindow(date, date, storage, opts({ ...before, events: [...before.events, corporate] }));
+    expect(result.results[0]).toMatchObject({ status: "skipped", eventCount: 1 });
+    expect(await storage.get(date)).toEqual(before);
+  });
+
+  it("uses the existing revision history when compact Admin-save metadata is unavailable", async () => {
+    const memory = new MemoryFloorPlanStorage();
+    const before = await memory.save({ ...blank, events: [corporate], reservations: [] }, "Saved floor-plan edits. Changed event color.");
+    const storage: FloorPlanStorage = { persistence: memory.persistence, get: (date) => memory.get(date),
+      save: (plan, description) => memory.save(plan, description), revisions: (id) => memory.revisions(id) };
+    const result = await prepareFloorPlanDraftWindow(date, date, storage, opts(before));
+    expect(result.results[0]).toMatchObject({ status: "skipped" });
+    expect(await memory.get(date)).toEqual(before);
+    expect(await memory.revisions(before.id)).toHaveLength(1);
+  });
+
+  it.each(["compact-metadata", "legacy-revisions"] as const)("does not infer an untouched layout when %s cannot be read", async (unavailable) => {
+    const memory = new MemoryFloorPlanStorage();
+    const before = await memory.save(mixed, "Prepared an untouched draft.");
+    const storage: FloorPlanStorage = { persistence: memory.persistence, get: (date) => memory.get(date),
+      save: (plan, description) => memory.save(plan, description),
+      revisions: unavailable === "legacy-revisions" ? async () => { throw new Error("Synthetic history outage"); } : (id) => memory.revisions(id),
+      ...(unavailable === "compact-metadata" ? { lastStaffLayoutSave: async () => { throw new Error("Synthetic metadata outage"); } } : {}) };
+    const result = await prepareFloorPlanDraftWindow(date, date, storage, opts({ ...before, events: [...before.events, corporate] }));
+    expect(result.results[0]).toMatchObject({ status: "needs-review", needsSeatingReview: true });
+    expect(await memory.get(date)).toEqual(before);
+    expect(await memory.revisions(before.id)).toHaveLength(1);
   });
 
   it("does not restore intentionally cleared seating or move a previously saved party after a source change", async () => {

@@ -7,6 +7,7 @@ import type { DateAsset } from "@/lib/events";
 import {
   AwaitingApprovalSection,
   buildUpcomingFloorPlanEntries,
+  latestSavedFloorPlanPayload,
   FloorPlanCard,
   PendingFloorPlanCard,
   PublishedFloorPlanCard,
@@ -107,6 +108,50 @@ const interactivePayload: FloorPlanDayPayload = {
   sourceMode: "live",
   warnings: [],
 };
+
+describe("published floor-plan freshness after Admin saves", () => {
+  const render = (published: FloorPlanDayPayload, local: FloorPlanDayPayload) => renderToStaticMarkup(createElement(PublishedFloorPlanCard, {
+    publication: { plan: published.plan, payload: staffFloorPlanPayload(published) }, isOpen: true,
+    liveState: { payload: staffFloorPlanPayload(local), status: "error", message: STAFF_FLOOR_PLAN_REFRESH_ERROR },
+    onOpenChange: () => {}, onSync: () => {},
+  }));
+  const edited = (version: number, updatedAt = "2026-08-04T18:00:00Z"): FloorPlanDayPayload => ({
+    ...interactivePayload, plan: { ...interactivePlan, version, updatedAt,
+      reservations: [{ ...interactivePlan.reservations[0], areaId: "vip-2", label: "Admin-selected room" }] },
+  });
+
+  it("shows a newer saved Admin version instead of an older cached Sync result", () => {
+    const html = render(edited(5), interactivePayload);
+    expect(html).toContain('aria-label="VIP 2 assigned to Redacted August 5 Event"');
+    expect(html).not.toContain('aria-label="VIP 1 assigned to Redacted August 5 Event"');
+    expect(html).not.toContain(STAFF_FLOOR_PLAN_REFRESH_ERROR);
+  });
+
+  it("never replaces a higher-version local Sync result with an older server response", () => {
+    const html = render(interactivePayload, edited(5));
+    expect(html).toContain('aria-label="VIP 2 assigned to Redacted August 5 Event"');
+    expect(html).not.toContain('aria-label="VIP 1 assigned to Redacted August 5 Event"');
+  });
+
+  it("prefers the newer saved timestamp when versions match", () => {
+    expect(render(edited(4), interactivePayload)).toContain('aria-label="VIP 2 assigned to Redacted August 5 Event"');
+    expect(render(interactivePayload, edited(4))).toContain('aria-label="VIP 2 assigned to Redacted August 5 Event"');
+  });
+
+  it.each(["date", "eventDate", "id"])("rejects a cached snapshot with a different %s even if its version is higher", (field) => {
+    const published = staffFloorPlanPayload(interactivePayload);
+    const cached = staffFloorPlanPayload(edited(99));
+    if (field === "date") cached.date = "2026-08-06";
+    else if (field === "eventDate") cached.plan.eventDate = "2026-08-06";
+    else cached.plan.id = "another-plan";
+    expect(latestSavedFloorPlanPayload(published, cached)).toBe(published);
+  });
+
+  it("rejects a wrong-date Sync response rather than replacing the saved plan", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...interactivePayload, date: "2026-08-06" }));
+    await expect(syncFloorPlanFromTripleseat(interactivePlan.eventDate, fetchImpl)).rejects.toThrow(STAFF_FLOOR_PLAN_REFRESH_ERROR);
+  });
+});
 
 function sharedVipReservation(
   id: string,

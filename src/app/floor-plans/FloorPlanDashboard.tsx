@@ -309,7 +309,42 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
   const floorPlanLoadSequence = useRef(0);
   const floorPlanActionSequence = useRef(0);
   const requestedPlanDate = useRef(date);
+  const unsavedWork = useRef(false);
+  const allowUnload = useRef(false);
   requestedPlanDate.current = date;
+  unsavedWork.current = dirty || specialHighlights.dirty || requestState === "saving" || specialHighlights.status === "saving";
+
+  useEffect(() => {
+    allowUnload.current = false;
+  }, [date, payload, dirty, specialHighlights.highlights, specialHighlights.dirty, requestState, specialHighlights.status]);
+
+  useEffect(() => {
+    function beforeUnload(event: BeforeUnloadEvent) {
+      if (!unsavedWork.current || allowUnload.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    function beforeNavigation(event: MouseEvent) {
+      if (!unsavedWork.current || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
+      const next = new URL(link.href, window.location.href);
+      const current = new URL(window.location.href);
+      if (next.origin !== current.origin || next.pathname === current.pathname && next.search === current.search) return;
+      if (!window.confirm("Floor-plan changes have not finished saving. Leave this page and discard unsaved changes?")) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      allowUnload.current = true;
+    }
+    window.addEventListener("beforeunload", beforeUnload);
+    window.addEventListener("click", beforeNavigation, true);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("click", beforeNavigation, true);
+    };
+  }, []);
 
   const loadDate = useCallback(async (nextDate: string) => {
     const attempt = ++floorPlanLoadSequence.current;
@@ -600,14 +635,17 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
     }
   }
 
-  async function refreshEntertainment(currentPlan: FloorPlanDocument = plan!) {
-    if (!payload || !currentPlan) return;
+  async function refreshEntertainment(currentPlan: FloorPlanDocument, actionIsCurrent: () => boolean) {
+    if (!payload || !actionIsCurrent()) return;
     const response = await fetch(
       `/api/entertainment/schedule?date=${encodeURIComponent(date)}`,
       { cache: "no-store" },
     );
+    if (!actionIsCurrent()) return;
     if (!response.ok) throw new Error("Unable to reload the shared Entertainment Schedule.");
     const day = (await response.json()) as EntertainmentDayPayload;
+    if (!actionIsCurrent()) return;
+    if (day.date !== currentPlan.eventDate) throw new Error("The shared Entertainment Schedule date could not be verified. Your draft is retained.");
     const conflicts = detectFloorPlanConflicts(currentPlan);
     setPayload({
       ...payload,
@@ -654,6 +692,10 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
 
   async function assignSelected() {
     if (!payload || !plan || !activeEvent || selectedAreaIds.length === 0) return;
+    const actionDate = date;
+    const attempt = ++floorPlanActionSequence.current;
+    const loadSequence = floorPlanLoadSequence.current;
+    const actionIsCurrent = () => attempt === floorPlanActionSequence.current && loadSequence === floorPlanLoadSequence.current && requestedPlanDate.current === actionDate;
     setRequestState("saving");
     try {
       let nextPlan = plan;
@@ -666,16 +708,19 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
           (area.type !== "room" || entertainmentMode)
         ) {
           await saveEntertainmentAssignment(area, activeEvent);
+          if (!actionIsCurrent()) return;
           if (area.type !== "room") continue;
         }
         const reservationType = floorPlanAreaAssignmentType(area, foodTableMode);
         nextPlan = assignLocalFloorPlanArea(nextPlan, activeEvent, area, reservationType);
       }
       if (nextPlan !== plan) commitPlan(nextPlan);
-      await refreshEntertainment(nextPlan);
+      await refreshEntertainment(nextPlan, actionIsCurrent);
+      if (!actionIsCurrent()) return;
       setRequestState("idle");
       setMessage(nextPlan !== plan ? "Assignments updated; save the plan to persist seating changes." : "Shared entertainment assignments saved.");
     } catch (error) {
+      if (!actionIsCurrent()) return;
       setRequestState("error");
       setMessage(error instanceof Error ? error.message : "Unable to assign the selected objects.");
     }
@@ -683,6 +728,10 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
 
   async function removeSelected() {
     if (!payload || !plan || !activeEvent || selectedAreaIds.length === 0) return;
+    const actionDate = date;
+    const attempt = ++floorPlanActionSequence.current;
+    const loadSequence = floorPlanLoadSequence.current;
+    const actionIsCurrent = () => attempt === floorPlanActionSequence.current && loadSequence === floorPlanLoadSequence.current && requestedPlanDate.current === actionDate;
     setRequestState("saving");
     try {
       const removeIds = new Set(
@@ -707,6 +756,7 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
                 body: JSON.stringify({ reason: "Removed from Event Host Floor Plans" }),
               },
             );
+            if (!actionIsCurrent()) return;
             if (!response.ok) {
               const result = (await response.json().catch(() => null)) as { error?: string } | null;
               throw new Error(result?.error || "Unable to remove the shared entertainment reservation.");
@@ -721,11 +771,13 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
         }
         : plan;
       if (removeIds.size) commitPlan(nextPlan);
-      await refreshEntertainment(nextPlan);
+      await refreshEntertainment(nextPlan, actionIsCurrent);
+      if (!actionIsCurrent()) return;
       setRequestState("idle");
       setSelectedReservationId("");
       setMessage(removeIds.size ? "Highlights deleted; save the plan to persist the change." : "Shared entertainment highlights deleted.");
     } catch (error) {
+      if (!actionIsCurrent()) return;
       setRequestState("error");
       setMessage(error instanceof Error ? error.message : "Unable to remove the selected assignments.");
     }
@@ -986,7 +1038,7 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
           {plan?.status === "Approved" || plan && !plan.events.length && specialHighlights.highlights.length > 0 ? <><button disabled={dirty || specialHighlights.dirty || !specialHighlights.canEdit} onClick={() => void exportPng()} type="button">{mapView?.selectedEventId ? "Export selected event PNG" : "Export PNG"}</button><button disabled={dirty || specialHighlights.dirty || !specialHighlights.canEdit} onClick={() => window.print()} type="button">{mapView?.selectedEventId ? "Print selected event / PDF" : "Print / PDF"}</button></> : null}
         </div>
         <div className={`floor-plan-save-state is-${requestState}`} role="status">
-          <strong>{dirty || specialHighlights.dirty ? "Unsaved" : requestState === "saving" || specialHighlights.status === "saving" ? "Working" : requestState === "error" || specialHighlights.status === "error" || specialHighlights.status === "conflict" ? "Needs attention" : "Saved"}</strong>
+          <strong>{dirty || specialHighlights.dirty ? "Unsaved" : requestState === "loading" || requestState === "saving" || specialHighlights.status === "loading" || specialHighlights.status === "saving" ? "Working" : requestState === "error" || specialHighlights.status === "error" || specialHighlights.status === "conflict" ? "Needs attention" : "Saved"}</strong>
           <span>{message}</span>
           <span>{specialHighlights.validation || specialHighlights.message}</span>
           {saveConflict ? <button type="button" onClick={() => {

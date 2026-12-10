@@ -67,6 +67,16 @@ export type FloorPlanPublication = {
   payload: StaffFloorPlanPayload | null;
 };
 
+/** An old Sync response must never hide a newer saved Admin layout. */
+export function latestSavedFloorPlanPayload(published?: StaffFloorPlanPayload | null, cached?: StaffFloorPlanPayload | null) {
+  if (!published) return cached ?? null;
+  if (!cached || cached.date !== published.date || cached.plan.eventDate !== published.plan.eventDate || cached.plan.id !== published.plan.id) return published;
+  if (cached.plan.version !== published.plan.version) return cached.plan.version > published.plan.version ? cached : published;
+  const stamp = (payload: StaffFloorPlanPayload) => Math.max(0, ...[payload.plan.updatedAt, payload.bookingRefreshedAt]
+    .map((value) => value ? Date.parse(value) : 0).filter(Number.isFinite));
+  return stamp(cached) > stamp(published) ? cached : published;
+}
+
 export type FloorPlanUpcomingEntry =
   | {
       date: string;
@@ -145,7 +155,7 @@ export async function syncFloorPlanFromTripleseat(
   const result = (await response.json().catch(() => null)) as
     | StaffFloorPlanPayload
     | null;
-  if (!response.ok || !result?.plan) {
+  if (!response.ok || !result?.plan || result.date !== date || result.plan.eventDate !== date) {
     throw new Error(STAFF_FLOOR_PLAN_REFRESH_ERROR);
   }
   return result;
@@ -390,7 +400,7 @@ export function FloorPlanCard({
 export function PublishedFloorPlanCard({
   publication,
   isOpen,
-  liveState,
+  liveState: cachedLiveState,
   onOpenChange,
   onSync,
   zoom = 100,
@@ -406,7 +416,9 @@ export function PublishedFloorPlanCard({
   showPlanningStatus?: boolean;
   highlights?: readonly AdminAssetOverlay[];
 }) {
-  const payload = liveState?.payload ?? publication.payload;
+  const payload = latestSavedFloorPlanPayload(publication.payload, cachedLiveState?.payload);
+  const liveState = cachedLiveState?.payload && payload !== cachedLiveState.payload && cachedLiveState.status !== "syncing"
+    ? undefined : cachedLiveState;
   const plan = payload?.plan ?? publication.plan;
   if (!payload) return null;
   const approved = plan.status === "Approved" && !payload.incomplete;
@@ -667,7 +679,7 @@ export default function FloorPlansClient({
   const [planZoom, setPlanZoom] = useState(100);
   const [monthDraftState, setMonthDraftState] = useState<{ status: "idle" | "preparing" | "success" | "error"; message: string }>({ status: "idle", message: "" });
   const focusedWorkspace = Boolean(eventContext.requestedEventId);
-  const focusedPayload = focusedDate ? liveByDate[focusedDate]?.payload ?? savedPublications.find((publication) => publication.plan.eventDate === focusedDate)?.payload ?? null : null;
+  const focusedPayload = focusedDate ? latestSavedFloorPlanPayload(savedPublications.find((publication) => publication.plan.eventDate === focusedDate)?.payload, liveByDate[focusedDate]?.payload) : null;
 
   useEffect(() => {
     const date = eventContext.requestedDate ?? eventContext.selectedEvent?.date;
@@ -692,10 +704,14 @@ export default function FloorPlansClient({
       timer = window.setTimeout(refreshDate, floorPlanArchiveRefreshDelay(now));
     };
     refreshDate();
-    window.addEventListener("focus", refreshDate);
-    window.addEventListener("online", refreshDate);
-    document.addEventListener("visibilitychange", refreshDate);
-    return () => { window.clearTimeout(timer); window.removeEventListener("focus", refreshDate); window.removeEventListener("online", refreshDate); document.removeEventListener("visibilitychange", refreshDate); };
+    const refreshSavedPlans = () => {
+      refreshDate();
+      if (document.visibilityState === "visible" && navigator.onLine && todayInEntertainmentTimeZone(new Date()) <= serverToday) router.refresh();
+    };
+    window.addEventListener("focus", refreshSavedPlans);
+    window.addEventListener("online", refreshSavedPlans);
+    document.addEventListener("visibilitychange", refreshSavedPlans);
+    return () => { window.clearTimeout(timer); window.removeEventListener("focus", refreshSavedPlans); window.removeEventListener("online", refreshSavedPlans); document.removeEventListener("visibilitychange", refreshSavedPlans); };
   }, [router, serverToday]);
 
   useEffect(() => {
