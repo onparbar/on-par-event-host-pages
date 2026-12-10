@@ -23,7 +23,7 @@ export default function OriginalContract({ document }: { document: StaffContract
       <h2>{section.title}</h2>
       <table><thead><tr><th scope="col">Contract quantity</th><th scope="col">Contract description</th></tr></thead>
         <tbody>{section.items.map((item, itemIndex) => <tr key={itemIndex}>
-          <td>{item.quantity ?? "Not listed"}</td><td>{item.description.map((line, lineIndex) => <p className={styles.contractLine} key={lineIndex}>{line}</p>)}</td>
+          <td>{item.quantity ?? (section.title === "Menu selections" ? "—" : "Not listed")}</td><td>{item.description.map((line, lineIndex) => <p className={styles.contractLine} key={lineIndex}>{line}</p>)}</td>
         </tr>)}</tbody>
       </table>
     </section>)}

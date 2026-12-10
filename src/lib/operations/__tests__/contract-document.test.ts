@@ -10,6 +10,12 @@ const wrap = (content: string) => `<div class="document_wrap">${content}</div>`;
 const owner = `<script>TS.document_public.request_payment_url = 'https://portal.tripleseat.com/public_profile/events/12345/mark_payment_request';</script>`;
 const body = () => component("rich_text_box_static", "<table><tr><td>Example Party</td></tr><tr><td>EVENT CONTRACT</td></tr></table>") + component("rich_text_box", contacts) + component("multiple_events_table", summary(), "EVENT SUMMARY") + component("line_items", `<table><tbody>${line()}</tbody></table>`, "FOOD");
 const html = () => owner + wrap(body());
+const orderHtml = (date = "Thursday, December 10, 2026") => owner + wrap(
+  component("rich_text_box_static", `<table><tr><td>Example Party</td><td>${date}</td></tr></table>`) +
+  component("rich_text_box_static", "<table><tr><td>EVENT ORDER</td></tr></table>") + component("rich_text_box", contacts) +
+  component("multiple_events_table", summary().replace('<td data-cy="event_date">12/10/2026</td>', ""), "EVENT SUMMARY") +
+  component("multiple_events_table", "") + component("multiple_events_table", "") +
+  component("line_items", `<table><tbody>${line()}</tbody></table>`, "FOOD"));
 
 describe("staff-safe original contract document", () => {
   it.each(["Example Party - deposit $500", "Example Party - payment due 500", "Example Party - ｄｅｐｏｓｉｔ ＄500"])("does not publish financial details in the event name: %s", (eventName) => {
@@ -57,6 +63,27 @@ describe("staff-safe original contract document", () => {
     const extra = component("line_items", `<table><tbody>${line("<p>Bowling per hour, per lane</p><p>8 lanes for 2 hours</p>", "16")}</tbody></table>`, "ADDITIONAL CHARGES");
     const result = parseContractDocument(owner + wrap(body() + extra), expected)!;
     expect(result.sections[1]).toEqual({ title: "Activities", items: [{ quantity: "16", description: ["Bowling per hour, per lane", "8 lanes for 2 hours"] }] });
+  });
+
+  it.each(["Thursday, December 10, 2026", "Thursday December 10th 2026", "December 10, 2026", "Dec 10 2026", "12/10/2026", "2026-12-10"])("verifies the newer EVENT ORDER's name/date sibling header: %s", (date) => {
+    const result = parseContractDocument(orderHtml(date), expected)!;
+    expect(result.event.eventId).toBe(expected.eventId);
+    expect(result.event.date).toBe(expected.date);
+    expect(result.poc?.name).toBe("Pat Example");
+    expect(result.sections[0].items[0].quantity).toBe("16");
+  });
+
+  it.each(["Friday, December 10, 2026", "Thursday, December 11, 2026", "December 10st, 2026"])("rejects inconsistent newer header dates: %s", (date) => {
+    expect(parseContractDocument(orderHtml(date), expected)).toBeNull();
+  });
+
+  it("does not reuse the new header-date fallback for old contracts, disconnected dates or conflicting summary dates", () => {
+    expect(parseContractDocument(orderHtml().replace("EVENT ORDER", "EVENT CONTRACT"), expected)).toBeNull();
+    const disconnected = orderHtml().replace("<td>Thursday, December 10, 2026</td>", "<td>Other text</td>").replace("<td>EVENT ORDER</td>", "<td>EVENT ORDER</td><td>Thursday, December 10, 2026</td>");
+    expect(parseContractDocument(disconnected, expected)).toBeNull();
+    const contradictory = orderHtml().replace('<td data-cy="event_time">', '<td data-cy="event_date">12/11/2026</td><td data-cy="event_time">');
+    expect(parseContractDocument(contradictory, expected)).toBeNull();
+    expect(parseContractDocument(orderHtml().replace("EVENT ORDER", "EVENT ORDER EVENT CONTRACT"), expected)).toBeNull();
   });
 
   it("omits a mixed financial description line instead of reconstructing it", () => {

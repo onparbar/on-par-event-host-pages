@@ -36,12 +36,15 @@ function validIdentity(value: { eventId: string; date: string }) {
 
 function selectView(documents: unknown[]): DocumentView | null {
   if (!Array.isArray(documents) || documents.length > 100) return null;
-  const choices = new Map<string, DocumentView>();
+  const choices = new Map<string, { view: DocumentView; name: string | null }>();
+  const physicalDocuments = new Set<string>();
   for (const value of documents) {
     const document = record(value);
     if (!document || document.deleted_at !== null) continue;
     const documentId = id(document.id);
     if (!documentId || !Array.isArray(document.views) || document.views.length > 100) return null;
+    physicalDocuments.add(documentId);
+    if (physicalDocuments.size > 1) return null;
     for (const value of document.views) {
       const view = record(value), url = view?.url;
       // This exact shape was observed in the verified event response. Never transform PDF or guest links.
@@ -49,11 +52,17 @@ function selectView(documents: unknown[]): DocumentView | null {
       const match = /^https:\/\/portal\.tripleseat\.com\/doc\/[a-f0-9]{40}\/([1-9]\d{0,15})$/.exec(url);
       if (!match || !id(match[1])) return null;
       const candidate = { documentId, viewId: match[1], url };
-      choices.set(`${documentId}:${url}`, candidate);
+      const key = `${documentId}:${url}`, name = typeof view?.name === "string" ? view.name : null;
+      if (choices.has(key) && choices.get(key)!.name !== name) return null;
+      choices.set(key, { view: candidate, name });
     }
   }
-  // A sole unnamed view is permitted only because the parser also verifies EVENT CONTRACT, owner, date and name.
-  return choices.size === 1 ? [...choices.values()][0] : null;
+  const views = [...choices.values()];
+  const eventOrders = views.filter(({ name }) => name === "Banquet Event Order");
+  // Only a unique explicitly named BEO may disambiguate views of one physical document.
+  if (eventOrders.length) return eventOrders.length === 1 ? eventOrders[0].view : null;
+  // Preserve the sole-view fallback: the parser still verifies the document, owner, date and name.
+  return views.length === 1 ? views[0].view : null;
 }
 
 async function readHtml(response: Response, signal: AbortSignal) {

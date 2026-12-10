@@ -6,7 +6,7 @@ export type StaffContractDocument = {
   version: typeof CONTRACT_DOCUMENT_VERSION;
   event: { eventId: string; date: string; name: string; time: string | null; guestCount: string | null; areas: string[] };
   poc: { name: string | null; email: string | null; phone: string | null } | null;
-  sections: Array<{ title: "Food" | "Beverages" | "Activities"; items: Array<{ quantity: string | null; description: string[] }> }>;
+  sections: Array<{ title: "Food" | "Beverages" | "Activities" | "Menu selections"; items: Array<{ quantity: string | null; description: string[] }> }>;
   notes: string[];
   detailsOmitted: boolean;
   needsReview: boolean;
@@ -68,6 +68,21 @@ function sourceDate(value: string) {
   const text = compact(value), match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
   return match ? `${match[3]}-${match[1].padStart(2, "0")}-${match[2].padStart(2, "0")}` : text;
 }
+function isExpectedHeaderDate(value: string, expected: string) {
+  if (sourceDate(value) === expected) return true;
+  const date = new Date(expected + "T12:00:00Z"), day = Number(expected.slice(8)), year = expected.slice(0, 4);
+  const suffix = day % 100 >= 11 && day % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[day % 10] ?? "th";
+  const weekdays = ["", ...(["long", "short"] as const).map((weekday) => new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday }).format(date))];
+  const actual = compact(value).toUpperCase();
+  for (const monthLength of ["long", "short"] as const) {
+    const month = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: monthLength }).format(date);
+    for (const dateDay of [String(day), String(day).padStart(2, "0"), String(day) + suffix]) for (const comma of [",", ""]) for (const weekday of weekdays) {
+      const text = `${month} ${dateDay}${comma} ${year}`;
+      if (actual === text.toUpperCase() || weekday && (actual === `${weekday}, ${text}`.toUpperCase() || actual === `${weekday} ${text}`.toUpperCase())) return true;
+    }
+  }
+  return false;
+}
 function childCells(row: Node) { return (row.childNodes ?? []).filter((node) => node.tagName === "td"); }
 function field(row: Node, key: string) { return all(row, (node) => attr(node, "data-cy") === key); }
 
@@ -98,11 +113,25 @@ export function parseContractDocument(html: string, expected: ContractDocumentId
   const components = (wraps[0].childNodes ?? []).filter((node) => hasClass(node, "doc_component") && !hidden(node));
   const rows = components.filter((node) => attr(node, "data-doc-component-type") === "multiple_events_table")
     .flatMap((node) => all(node, (child) => attr(child, "data-cy") === "multi_events_row" && !hidden(child)));
-  if (rows.length !== 1 || field(rows[0], "event_date").length !== 1 || sourceDate(visible(field(rows[0], "event_date")[0])) !== expected.date) return null;
-  const names = components.filter((node) => attr(node, "data-doc-component-type") === "rich_text_box_static")
+  if (rows.length !== 1) return null;
+  const staticComponents = components.filter((node) => attr(node, "data-doc-component-type") === "rich_text_box_static");
+  const names = staticComponents
     .flatMap((node) => all(node, (child) => child.tagName === "td" || /^h[1-4]$/.test(child.tagName ?? ""))).map((node) => compact(visible(node)));
-  if (!names.some((name) => name.toLocaleLowerCase("en-US") === compact(expected.eventName).toLocaleLowerCase("en-US")) ||
-    !names.some((name) => name.toUpperCase() === "EVENT CONTRACT")) return null;
+  const exactName = (name: string) => name.toLocaleLowerCase("en-US") === compact(expected.eventName).toLocaleLowerCase("en-US");
+  if (!names.some(exactName)) return null;
+  const oldContract = names.some((name) => name.toUpperCase() === "EVENT CONTRACT"), eventOrder = names.some((name) => name.toUpperCase() === "EVENT ORDER");
+  if (oldContract === eventOrder) return null;
+  const dateFields = field(rows[0], "event_date");
+  if (oldContract && (dateFields.length !== 1 || sourceDate(visible(dateFields[0])) !== expected.date)) return null;
+  if (eventOrder) {
+    const boundHeaderRows = staticComponents.flatMap((node) => all(node, (child) => child.tagName === "tr")).filter((row) => {
+      const cells = childCells(row);
+      return cells.length === 2 && !hidden(cells[0]) && !hidden(cells[1]) && exactName(compact(visible(cells[0]))) && isExpectedHeaderDate(visible(cells[1]), expected.date);
+    });
+    // The verified newer BEO places its date beside the exact event name, not in the summary table.
+    if (dateFields.length !== 0 || boundHeaderRows.length !== 1) return null;
+  }
+  if (eventOrder && components.filter((node) => attr(node, "data-doc-component-type") === "menu_selections").length > 1) return null;
 
   let detailsOmitted = false, needsReview = false, itemCount = 0, lineCount = 0;
   const omit = (review = false) => { detailsOmitted = true; needsReview ||= review; };
@@ -139,7 +168,32 @@ export function parseContractDocument(html: string, expected: ContractDocumentId
     const header = headerNodes[0] ? compact(visible(headerNodes[0])).toUpperCase() : "";
     if (EXCLUDED_TYPES.has(type) || EXCLUDED_HEADER.test(header)) { if (compact(visible(component))) omit(); continue; }
     if (type === "rich_text_box_static" || type === "multiple_events_table" || contactTables.some((table) => all(component, (node) => node === table).length)) continue;
-    if (type === "line_items" && SECTION_TITLES[header]) {
+    if (type === "menu_selections" && eventOrder && header === "MENU SELECTIONS") {
+      const tables = all(component, (node) => node.tagName === "table" && hasClass(node, "line_item_table") && !hidden(node));
+      if (tables.length !== 1) return null;
+      const bodies = (tables[0].childNodes ?? []).filter((node) => node.tagName === "tbody" && !hidden(node));
+      if (bodies.length !== 1) return null;
+      itemCount += headerNodes.flatMap((node) => all(node, (child) => child.tagName === "tr" && !hidden(child))).length;
+      if (++lineCount > MAX_LINES || itemCount > MAX_ITEMS) return null;
+      const items: StaffContractDocument["sections"][number]["items"] = [];
+      for (const row of (bodies[0].childNodes ?? []).filter((node) => node.tagName === "tr" && !hidden(node))) {
+        if (++itemCount > MAX_ITEMS) return null;
+        const cells = childCells(row), quantities = cells.filter((node) => hasClass(node, "qty")), descriptions = cells.filter((node) => hasClass(node, "description"));
+        if (quantities.length === 1 && descriptions.length === 1) {
+          const quantity = compact(visible(quantities[0]));
+          if (quantity && !QUANTITY.test(quantity)) { omit(true); continue; }
+          const description = safe(descriptions[0]);
+          if (description.length) items.push({ quantity: quantity || null, description }); else omit(true);
+        } else if (quantities.length === 0 && descriptions.length === 0 && cells.length === 4 && !compact(visible(cells[0])) &&
+          all(cells[1], (node) => node.tagName === "strong" && !hidden(node)).length === 1) {
+          const description = safe(cells[1]);
+          if (description.length) items.push({ quantity: null, description }); else omit(true);
+        } else { omit(true); }
+        // Price columns are never read, including on continuation/group rows.
+        if (cells.some((node) => hasClass(node, "price") || hasClass(node, "grand_total") || hasClass(node, "total"))) omit();
+      }
+      if (items.length) sections.push({ title: "Menu selections", items });
+    } else if (type === "line_items" && SECTION_TITLES[header]) {
       const title = SECTION_TITLES[header], itemRows = all(component, (node) => attr(node, "data-cy") === "line_item" && !hidden(node));
       if (!itemRows.length) continue;
       if (titles.has(title)) return null; titles.add(title);
@@ -183,10 +237,10 @@ export function validateStoredContractDocument(value: unknown, expected?: { even
         contact.phone !== null && (!plain(contact.phone, 250) || !validPhone(contact.phone))) return null;
       poc = { name: contact.name, email: contact.email, phone: contact.phone };
     }
-    if (!Array.isArray(dto.sections) || !dto.sections.length || dto.sections.length > 3 || new Set(dto.sections.map((section) => section.title)).size !== dto.sections.length) return null;
+    if (!Array.isArray(dto.sections) || !dto.sections.length || dto.sections.length > 4 || new Set(dto.sections.map((section) => section.title)).size !== dto.sections.length) return null;
     let itemCount = 0, lineCount = 0;
     const sections = dto.sections.map((section) => {
-      if (!["Food", "Beverages", "Activities"].includes(section.title) || !Array.isArray(section.items) || !section.items.length) throw new Error();
+      if (!["Food", "Beverages", "Activities", "Menu selections"].includes(section.title) || !Array.isArray(section.items) || !section.items.length) throw new Error();
       return { title: section.title, items: section.items.map((item) => {
         if (++itemCount > MAX_ITEMS || item.quantity !== null && (typeof item.quantity !== "string" || !QUANTITY.test(item.quantity)) || !Array.isArray(item.description) || !item.description.length ||
           !item.description.every((line) => ++lineCount <= MAX_LINES && text(line))) throw new Error();

@@ -67,6 +67,79 @@ describe("original contract source retrieval", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it.each(["234052", "261219"])("selects a unique exact-name BEO view %s beside Invoice and unknown views of one physical document", async (viewId) => {
+    const input = source(), selectedUrl = url.replace("/987", `/${viewId}`);
+    input.documents[0] = { id: 654, deleted_at: null, views: [
+      { name: "Invoice", url: url.replace("/987", "/261220") },
+      { name: "Custom", url: url.replace("/987", "/261223") },
+      { name: "Banquet Event Order", url: selectedUrl },
+    ] };
+    const fetchImpl = vi.fn<typeof fetch>(async () => response());
+    const result = await readOriginalContractSource(input, { now, fetchImpl });
+    expect(result).toMatchObject({ documentId: "654", viewId, content: { event: { eventId: "12345" } } });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(selectedUrl, expect.objectContaining({ credentials: "omit", redirect: "error", headers: { accept: "text/html" } }));
+    expect(JSON.stringify(result)).not.toMatch(/portal\.tripleseat|Invoice|Custom|BILLING_CANARY/);
+  });
+
+  it("deduplicates identical exact-name BEO references within the same physical document", async () => {
+    const input = source(), beo = { name: "Banquet Event Order", url };
+    input.documents[0] = { id: 654, deleted_at: null, views: [beo, structuredClone(beo), { name: "Invoice", url: url.replace("/987", "/261220") }] };
+    input.documents.push(structuredClone(input.documents[0]));
+    const fetchImpl = vi.fn<typeof fetch>(async () => response());
+    expect((await readOriginalContractSource(input, { now, fetchImpl })).content).not.toBeNull();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { documents: [{ id: 654, deleted_at: null, views: [{ name: "Banquet Event Order", url }, { name: "Banquet Event Order", url: url.replace("/987", "/988") }] }] },
+    { documents: [{ id: 654, deleted_at: null, views: [{ name: "Banquet Event Order", url }] }, { id: 655, deleted_at: null, views: [{ name: "Banquet Event Order", url }] }] },
+    { documents: [{ id: 654, deleted_at: null, views: [{ name: "Banquet Event Order", url }] }, { id: 655, deleted_at: null, views: [] }] },
+    { documents: [{ id: 654, deleted_at: null, views: [{ name: "Banquet Event Order", url }, { name: "Invoice", url }] }] },
+    { documents: [{ id: 654, deleted_at: null, views: [{ name: "Banquet Event Order", url }] }, { id: 654, deleted_at: null, views: [{ name: "Invoice", url }] }] },
+  ])("does not choose among distinct BEOs, physical documents, or conflicting labels", async ({ documents }) => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    expect((await readOriginalContractSource({ ...source(), documents }, { now, fetchImpl })).content).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(["banquet event order", "Banquet Event Order ", "BEO", "Ｂａｎｑｕｅｔ Ｅｖｅｎｔ Ｏｒｄｅｒ", null])(
+    "does not use an approximate BEO name to choose among multiple views: %s", async (name) => {
+      const input = source(); input.documents[0] = { id: 654, deleted_at: null, views: [
+        { name, url }, { name: "Invoice", url: url.replace("/987", "/261220") },
+      ] };
+      const fetchImpl = vi.fn<typeof fetch>();
+      expect((await readOriginalContractSource(input, { now, fetchImpl })).content).toBeNull(); expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    "https://evil.test/doc/" + "a".repeat(40) + "/261220",
+    "https://portal.tripleseat.com/doc/" + "a".repeat(40) + "/261220?secret=1",
+    "https://portal.tripleseat.com/doc/" + "a".repeat(40) + "/261220.pdf",
+    null,
+  ])("validates even unselected invoice/unknown URLs before choosing the BEO: %s", async (otherUrl) => {
+    const input = source(); input.documents[0] = { id: 654, deleted_at: null, views: [
+      { name: "Banquet Event Order", url }, { name: "Invoice", url: otherUrl },
+    ] };
+    const fetchImpl = vi.fn<typeof fetch>();
+    expect((await readOriginalContractSource(input, { now, fetchImpl })).content).toBeNull(); expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("does not let an explicit BEO label bypass original-content ownership and document-kind verification", async () => {
+    const input = source(); input.documents[0] = { id: 654, deleted_at: null, views: [
+      { name: "Banquet Event Order", url }, { name: "Invoice", url: url.replace("/987", "/261220") },
+    ] };
+    expect((await readOriginalContractSource(input, { now, fetchImpl: async () => response(html().replace("EVENT CONTRACT", "EVENT INVOICE")) })).content).toBeNull();
+    expect((await readOriginalContractSource(input, { now, fetchImpl: async () => response(html().replace("events/12345/", "events/99999/")) })).content).toBeNull();
+  });
+
+  it("does not count a clearly deleted second physical document as a current choice", async () => {
+    const input = source(); input.documents[0] = { id: 654, deleted_at: null, views: [{ name: "Banquet Event Order", url }] };
+    input.documents.push({ id: 655, deleted_at: "2026-12-09T10:00:00Z", views: [{ name: "Banquet Event Order", url: url.replace("/987", "/988") }] });
+    const fetchImpl = vi.fn<typeof fetch>(async () => response());
+    expect((await readOriginalContractSource(input, { now, fetchImpl })).content).not.toBeNull(); expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it("allows a single unnamed verified view only when its content verifies EVENT CONTRACT", async () => {
     const input = source(); input.documents[0] = { id: 654, title: "Custom document", deleted_at: null, views: [{ name: "View", url }] };
     expect((await readOriginalContractSource(input, { now, fetchImpl: async () => response() })).content).not.toBeNull();
