@@ -4,12 +4,14 @@ import {
   requireGoTabConfiguration,
   type GoTabConfiguration,
 } from "./config";
+import { withStaffLookupDeadline } from "./staff-lookup";
 
 const GOTAB_ORIGIN = "https://gotab.io";
 const GOTAB_ORDERING_ORIGIN = `${GOTAB_ORIGIN}/api`;
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_TEMPORARY_RETRIES = 2;
 const TOKEN_REFRESH_SKEW_MS = 60_000;
+const LEX_FULL_NAME = "alexis younker";
 
 type FetchImplementation = typeof fetch;
 type UnknownRecord = Record<string, unknown>;
@@ -217,6 +219,7 @@ function goTabErrorDetail(value: unknown) {
 }
 
 export class GoTabClient {
+  private optionalEmployeeLookupFailed = false;
   private token: { value: string; expiresAt: number } | null = null;
   private eventFoodEmployees: Promise<GoTabEmployee[]> | null = null;
 
@@ -377,7 +380,7 @@ export class GoTabClient {
     });
   }
 
-  private async resolveEventFoodEmployeeId(serverName: string) {
+  private async readEventFoodEmployees() {
     if (!this.eventFoodEmployees) {
       this.eventFoodEmployees = this.loadEventFoodEmployees();
     }
@@ -388,6 +391,11 @@ export class GoTabClient {
       this.eventFoodEmployees = null;
       throw error;
     }
+    return employees;
+  }
+
+  private async resolveEventFoodEmployeeId(serverName: string) {
+    const employees = await this.readEventFoodEmployees();
     const requestedName = normalizedPersonName(serverName);
     // Owner-confirmed staff identity: Event Host's Lex is GoTab's Alexis Younker.
     // Require a unique active full-name match; never fall back to another Lex.
@@ -395,7 +403,7 @@ export class GoTabClient {
       return uniqueEmployeeId(employees.filter(
         (employee) =>
           employee.fullName != null &&
-          normalizedPersonName(employee.fullName) === "alexis younker",
+          normalizedPersonName(employee.fullName) === LEX_FULL_NAME,
       ));
     }
     const displayMatches = employees.filter(
@@ -419,6 +427,25 @@ export class GoTabClient {
     return uniqueEmployeeId(firstNameMatches);
   }
 
+  private async resolveAssignedStaffEmployeeId(names: readonly string[]) {
+    if (this.optionalEmployeeLookupFailed) return null;
+    const employees = await withStaffLookupDeadline(this.readEventFoodEmployees()).catch(() => {
+      this.optionalEmployeeLookupFailed = true;
+      return [];
+    });
+    for (const name of names) {
+      const key = normalizedPersonName(name);
+      if (!key) continue;
+      const employeeId = uniqueEmployeeId(employees.filter((employee) => {
+        const fullName = employee.fullName == null ? null : normalizedPersonName(employee.fullName);
+        return key === "lex" ? fullName === LEX_FULL_NAME
+          : key === fullName || key === normalizedPersonName(employee.displayName);
+      }));
+      if (employeeId) return employeeId;
+    }
+    return null;
+  }
+
   async createEventFoodTab(input: {
     externalId: string;
     ticketName: string;
@@ -427,6 +454,7 @@ export class GoTabClient {
     itemName: string;
     itemNotes: Record<string, unknown>;
     serverName?: string | null;
+    assignedStaffNames?: readonly string[];
     selectedPanSize?: "1/3" | "1/2" | null;
     sourceType?: "EVENT_HOST_ADDON" | "REFILL" | "VIP_ADDON" | "TRIPLESEAT_CONTRACT" | "CORRECTION" | "CANCELLATION";
     sourceRecordId?: string;
@@ -456,7 +484,9 @@ export class GoTabClient {
     }
     const employeeId = input.serverName?.trim()
       ? await this.resolveEventFoodEmployeeId(input.serverName)
-      : null;
+      : input.assignedStaffNames?.length
+        ? await this.resolveAssignedStaffEmployeeId(input.assignedStaffNames)
+        : null;
     if (input.serverName?.trim() && !employeeId) {
       throw new GoTabApiError(
         "response",

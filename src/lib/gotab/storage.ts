@@ -663,6 +663,16 @@ export class GoTabIntegrationStorage {
       (legacy && !legacy.startsWith(KITCHEN_ROLE_METADATA_PREFIX) ? legacy : null);
   }
 
+  async getKitchenEventDate(eventId: string) {
+    const response = await this.request("kitchen_event_snapshots", new URLSearchParams({
+      select: "event_date",
+      event_id: `eq.${eventId}`,
+      limit: "1",
+    }), { method: "GET", signal: AbortSignal.timeout(5000) });
+    const [row] = await response.json() as Array<{ event_date: string }>;
+    return row?.event_date ?? null;
+  }
+
   async listExceptions(limit = 100) {
     const response = await this.request(
       "event_food_exceptions",

@@ -11,6 +11,8 @@ import { readVipInitialFoodSnapshot, vipInitialFoodSnapshot, vipReleaseFingerpri
 import { generateKitchenChecklist } from "@/lib/kitchen/rules";
 import { zonedDateTimeToIso } from "@/lib/entertainment/time";
 import { isPreviewReviewOnly } from "@/lib/operations/preview-review";
+import { loadStaffingCards } from "@/lib/staffing/service";
+import { OPTIONAL_STAFF_LOOKUP_MS, withStaffLookupDeadline } from "./staff-lookup";
 
 export type GoTabWorkerSummary = {
   claimed: number;
@@ -52,6 +54,7 @@ export async function processGoTabDispatches(options?: {
     lastError: null,
   };
   let liveClient = options?.client ?? null;
+  let optionalStaffBudget = OPTIONAL_STAFF_LOOKUP_MS;
   const vipPrepClient = options?.vipPrepClient ?? new VipPrepClient();
 
   for (const dispatch of dispatches) {
@@ -275,6 +278,29 @@ export async function processGoTabDispatches(options?: {
       summary.lastError = lastError;
       continue;
     }
+    let assignedStaffNames: string[] = [];
+    if (!foodRunner && optionalStaffBudget > 0 && /^\d+$/.test(eventId)) {
+      const started = performance.now();
+      try {
+        const date = await withStaffLookupDeadline(storage.getKitchenEventDate(eventId), optionalStaffBudget);
+        const remaining = optionalStaffBudget - (performance.now() - started);
+        if (date && remaining > 0) {
+          // Use the same saved team as the home card. The exact date comes from
+          // the event, not the ticket's send/serve time. With no verified shift
+          // timing here, the card projection returns only manual assignments.
+          const cards = await withStaffLookupDeadline(
+            loadStaffingCards([{ eventId, date, startAt: null, endAt: null }], { allowPublicAssignments: true }),
+            remaining,
+          );
+          assignedStaffNames = cards[`${date}:${eventId}`]?.names ?? [];
+        }
+      } catch {
+        // Optional attribution must not stop food if staffing is unavailable.
+        optionalStaffBudget = 0;
+      } finally {
+        optionalStaffBudget -= performance.now() - started;
+      }
+    }
     try {
       liveClient ??= new GoTabClient(requireGoTabConfiguration(options?.env));
       const result = await liveClient.createEventFoodTab({
@@ -285,6 +311,7 @@ export async function processGoTabDispatches(options?: {
         itemName: product,
         itemNotes: payload,
         serverName: foodRunner,
+        ...(assignedStaffNames.length ? { assignedStaffNames } : {}),
         selectedPanSize,
         sourceType: sourceType as "EVENT_HOST_ADDON" | "REFILL" | "VIP_ADDON" | "TRIPLESEAT_CONTRACT" | "CORRECTION" | "CANCELLATION",
         sourceRecordId,
