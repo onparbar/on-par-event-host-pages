@@ -87,6 +87,22 @@ describe("floor-plan persistence", () => {
     await expect(storage.revisions(draft.id)).resolves.toHaveLength(2);
   });
 
+  it("lists upcoming dates with events without reading event or reservation details", async () => {
+    const storage = new SupabaseFloorPlanStorage({
+      env: { NODE_ENV: "test", SUPABASE_URL: "https://example.supabase.co", SUPABASE_SECRET_KEY: "sb_secret_test" },
+      fetchImpl: async (url, init) => {
+        const query = new URL(String(url)).searchParams;
+        expect(init?.method).toBe("GET");
+        expect(query.get("select")).toBe("event_date,event_host_floor_plan_events!inner()");
+        expect(query.get("event_date")).toBe("gte.2026-12-22");
+        expect(query.get("status")).toBe("neq.Archived");
+        expect(query.get("order")).toBe("event_date.asc");
+        return Response.json([{ event_date: "2027-01-01" }, { event_date: "2027-01-21" }]);
+      },
+    });
+    expect(await storage.upcomingDates("2026-12-22")).toEqual(["2027-01-01", "2027-01-21"]);
+  });
+
   it("allows only one of two stale clients to save and retains the winner's revision", async () => {
     const storage = new MemoryFloorPlanStorage();
     await storage.save(draft, "Created plan");

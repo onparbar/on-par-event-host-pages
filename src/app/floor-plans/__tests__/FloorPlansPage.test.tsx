@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/admin-state", () => ({ loadAdminState: vi.fn(async () => ({ archivedAssetKeys: [], overlaysByAsset: {}, itineraryEditsByEvent: { "1": { private: "ADMIN_ONLY other Admin state" } } })) }));
-vi.mock("@/lib/floor-plans/storage", () => ({ getFloorPlanStorage: () => ({}) }));
+const storage = vi.hoisted(() => ({ upcomingDates: vi.fn(async (_today: string): Promise<string[]> => []) }));
+vi.mock("@/lib/floor-plans/storage", () => ({ getFloorPlanStorage: () => storage }));
 vi.mock("@/lib/floor-plans/service", () => ({
   ensureConfirmedContractFloorPlanWindow: vi.fn(async () => null),
   loadLiveFloorPlanPublicationWindow: vi.fn(async () => []),
@@ -14,15 +15,31 @@ import type { FloorPlanDayPayload, FloorPlanDocument } from "@/lib/floor-plans/t
 import type { EntertainmentReservation } from "@/lib/entertainment/types";
 import type { AdminState } from "@/lib/admin-types";
 
-afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
 describe("floor-plan page read safety", () => {
   it.each(["preview", "production"])("%s reads the exact date without generating or saving plans", async (environment) => {
     vi.stubEnv("VERCEL_ENV", environment);
     vi.stubEnv("EVENT_HOST_REVIEW_ONLY", "true");
     await FloorPlansPage({ searchParams: Promise.resolve({ date: "2026-11-14" }) });
-    expect(loadLiveFloorPlanPublicationWindow).toHaveBeenCalledWith(expect.any(String), {}, "2026-11-14", undefined, "2026-12");
+    expect(loadLiveFloorPlanPublicationWindow).toHaveBeenCalledWith(expect.any(String), storage, "2026-11-14", undefined, expect.any(String));
     expect(ensureConfirmedContractFloorPlanWindow).not.toHaveBeenCalled();
+  });
+  it("includes January dates beyond the 15-day window without loading every map", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-22T13:00:00-05:00") });
+    const dates = ["01", "05", "07", "08", "09", "13", "16", "21"].map(day => "2027-01-" + day);
+    storage.upcomingDates.mockResolvedValueOnce(dates);
+    const result = await FloorPlansPage({ searchParams: Promise.resolve({}) });
+    expect(storage.upcomingDates).toHaveBeenCalledWith(result.props.today);
+    expect(result.props.savedDates).toEqual(dates);
+    expect(loadLiveFloorPlanPublicationWindow).toHaveBeenCalledTimes(1);
+  });
+  it("moves the staff month forward at Eastern midnight and keeps exact links when the index fails", async () => {
+    vi.useFakeTimers({ now: new Date("2027-01-01T05:00:00Z") });
+    storage.upcomingDates.mockRejectedValueOnce(new Error("Unavailable"));
+    const result = await FloorPlansPage({ searchParams: Promise.resolve({ date: "2027-02-09" }) });
+    expect(result.props.savedDates).toBeNull();
+    expect(loadLiveFloorPlanPublicationWindow).toHaveBeenCalledWith("2027-01-01", storage, "2027-02-09", undefined, "2027-01");
   });
 });
 
@@ -56,6 +73,7 @@ it("serializes only assignments and an incomplete indicator to the staff browser
 });
 
 it("projects only sanitized date-wide highlights within displayed dates, including an explicitly requested note-only date", async () => {
+  vi.useFakeTimers({ now: new Date("2026-12-22T13:00:00-05:00") });
   const note = { id: "trivia", kind: "highlight", x: 10, y: 20, width: 30, height: 15, fill: "#297025", opacity: 0.5, text: "Public Trivia", textColor: "#FFFFFF", fontSize: 18 };
   vi.mocked(loadAdminState).mockResolvedValueOnce({ archivedAssetKeys: [], archivedEventIds: [], overlaysByAsset: {
     "floor-plan-day:2026-12-03": [note],

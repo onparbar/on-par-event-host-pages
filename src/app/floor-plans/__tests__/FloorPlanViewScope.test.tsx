@@ -49,6 +49,41 @@ function decemberPublication(status: FloorPlanDayPayload["plan"]["status"] = "Dr
 describe("main floor-plan view versus selected checklist workspace", () => {
   beforeEach(() => { context.requestedEventId = null; context.preferredEventId = "source-one"; context.requestedDate = payload.date; localState.enabled = false; localState.eventId = null; vi.clearAllMocks(); });
 
+  it("offers all upcoming saved dates exactly once without including past dates or unrelated maps", () => {
+    const dates = ["01", "05", "07", "08", "09", "13", "16", "21"].map(day => "2027-01-" + day);
+    context.requestedDate = "2027-01-05";
+    const html = renderToStaticMarkup(createElement(FloorPlansClient, {
+      ...props, staffView: true, today: "2026-12-22", publications: [],
+      savedDates: ["2026-12-17", ...dates],
+    }));
+    expect([...html.matchAll(/<option value="([^"]+)"/g)].map(m => m[1])).toEqual(dates);
+    expect(html).toContain("No published map for Tuesday, January 5, 2027");
+    expect(html).not.toContain("First party");
+  });
+
+  it("opens the selected Monday–Sunday week across New Year, with unbooked days selectable", () => {
+    context.requestedDate = "2027-01-01";
+    const html = renderToStaticMarkup(createElement(FloorPlansClient, {
+      ...props, staffView: true, today: "2026-12-22", publications: [],
+      savedDates: ["2027-01-01", "2027-01-05"],
+    }));
+    const calendar = html.split('aria-label="Floor plan calendar"')[1].split("</nav>")[0];
+    expect(calendar).toContain('aria-controls="days-2026-12-28" aria-expanded="true"');
+    expect(calendar).toContain('aria-controls="days-2027-01-04" aria-expanded="false"');
+    expect(calendar.match(/aria-pressed=/g)).toHaveLength(7);
+    expect(calendar).toContain('aria-label="Monday, December 28, 2026" aria-pressed="false"');
+    expect(calendar).toContain('aria-label="Friday, January 1, 2027 · Plan" aria-pressed="true"');
+    expect(calendar).toContain('aria-label="Sunday, January 3, 2027" aria-pressed="false"');
+  });
+
+  it("keeps a date lookup available if the saved date list cannot load", () => {
+    const html = renderToStaticMarkup(createElement(FloorPlansClient, { ...props, staffView: true, savedDates: null }));
+    expect(html).toContain("Some upcoming dates could not load.");
+    expect(html).toContain('name="date"');
+    expect(html).toContain("Open date");
+    expect(html).toContain('aria-label="Venue map"');
+  });
+
   it("starts with all parties even when the browser remembers a selected checklist event", () => {
     const html = renderToStaticMarkup(createElement(FloorPlansClient, props));
     expect(html).toContain("Upcoming floor plans");

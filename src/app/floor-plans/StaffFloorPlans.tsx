@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, useTransition, type CSSProperties } from "react";
+import { useRouter } from "next/navigation";
 import {
   Archive, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleAlert, CircleCheck, Clock3, Expand, Info, MapPin, Minus, Plus, Printer,
@@ -21,6 +22,7 @@ import { findOperationalFloorPlanEvent, operationalFloorPlanEventId } from "@/li
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
 import { STAFF_OVERVIEW } from "@/lib/operations/staff-workspace";
 import type { FloorPlanPublication, FloorPlanUpcomingEntry } from "./FloorPlansClient";
+import FloorPlanCalendar from "./FloorPlanCalendar";
 import FloorPlanDayHighlights, { FloorPlanDayHighlightNotice } from "./FloorPlanDayHighlights";
 import { StaffVenueMap } from "./StaffVenueMap";
 import styles from "./StaffFloorPlans.module.css";
@@ -28,6 +30,7 @@ import styles from "./StaffFloorPlans.module.css";
 export type FloorStaff = Record<string, { names: string[]; status: string }>;
 type Props = {
   today: string;
+  savedDates: string[] | null;
   requestedDate: string | null;
   upcoming: FloorPlanUpcomingEntry[];
   archived: FloorPlanUpcomingEntry[];
@@ -231,13 +234,22 @@ export function StaffPlanDay({ payload, highlights, staffing, today, children }:
   </>;
 }
 
-export default function StaffFloorPlans({ today, requestedDate, upcoming, archived, pending, overlays, highlights, staffing }: Props) {
+export default function StaffFloorPlans({ today, savedDates, requestedDate, upcoming, archived, pending, overlays, highlights, staffing }: Props) {
+  const router = useRouter();
+  const [loading, startTransition] = useTransition();
   const requested = requestedDate && isValidEntertainmentDate(requestedDate) ? requestedDate : null;
   const [archiveTab, setArchiveTab] = useState(false);
   const past = requested ? requested < today ||
     archived.some(e => e.date === requested) && !upcoming.some(e => e.date === requested) : archiveTab;
   const entries = past ? archived : upcoming;
+  const all = [...upcoming, ...archived];
+  const plans = new Set(savedDates ?? []);
+  for (const { plan } of pending) plans.delete(plan.eventDate);
+  for (const entry of all) if (entry.kind !== "notes") plans.add(entry.date);
+  const noteDates = new Set(all.filter(e => e.kind === "notes").map(e => e.date));
+  const future = past ? [] : (savedDates ?? []).filter(d => d >= today);
   const dates = [...new Set([
+    ...future,
     ...entries.map(e => e.date),
     ...pending.filter(p => (p.plan.eventDate < today) === past).map(p => p.plan.eventDate),
     ...(requested ? [requested] : []),
@@ -248,9 +260,19 @@ export default function StaffFloorPlans({ today, requestedDate, upcoming, archiv
   const saved = items.find(e => e.kind === "saved")?.publication.payload;
   const notes = date ? highlights[date] ?? [] : [];
   const [imageZoom, setImageZoom] = useState(100);
+  // A saved date outside the loaded window needs a server read, not just a URL change.
+  const firstUnloaded = !requested && date && future.includes(date) && !saved ? date : null;
+  useEffect(() => {
+    if (firstUnloaded) router.replace("/floor-plans?date=" + firstUnloaded, { scroll: false });
+  }, [firstUnloaded, router]);
   function go(next: string | null, archive = false) {
     setArchiveTab(archive); setImageZoom(100);
-    window.history.replaceState(null, "", next ? "/floor-plans?date=" + next : "/floor-plans");
+    const href = next ? "/floor-plans?date=" + next : "/floor-plans";
+    if (next && !all.some(e => e.kind === "saved" && e.date === next)) {
+      startTransition(() => router.replace(href, { scroll: false }));
+    } else {
+      window.history.replaceState(null, "", href);
+    }
   }
   const picker = date && <div className={styles.walk}>
     <button type="button" disabled={index <= 0} aria-label="Previous floor plan" onClick={() => go(dates[index - 1])}><ChevronLeft /></button>
@@ -266,32 +288,43 @@ export default function StaffFloorPlans({ today, requestedDate, upcoming, archiv
       <button aria-pressed={!past} type="button" onClick={() => go(null)}><CalendarDays />Upcoming</button>
       <button aria-pressed={past} type="button" onClick={() => go(null, true)}><Archive />Archive</button>
     </div>}>
-    {past && <form className={styles.archive} action="/floor-plans" method="get">
-      <label>Archived date <input type="date" name="date" key={date} max={addCalendarDays(today, -1)}
-        defaultValue={date && date < today ? date : addCalendarDays(today, -1)} required /></label>
-      <button type="submit">Open date</button>
-    </form>}
-    {saved && saved.date === date && saved.plan.eventDate === date ?
-      <StaffPlanDay key={date} payload={saved} highlights={notes} staffing={staffing} today={today}>{picker}</StaffPlanDay> :
-      <>
-        <div className={styles.datebar}>{picker}
-          {items.length > 0 && <Controls zoom={imageZoom} setZoom={setImageZoom} reset={() => setImageZoom(100)} />}
-        </div>
-        {!date ? <p>No {past ? "archived" : "upcoming"} floor plans loaded.</p> :
-          !items.length ? <p role="status">No published map for {formatFullDate(date)}. Confirm assignments with a manager.</p> :
-          items.map(item => {
-            const asset = item.kind === "static" ? item.asset : null;
-            const dayNotes = asset?.specialPage ? [] : notes;
-            return <section key={item.key} className={styles.image}>
-              <strong>{asset ? asset.label + " · Image only" : "Date-wide notes only · No seating assignments shown"}</strong>
-              {dayNotes.length > 0 && <FloorPlanDayHighlightNotice />}
-              <div><div className="asset-image-stage" style={{ width: imageZoom + "%" }}>
-                <AssetImageWithOverlays image={asset?.image ?? "/floor-plans/blank-floor-map.png"}
-                  alt={asset?.label ?? formatFullDate(date)} overlays={asset ? overlays[asset.image] : []} />
-                <FloorPlanDayHighlights highlights={dayNotes} />
-              </div></div>
-            </section>;
-          })}
-      </>}
+    <div className={styles.calendarLayout}>
+      <FloorPlanCalendar today={today} date={date} plans={plans} notes={noteDates} onChoose={go} />
+      <div className={styles.planColumn} aria-busy={loading || !!firstUnloaded}>
+        {past && <form className={styles.archive} action="/floor-plans" method="get">
+          <label>Archived date <input type="date" name="date" key={date} max={addCalendarDays(today, -1)}
+            defaultValue={date && date < today ? date : addCalendarDays(today, -1)} required /></label>
+          <button type="submit">Open date</button>
+        </form>}
+        {!past && savedDates === null && <form className={styles.archive} action="/floor-plans" method="get">
+          <span role="status">Some upcoming dates could not load.</span>
+          <label>Event date <input type="date" name="date" min={today} required /></label>
+          <button type="submit">Open date</button>
+        </form>}
+        {loading || firstUnloaded ? <p role="status">Loading floor plan…</p> :
+        saved && saved.date === date && saved.plan.eventDate === date ?
+          <StaffPlanDay key={date} payload={saved} highlights={notes} staffing={staffing} today={today}>{picker}</StaffPlanDay> :
+          <>
+            <div className={styles.datebar}>{picker}
+              {items.length > 0 && <Controls zoom={imageZoom} setZoom={setImageZoom} reset={() => setImageZoom(100)} />}
+            </div>
+            {!date ? <p>No {past ? "archived" : "upcoming"} floor plans loaded.</p> :
+              !items.length ? <p role="status">No published map for {formatFullDate(date)}. Confirm assignments with a manager.</p> :
+              items.map(item => {
+                const asset = item.kind === "static" ? item.asset : null;
+                const dayNotes = asset?.specialPage ? [] : notes;
+                return <section key={item.key} className={styles.image}>
+                  <strong>{asset ? asset.label + " · Image only" : "Date-wide notes only · No seating assignments shown"}</strong>
+                  {dayNotes.length > 0 && <FloorPlanDayHighlightNotice />}
+                  <div><div className="asset-image-stage" style={{ width: imageZoom + "%" }}>
+                    <AssetImageWithOverlays image={asset?.image ?? "/floor-plans/blank-floor-map.png"}
+                      alt={asset?.label ?? formatFullDate(date)} overlays={asset ? overlays[asset.image] : []} />
+                    <FloorPlanDayHighlights highlights={dayNotes} />
+                  </div></div>
+                </section>;
+              })}
+          </>}
+      </div>
+    </div>
   </PortalShell>;
 }

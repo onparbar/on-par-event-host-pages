@@ -606,6 +606,7 @@ export function AwaitingApprovalSection({
 
 export default function FloorPlansClient({
   staffView,
+  savedDates = [],
   staffing = {},
   initialState,
   plans,
@@ -617,6 +618,7 @@ export default function FloorPlansClient({
 }: {
   initialState: Pick<AdminState, "archivedAssetKeys" | "overlaysByAsset">;
   staffView?: boolean;
+  savedDates?: string[] | null;
   staffing?: FloorStaff;
   plans: DateAsset[];
   publications: FloorPlanPublication[];
@@ -843,6 +845,7 @@ export default function FloorPlansClient({
   if (staffView && !focusedWorkspace) {
     return <StaffFloorPlans
       today={today}
+      savedDates={savedDates}
       requestedDate={eventContext.requestedDate}
       upcoming={allUpcoming}
       archived={archived}

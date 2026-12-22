@@ -23,14 +23,16 @@ export const dynamic = "force-dynamic";
 
 export default async function FloorPlansPage({ searchParams }: { searchParams: Promise<{ date?: string | string[]; view?: string }> }) {
   const today = todayInEntertainmentTimeZone();
-  const planningMonth = "2026-12";
   const params = await searchParams;
   const manage = params.view === "manage" && hasAdminSession(await cookies());
+  // The management bulk action is December-only. Staff navigation is independent of it.
+  const planningMonth = manage ? "2026-12" : today.slice(0, 7);
   const requestedDate = typeof params.date === "string" ? params.date : null;
   const storage = getFloorPlanStorage();
-  const [adminState, publications] = await Promise.all([
+  const [adminState, publications, savedDates] = await Promise.all([
     loadAdminState(),
     loadLiveFloorPlanPublicationWindow(today, storage, requestedDate, undefined, planningMonth),
+    manage ? [] : storage.upcomingDates?.(today).catch(() => null) ?? [],
   ]);
   const visibleDates = new Set([
     ...floorPlanPublicationDates(today, requestedDate, planningMonth),
@@ -43,6 +45,7 @@ export default async function FloorPlansPage({ searchParams }: { searchParams: P
   return (
     <FloorPlansClient
       staffView={!manage}
+      savedDates={savedDates}
       staffing={manage ? {} : await loadFloorStaff(publications.filter(({ payload }) => payload), today)}
       initialState={{
         archivedAssetKeys: adminState.archivedAssetKeys,

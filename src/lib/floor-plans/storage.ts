@@ -17,6 +17,7 @@ type StorageOptions = {
 export interface FloorPlanStorage {
   readonly persistence: "database" | "memory";
   get(date: string): Promise<FloorPlanDocument | null>;
+  upcomingDates?(today: string): Promise<string[]>;
   save(
     plan: FloorPlanDocument,
     description: string,
@@ -107,6 +108,18 @@ export class SupabaseFloorPlanStorage implements FloorPlanStorage {
     return this.request<T>(`rpc/${name}`, { method: "POST", body: JSON.stringify(body) });
   }
 
+  async upcomingDates(today: string) {
+    // The empty inner join excludes cleared days without returning any event details.
+    const query = new URLSearchParams({
+      select: "event_date,event_host_floor_plan_events!inner()",
+      event_date: `gte.${today}`,
+      status: "neq.Archived",
+      order: "event_date.asc",
+    });
+    const rows = await this.request<{ event_date: string }[]>(`event_host_floor_plans?${query}`, { method: "GET" });
+    return rows.map(row => row.event_date);
+  }
+
   async get(date: string) {
     const plan = await this.rpc<FloorPlanDocument | null>("event_host_floor_plan_document", {
       p_event_date: date,
@@ -159,6 +172,12 @@ export class MemoryFloorPlanStorage implements FloorPlanStorage {
 
   async get(date: string) {
     return clone(this.plans.get(date) ?? null);
+  }
+
+  async upcomingDates(today: string) {
+    return [...this.plans.values()]
+      .filter(plan => plan.eventDate >= today && plan.status !== "Archived" && plan.events.length)
+      .map(plan => plan.eventDate).sort();
   }
 
   async save(requested: FloorPlanDocument, description: string) {
