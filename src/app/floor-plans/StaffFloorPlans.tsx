@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   Archive, ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleAlert, CircleCheck, Clock3, Expand, Info, MapPin, Minus, Plus, Printer,
-  Shrink, Ticket, Users,
+  Pencil, RefreshCw, Shrink, Ticket, Users,
 } from "lucide-react";
 import { PortalShell } from "@/app/_components/PortalShell";
 import AssetImageWithOverlays from "@/app/_components/AssetImageWithOverlays";
@@ -21,7 +21,7 @@ import { operationalEventRequestHref } from "@/lib/operations/event-context";
 import { findOperationalFloorPlanEvent, operationalFloorPlanEventId } from "@/lib/operations/floor-plan-context";
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
 import { STAFF_OVERVIEW } from "@/lib/operations/staff-workspace";
-import type { FloorPlanPublication, FloorPlanUpcomingEntry } from "./FloorPlansClient";
+import type { FloorPlanLiveState, FloorPlanPublication, FloorPlanUpcomingEntry } from "./FloorPlansClient";
 import FloorPlanCalendar from "./FloorPlanCalendar";
 import FloorPlanDayHighlights, { FloorPlanDayHighlightNotice } from "./FloorPlanDayHighlights";
 import { StaffVenueMap } from "./StaffVenueMap";
@@ -30,6 +30,8 @@ import styles from "./StaffFloorPlans.module.css";
 export type FloorStaff = Record<string, { names: string[]; status: string }>;
 type Props = {
   today: string;
+  liveByDate: Record<string, FloorPlanLiveState>;
+  onSync: (date: string, version: number) => void;
   savedDates: string[] | null;
   requestedDate: string | null;
   upcoming: FloorPlanUpcomingEntry[];
@@ -146,11 +148,12 @@ function Controls({ zoom, setZoom, expanded, setExpanded, reset }: {
   </div>;
 }
 
-export function StaffPlanDay({ payload, highlights, staffing, today, children }: {
+export function StaffPlanDay({ payload, highlights, staffing, today, actions, children }: {
   payload: StaffFloorPlanPayload;
   highlights: readonly AdminAssetOverlay[];
   staffing: FloorStaff;
   today: string;
+  actions?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
@@ -209,6 +212,7 @@ export function StaffPlanDay({ payload, highlights, staffing, today, children }:
             </select>
           </label>
         </div>
+        {actions}
         <Controls {...{ zoom, setZoom, expanded, setExpanded, reset }} />
       </div>
       <aside className={styles.events} aria-label="Event assignments">
@@ -234,7 +238,7 @@ export function StaffPlanDay({ payload, highlights, staffing, today, children }:
   </>;
 }
 
-export default function StaffFloorPlans({ today, savedDates, requestedDate, upcoming, archived, pending, overlays, highlights, staffing }: Props) {
+export default function StaffFloorPlans({ today, liveByDate, onSync, savedDates, requestedDate, upcoming, archived, pending, overlays, highlights, staffing }: Props) {
   const router = useRouter();
   const [loading, startTransition] = useTransition();
   const requested = requestedDate && isValidEntertainmentDate(requestedDate) ? requestedDate : null;
@@ -258,6 +262,16 @@ export default function StaffFloorPlans({ today, savedDates, requestedDate, upco
   const index = date ? dates.indexOf(date) : -1;
   const items = entries.filter(e => e.date === date);
   const saved = items.find(e => e.kind === "saved")?.publication.payload;
+  const version = saved?.plan.version ?? pending.find(p => p.plan.eventDate === date)?.plan.version ?? 0;
+  const sync = date ? liveByDate[date] : undefined;
+  const syncing = sync?.status === "syncing";
+  const actions = date && !past && <div className={styles.dayActions}>
+    <button type="button" disabled={syncing} onClick={() => onSync(date, version)}
+      title="Refresh Tripleseat and On Par Bookings for this date">
+      <RefreshCw />{syncing ? "Syncing…" : "Sync Tripleseat"}
+    </button>
+    <a href={`/admin/floor-plans?date=${encodeURIComponent(date)}`}><Pencil />Edit in Admin</a>
+  </div>;
   const notes = date ? highlights[date] ?? [] : [];
   const [imageZoom, setImageZoom] = useState(100);
   // A saved date outside the loaded window needs a server read, not just a URL change.
@@ -291,6 +305,9 @@ export default function StaffFloorPlans({ today, savedDates, requestedDate, upco
     <div className={styles.calendarLayout}>
       <FloorPlanCalendar today={today} date={date} plans={plans} notes={noteDates} onChoose={go} />
       <div className={styles.planColumn} aria-busy={loading || !!firstUnloaded}>
+        {!past && !loading && sync?.message && <p role="status" className={sync.status === "error" ? styles.danger : styles.ok}>
+          {sync.message}
+        </p>}
         {past && <form className={styles.archive} action="/floor-plans" method="get">
           <label>Archived date <input type="date" name="date" key={date} max={addCalendarDays(today, -1)}
             defaultValue={date && date < today ? date : addCalendarDays(today, -1)} required /></label>
@@ -303,9 +320,9 @@ export default function StaffFloorPlans({ today, savedDates, requestedDate, upco
         </form>}
         {loading || firstUnloaded ? <p role="status">Loading floor plan…</p> :
         saved && saved.date === date && saved.plan.eventDate === date ?
-          <StaffPlanDay key={date} payload={saved} highlights={notes} staffing={staffing} today={today}>{picker}</StaffPlanDay> :
+          <StaffPlanDay key={date} payload={saved} highlights={notes} staffing={staffing} today={today} actions={actions}>{picker}</StaffPlanDay> :
           <>
-            <div className={styles.datebar}>{picker}
+            <div className={styles.datebar}>{picker}{actions}
               {items.length > 0 && <Controls zoom={imageZoom} setZoom={setImageZoom} reset={() => setImageZoom(100)} />}
             </div>
             {!date ? <p>No {past ? "archived" : "upcoming"} floor plans loaded.</p> :

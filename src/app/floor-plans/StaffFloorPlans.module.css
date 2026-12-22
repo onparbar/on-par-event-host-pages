@@ -11,7 +11,7 @@
 .tabs, .filters div, .archive label, .meta span, .ok, .warning, .danger, .details a {
   display: flex; gap: 8px; align-items: center;
 }
-.tabs button, .page :is(.archive,.controls,.walk,.filters,.count,.caption,.list) button {
+.tabs button, .page :is(.archive,.controls,.walk,.filters,.count,.caption,.list) button, .page .dayActions :is(button,a) {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 7px 10px; min-height: 36px; background: none; border: 1px solid transparent;
   color: inherit; cursor: pointer; border-radius: 8px; font-family: inherit; line-height: 1.3;
@@ -40,7 +40,13 @@
   box-shadow: 0 3px 12px #18332f08;
 }
 .work { display: grid; grid-template-columns: clamp(260px,27%,350px) minmax(0,1fr); }
-.toolbar { grid-column: 1/-1; padding: 10px 12px; border-bottom: 1px solid var(--edge); }
+.toolbar { grid-column: 1/-1; padding: 10px 12px; border-bottom: 1px solid var(--edge); justify-content: flex-start; }
+.toolbar .controls { margin-left: auto; }
+.dayActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.page .dayActions button { background: #297025; color: white; }
+.page .dayActions button:hover:enabled { background: #18332f; }
+.page .dayActions a { border-color: var(--edge); text-decoration: none; }
+.page .dayActions a:hover { background: #e3ede6; }
 .page .controls, .page .filters div { gap: 1px; }
 .filters div { padding: 3px; background: var(--wash); border-radius: 9px; }
 .filters .picker { padding: 6px 10px; font-size: 13px; font-weight: 600; }
@@ -150,6 +156,8 @@
   .page .datebar { justify-content: center; }
   .page .walk { width: 100%; justify-content: space-between; }
   .page .toolbar { padding: 7px 8px; gap: 5px; }
+  .dayActions { width: 100%; gap: 5px; }
+  .page .dayActions :is(button,a) { flex: 1 1 auto; padding-inline: 6px; }
   .page .controls, .page .filters { justify-content: space-between; flex: 1 1 auto; }
   .page .filters button { padding: 6px; }
   .filters .picker { padding-inline: 5px; font-size: 12px; gap: 4px; }
@@ -165,10 +173,10 @@
 }
 @media (pointer: coarse) {
   .calendar button { min-height: 44px; }
-  .page :is(.toolbar,.walk) button, .page .picker, .tabs button { min-height: 44px; min-width: 44px; }
+  .page :is(.toolbar,.walk) button, .page .dayActions a, .page .picker, .tabs button { min-height: 44px; min-width: 44px; }
 }
 @media print {
-  .calendar { display: none; }
+  .calendar, .dayActions, .planColumn > p:is(.danger,.ok) { display: none; }
   .page .toolbar, .tabs, .page .archive, .page .walk button, .page .caption button, .picker :is(select,svg), .details a, .note { display: none; }
   .page { padding: 0; color: black; }
   .work { overflow: visible; grid-template-columns: 26% 74%; box-shadow: none; }

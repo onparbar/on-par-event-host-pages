@@ -49,6 +49,17 @@ function decemberPublication(status: FloorPlanDayPayload["plan"]["status"] = "Dr
 describe("main floor-plan view versus selected checklist workspace", () => {
   beforeEach(() => { context.requestedEventId = null; context.preferredEventId = "source-one"; context.requestedDate = payload.date; localState.enabled = false; localState.eventId = null; vi.clearAllMocks(); });
 
+  it("puts one set of day actions beside Pick time for the displayed map only", () => {
+    const html = renderToStaticMarkup(createElement(FloorPlansClient, { ...props, staffView: true }));
+    const toolbar = html.split('aria-label="Reservation time"')[1].split('aria-label="Map controls"')[0];
+    expect(toolbar).toMatch(/Pick time.*Sync Tripleseat.*Edit in Admin/);
+    expect(toolbar).toContain('href="/admin/floor-plans?date=2026-10-23"');
+    expect(html.match(/Sync Tripleseat/g)).toHaveLength(1);
+    const archive = renderToStaticMarkup(createElement(FloorPlansClient, { ...props, staffView: true, today: "2026-10-24" }));
+    expect(archive).toContain("Pick time");
+    expect(archive).not.toMatch(/Sync Tripleseat|Edit in Admin/);
+  });
+
   it("offers all upcoming saved dates exactly once without including past dates or unrelated maps", () => {
     const dates = ["01", "05", "07", "08", "09", "13", "16", "21"].map(day => "2027-01-" + day);
     context.requestedDate = "2027-01-05";
@@ -58,6 +69,8 @@ describe("main floor-plan view versus selected checklist workspace", () => {
     }));
     expect([...html.matchAll(/<option value="([^"]+)"/g)].map(m => m[1])).toEqual(dates);
     expect(html).toContain("No published map for Tuesday, January 5, 2027");
+    expect(html).toContain("Sync Tripleseat");
+    expect(html).toContain('href="/admin/floor-plans?date=2027-01-05"');
     expect(html).not.toContain("First party");
   });
 

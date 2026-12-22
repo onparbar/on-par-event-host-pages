@@ -26,6 +26,7 @@ import { STAFF_FLOOR_PLAN_INCOMPLETE, STAFF_FLOOR_PLAN_REFRESH_ERROR, type Staff
 import FloorPlanDayHighlights, { FloorPlanDayHighlightNotice } from "./FloorPlanDayHighlights";
 import { addCalendarDays, formatFullDate, todayInEntertainmentTimeZone } from "@/lib/entertainment/time";
 import { floorPlanArchiveRefreshDelay } from "@/lib/floor-plans/lifecycle";
+import { StaleSaveError } from "@/lib/stale-save";
 
 const FLOOR_PLAN_ZOOM_MIN = 50;
 const FLOOR_PLAN_ZOOM_MAX = 200;
@@ -36,7 +37,7 @@ export type FloorPlanDisplayAsset = DateAsset & {
   specialPage: boolean;
 };
 
-type FloorPlanLiveState = {
+export type FloorPlanLiveState = {
   payload: StaffFloorPlanPayload | null;
   status: "idle" | "syncing" | "success" | "partial" | "error";
   message: string;
@@ -147,12 +148,19 @@ export function buildUpcomingFloorPlanEntries(
 export async function syncFloorPlanFromTripleseat(
   date: string,
   fetchImpl: typeof fetch = fetch,
+  staffDayVersion?: number,
 ) {
   const response = await fetchImpl("/api/floor-plans", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ date, action: "refresh" }),
+    body: JSON.stringify({
+      date, action: "refresh",
+      ...(staffDayVersion !== undefined ? { scope: "staff-day", expectedVersion: staffDayVersion } : {}),
+    }),
   });
+  if (staffDayVersion !== undefined && response.status === 409) {
+    throw new StaleSaveError("This floor plan changed. Reload the page before syncing again.");
+  }
   const result = (await response.json().catch(() => null)) as
     | StaffFloorPlanPayload
     | null;
@@ -730,7 +738,7 @@ export default function FloorPlansClient({
     return () => { channel.close(); entertainment.close(); };
   }, [router]);
 
-  async function handleLiveSync(date: string) {
+  async function handleLiveSync(date: string, staffDayVersion?: number) {
     setLiveByDate((current) => ({
       ...current,
       [date]: {
@@ -740,13 +748,14 @@ export default function FloorPlansClient({
       },
     }));
     try {
-      const payload = await syncFloorPlanFromTripleseat(date);
+      const payload = await syncFloorPlanFromTripleseat(date, fetch, staffDayVersion);
+      if (staffDayVersion !== undefined) router.refresh();
       setLiveByDate((current) => ({
         ...current,
         [date]: {
           payload,
           status: "success",
-          message: payload.incomplete ? "" : "Floor plan refreshed.",
+          message: staffDayVersion !== undefined ? "Tripleseat synced." : payload.incomplete ? "" : "Floor plan refreshed.",
         },
       }));
     } catch (error) {
@@ -755,7 +764,7 @@ export default function FloorPlansClient({
         [date]: {
           payload: current[date]?.payload ?? null,
           status: "error",
-          message: STAFF_FLOOR_PLAN_REFRESH_ERROR,
+          message: error instanceof StaleSaveError ? error.message : STAFF_FLOOR_PLAN_REFRESH_ERROR,
         },
       }));
     }
@@ -845,6 +854,8 @@ export default function FloorPlansClient({
   if (staffView && !focusedWorkspace) {
     return <StaffFloorPlans
       today={today}
+      liveByDate={liveByDate}
+      onSync={handleLiveSync}
       savedDates={savedDates}
       requestedDate={eventContext.requestedDate}
       upcoming={allUpcoming}

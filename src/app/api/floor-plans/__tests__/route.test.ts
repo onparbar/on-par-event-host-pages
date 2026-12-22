@@ -86,6 +86,17 @@ describe("floor-plan live-sync route", () => {
     expect(refreshFloorPlanSources).toHaveBeenCalledWith("2026-08-06", undefined, undefined);
   });
 
+  it.each([true, false])("keeps toolbar sync scoped to the viewed version and staff-safe (admin: %s)", async (admin) => {
+    hasAdminSession.mockReturnValue(admin);
+    const response = await POST(new Request("https://example.test/api/floor-plans", {
+      method: "POST", headers: { origin: "https://example.test", "content-type": "application/json" },
+      body: JSON.stringify({ action: "refresh", date: "2026-08-06", scope: "staff-day", expectedVersion: 4 }),
+    }));
+    expect(refreshFloorPlanSources).toHaveBeenCalledWith("2026-08-06", undefined, 4, { recordRollingSync: false });
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain("ADMIN_ONLY");
+  });
+
   it("returns raw review details only with the existing Admin session", async () => {
     hasAdminSession.mockReturnValue(true);
     const response = await POST(new Request("https://example.test/api/floor-plans", {

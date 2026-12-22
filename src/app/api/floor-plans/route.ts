@@ -67,15 +67,18 @@ export async function POST(request: Request) {
   }
   const date = typeof body.date === "string" ? body.date : "";
   const action = typeof body.action === "string" ? body.action : "";
-  const admin = hasAdminSession(await cookies());
+  const staffDay = action === "refresh" && body.scope === "staff-day";
+  const admin = !staffDay && hasAdminSession(await cookies());
   if (action !== "refresh" && !admin) {
     return unauthorized();
   }
   try {
     const expectedVersion = typeof body.expectedVersion === "number" && Number.isInteger(body.expectedVersion) && body.expectedVersion >= 0 ? body.expectedVersion : undefined;
-    if (["generate", "validate", "approve", "refresh-event"].includes(action) && expectedVersion === undefined) throw new Error("Load the reviewed floor-plan version before changing or approving it.");
+    if ((staffDay || ["generate", "validate", "approve", "refresh-event"].includes(action)) && expectedVersion === undefined) throw new Error("Load the reviewed floor-plan version before changing or approving it.");
     if (action === "refresh") {
-      const payload = await refreshFloorPlanSources(date, undefined, expectedVersion);
+      const payload = staffDay
+        ? await refreshFloorPlanSources(date, undefined, expectedVersion, { recordRollingSync: false })
+        : await refreshFloorPlanSources(date, undefined, expectedVersion);
       return NextResponse.json(admin ? payload : staffFloorPlanPayload(payload), { headers: { "Cache-Control": "private, no-store" } });
     }
     if (action === "refresh-event") {

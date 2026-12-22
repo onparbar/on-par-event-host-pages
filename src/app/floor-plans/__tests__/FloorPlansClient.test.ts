@@ -117,7 +117,7 @@ describe("staff day view", () => {
     }));
   }
 
-  it("links numbered map areas to today's event without management controls", () => {
+  it("links numbered map areas to today's event and shows the current time filters", () => {
     const html = renderDay(interactivePlan, interactivePlan.eventDate);
     expect(html).toContain('aria-label="Venue map"');
     expect(html).toContain('aria-label="VIP 1 assigned to Redacted August 5 Event"');
@@ -126,7 +126,6 @@ describe("staff day view", () => {
     expect(html).toContain("Finalized");
     expect(html).toContain(">Now</button>");
     expect(html).toContain(">Later</button>");
-    expect(html).not.toMatch(/Sync On Par|Edit in Admin/);
   });
 
   it("warns about drafts and hides live time controls on other days", () => {
@@ -396,6 +395,21 @@ describe("floor-plan dashboard organization", () => {
     expect(result.plan.lastTripleseatSyncAt).toBe(
       "2026-08-04T16:00:00.000Z",
     );
+  });
+
+  it("syncs just the displayed day against the version staff are viewing", async () => {
+    const fetchImpl = vi.fn(async () => Response.json(staffFloorPlanPayload(interactivePayload)));
+    await syncFloorPlanFromTripleseat(interactivePlan.eventDate, fetchImpl, interactivePlan.version);
+    expect(fetchImpl).toHaveBeenCalledWith("/api/floor-plans", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ date: interactivePlan.eventDate, action: "refresh", scope: "staff-day", expectedVersion: 4 }),
+    }));
+  });
+
+  it("asks staff to reload instead of retrying over a newer Admin edit", async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 409 }));
+    await expect(syncFloorPlanFromTripleseat(nextPlan.date, fetchImpl, 0)).rejects.toThrow("Reload the page");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("discovers new floor-plan dates through the rolling Tripleseat sync", async () => {
