@@ -10,12 +10,13 @@ const event: ItineraryAsset = { id: 123, name: "Training event", date: "2026-10-
 const anotherEvent: ItineraryAsset = { ...event, id: 124, name: "Another training event", date: "2026-10-22" };
 const context = vi.hoisted(() => ({ requestedEventId: "123" as string | null, preferredEventId: "123", ready: true }));
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/itineraries", useRouter: () => ({}) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/itineraries", useSearchParams: () => new URLSearchParams(), useRouter: () => ({}) }));
 vi.mock("@/app/_components/EventContext", () => ({
   useEventContext: () => ({ ...context, selectedEvent: context.ready ? operationalEventFromPlan(context.preferredEventId === "123" ? event : anotherEvent) : null, staffName: "Training staff", eventHref: (path: string) => path }),
   EventSelectionBridge: () => null,
 }));
 vi.mock("@/app/_components/EventWorkspace", () => ({
+  useEventWorkspace: () => null,
   EventWorkspaceTimeline: () => createElement("section", { "aria-label": "Event operating itinerary" }, "Event operating timeline"),
   EventWorkspaceReminders: () => createElement("section", { "aria-label": "Event reminders" }),
 }));

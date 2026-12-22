@@ -1,10 +1,10 @@
-import { isValidElement, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadStaffingCards } from "@/lib/staffing/service";
 import { hasAdminSession, requiresStrongAdminSession } from "@/lib/admin-auth";
 import { loadStaffEventPlans } from "@/lib/operations/staff-events";
 import { EventCommandCenter } from "../_components/EventCommandCenter";
-import { PortalPageHeader } from "../_components/PortalShell";
+import { loadStaffFloorReadiness } from "@/lib/operations/staff-floor-readiness";
 import HomePage from "../page";
 
 vi.mock("next/headers", () => ({ cookies: async () => new Map() }));
@@ -13,6 +13,7 @@ vi.mock("@/lib/admin-state", () => ({ loadAdminState: vi.fn(async () => ({ archi
 vi.mock("@/lib/checklist-storage", () => ({ listChecklistRecords: vi.fn(async () => []) }));
 vi.mock("@/lib/staffing/service", () => ({ loadStaffingCards: vi.fn() }));
 vi.mock("@/lib/operations/staff-events", () => ({ loadStaffEventPlans: vi.fn() }));
+vi.mock("@/lib/operations/staff-floor-readiness", () => ({ loadStaffFloorReadiness: vi.fn(async () => ({})) }));
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -31,7 +32,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 async function homeStaffing(date?: string) {
   const page = await HomePage({ searchParams: Promise.resolve(date ? { date } : {}) });
-  return (page.props.children.find((child: unknown) => isValidElement(child) && child.type === EventCommandCenter) as ReactElement<{ staffingByEvent: object }>).props.staffingByEvent;
+  return (page.props.children as ReactElement<Parameters<typeof EventCommandCenter>[0]>).props.staffingByEvent;
 }
 
 describe("standalone home staffing privacy", () => {
@@ -41,12 +42,12 @@ describe("standalone home staffing privacy", () => {
     vi.mocked(loadStaffEventPlans).mockResolvedValue({ plans: [corporate, { ...corporate, id: 42, source_event_id: "vip-42" }], sync: null,
       unfinishedEventIds: [], sourceWarning: "" });
     const page = await HomePage({ searchParams: Promise.resolve({}) });
-    const command = page.props.children.find((child: unknown) => isValidElement(child) && child.type === EventCommandCenter) as ReactElement<{ events: { event: { eventId: string; eventName: string; area: string } }[] }>;
+    const command = page.props.children as ReactElement<Parameters<typeof EventCommandCenter>[0]>;
+    expect(command.type).toBe(EventCommandCenter);
     expect(command.props.events).toHaveLength(1);
     expect(command.props.events[0].event).toMatchObject({ eventId: "41", eventName: corporate.name, area: "VIP 1 · VIP 2" });
-    const header = page.props.children.find((child: unknown) => isValidElement(child) && child.type === PortalPageHeader) as ReactElement<{ aside: ReactElement<{ children: ReactElement<{ children: unknown[] }>[] }> }>;
-    const counts = header.props.aside.props.children.map((badge) => badge.props.children.join(""));
-    expect(counts).toEqual(["1 active events", "1 floor-plan dates", "1 active checklists"]);
+    expect(command.props.events[0]).not.toHaveProperty("attention");
+    expect(loadStaffFloorReadiness).toHaveBeenCalledExactlyOnceWith("2026-11-13", ["41"]);
   });
 
   it("allows the public team projection without an Admin session only when explicitly enabled", async () => {

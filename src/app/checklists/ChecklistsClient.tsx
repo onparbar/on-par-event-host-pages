@@ -7,17 +7,26 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "next/link";
+import {
+  Armchair, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleCheck, ListStart,
+  Ticket, TriangleAlert, UserPlus, UserRound, Utensils,
+} from "lucide-react";
 import {
   PortalPageHeader,
   PortalShell,
   PortalStatusBadge,
 } from "@/app/_components/PortalShell";
 import type { ChecklistEvent } from "@/lib/checklist-events";
-import { checklistReadiness } from "@/lib/checklist-readiness";
+import { easternDateValue } from "@/lib/event-lifecycle";
+import { checklistReadiness, checklistTaskCompleted, nextChecklistTask } from "@/lib/checklist-readiness";
 import { EventSelectionBridge, useEventContext } from "@/app/_components/EventContext";
-import { useEventWorkspace } from "@/app/_components/EventWorkspace";
+import { EventWorkspaceRequests, useEventWorkspace, workspaceClock } from "@/app/_components/EventWorkspace";
+import type { StaffFloorReadiness } from "@/lib/operations/staff-floor-readiness";
+import { workspaceTimeline, workspaceTimelinePosition } from "@/lib/operations/workspace-timeline";
+import styles from "./ChecklistWorkspace.module.css";
 import AddOnQuickOrder, { addQuickOrderQuantity, isValidQuickOrder, type QuickOrderInput, type QuickOrderResult } from "./AddOnQuickOrder";
-import { operationalEventFromPlan } from "@/lib/operations/event-context";
+import { operationalEventFromPlan, operationalEventHref } from "@/lib/operations/event-context";
 import { assignedTeamActor } from "@/lib/operations/assigned-team-actor";
 import { prefillChecklistBwa, setChecklistBwaManually, useAssignedChecklistBwa } from "@/lib/operations/checklist-bwa";
 import { contractSetup, reconcileChecklistSetup, setupTaskFingerprint } from "@/lib/operations/setup";
@@ -46,7 +55,23 @@ type SaveState = "idle" | "saving" | "saved" | "error" | "submitting" | "submitt
 type KitchenSyncState = "idle" | "syncing" | "pending" | "live" | "error";
 type FoodSubmitState = "idle" | "submitting" | "pending" | "sent" | "error" | "uncertain";
 type PendingFoodDelivery = { eventId: number; kitchenEventId: string; requestIds: string[] };
-type ChecklistWorkspace = "checklist" | "addons";
+type ChecklistWorkspace = "overview" | "checklist" | "addons";
+type SelectedDetails = {
+  eventId: string;
+  date: string;
+  floor?: StaffFloorReadiness;
+  partyContact?: string | null;
+  food?: string[];
+  entertainment?: string[];
+  needsReview?: boolean;
+};
+
+const phaseTitles: Record<string, string> = {
+  "morning-of-event": "Before arrival",
+  "one-hour-before": "One hour before",
+  "during-event": "During event",
+  "end-of-event": "End of event",
+};
 
 type ChecklistSaveResponse = {
   record: ChecklistRecord;
@@ -143,6 +168,7 @@ export default function ChecklistsClient({
   events,
   initialRecords,
   staffingPrefills,
+  selectedDetails,
   workspace = "checklist",
   sourceWarning = "",
 }: {
@@ -150,11 +176,13 @@ export default function ChecklistsClient({
   events: ChecklistEvent[];
   initialRecords: ChecklistRecord[] | null;
   staffingPrefills?: Readonly<Record<string, readonly string[]>>;
+  selectedDetails?: SelectedDetails;
   workspace?: ChecklistWorkspace;
   sourceWarning?: string;
 }) {
   const { preferredEventId, ready: contextReady, selectEvent, clearEvent } = useEventContext();
-  const workspacePayload = useEventWorkspace()?.payload;
+  const shared = useEventWorkspace();
+  const workspacePayload = shared?.payload;
   const namesForEvent = (event: ChecklistEvent) => workspacePayload && workspacePayload.event.date === event.date &&
     (workspacePayload.event.source_event_id ?? String(workspacePayload.event.id)) === (event.source_event_id ?? String(event.id)) &&
     Array.isArray(workspacePayload.assignedStaffNames) ? workspacePayload.assignedStaffNames : staffingPrefills?.[event.source_event_id ?? String(event.id)];
@@ -214,11 +242,10 @@ export default function ChecklistsClient({
     buildInitialRevisionMap(events),
   );
   const isAddOnWorkspace = workspace === "addons";
+  const isOverview = workspace === "overview";
+  const [phase, setPhase] = useState<{ eventId: number; key: string } | null>(null);
   const sectionTitle = isAddOnWorkspace ? "Event Add-Ons" : "Event Checklists";
   const pageTitle = isAddOnWorkspace ? "Event Add-Ons" : "Digital Event Checklists";
-  const pageDescription = isAddOnWorkspace
-    ? "Choose an item, enter the quantity, and submit."
-    : "Complete event tasks with drafts saved automatically to the shared event record.";
   const draftSavePending = dirtyEventIds.some((eventId) => inFlightEventIds.current.has(eventId) || (
     loadState === "ready" && !conflictByEvent[eventId] && saveStateByEvent[eventId] !== "error" &&
     metaByEvent[eventId]?.status !== "submitted" && events.some((event) => event.id === eventId)
@@ -682,18 +709,42 @@ export default function ChecklistsClient({
   const warningsConfirmed = Boolean(readiness.warningFingerprint && warningConfirmation?.sourceFingerprint === readiness.warningFingerprint && warningConfirmation.employeeName === warningActor);
   const canSubmit = isEditable && (readiness.canSubmit || warningsConfirmed && readiness.canSubmitAfterWarningConfirmation) && !conflictByEvent[activeEvent.id] && !["submitting", "saving"].includes(activeSaveState);
   const progress = readiness;
+  const selection = operationalEventFromPlan(activeEvent);
+  const details = selectedDetails?.date === selection.date && selectedDetails.eventId === selection.eventId ? selectedDetails : null;
+  const floor = details?.floor;
+  const floorSummary = floor && (floor.status === "approved" || floor.status === "draft") && floor.coveredSeats !== null
+    ? `${floor.coveredSeats} seats · ${floor.status === "approved" ? "Approved" : "Draft"}`
+    : floor?.message || "Check floor plan";
+  const matchingPayload = workspacePayload?.event.date === selection.date &&
+    (workspacePayload.event.source_event_id ?? String(workspacePayload.event.id)) === selection.eventId ? workspacePayload : null;
+  const next = nextChecklistTask(readiness, activeChecklist);
+  const nextSection = checklistSections.find((section) => section.items.some((item) => item.key === next?.key));
+  const expandedPhase = phase?.eventId === activeEvent.id ? phase.key : nextSection?.key ?? "";
+  const canMark = isEditable && Boolean(warningActor) && !conflictByEvent[activeEvent.id];
+  const timeline = isOverview && matchingPayload ? workspaceTimeline(matchingPayload) : [];
+  const position = shared && timeline.length ? workspaceTimelinePosition(timeline, shared.now) : null;
+  const updateTask = (key: string, checked: boolean) => {
+    if (!canMark) return;
+    updateEventChecklist(activeEvent.id, (current) => completeChecklistTask(current, key, checked, completionActor(activeEvent, current), new Date().toISOString(), setupTaskFingerprint(activeEvent, key, setup)));
+  };
+  const toolLink = (path: string, label: string) => (
+    <Link className={`op-link ${styles.link}`} href={operationalEventHref(path, selection)} prefetch={false}
+      onNavigate={(event) => { if (!beforeNavigate()) event.preventDefault(); }}>
+      {label} <ChevronRight aria-hidden="true" />
+    </Link>
+  );
 
-  let saveMessage = "Draft not saved yet.";
+  let saveMessage = dirtyEventIds.includes(activeEvent.id) ? "Saving draft…" : "Autosave on";
   if (loadState === "error") {
     saveMessage = "Saved checklists unavailable. Editing is paused.";
   } else if (activeSaveState === "saving") {
-    saveMessage = "Saving draft to Supabase…";
+    saveMessage = "Saving draft…";
   } else if (activeSaveState === "submitting") {
     saveMessage = "Submitting final checklist…";
   } else if (activeMeta.status === "submitted" && activeMeta.submittedAt) {
     saveMessage = `Submitted ${formatTimestamp(activeMeta.submittedAt)}`;
   } else if (activeSaveState === "saved" && activeMeta.updatedAt) {
-    saveMessage = `Draft saved ${formatTimestamp(activeMeta.updatedAt)}`;
+    saveMessage = `Saved ${formatTimestamp(activeMeta.updatedAt)} ET`;
   } else if (activeSaveState === "error") {
     saveMessage = saveErrorByEvent[activeEvent.id] ?? "Save unavailable. Your draft is retained on this screen; do not close it before resolving the error.";
   }
@@ -705,21 +756,7 @@ export default function ChecklistsClient({
       sectionSubtitle={isAddOnWorkspace ? "Food & entertainment" : "Tablet workflow"}
       sectionTitle={sectionTitle}
     >
-      <EventSelectionBridge event={operationalEventFromPlan(activeEvent)} />
-      <PortalPageHeader
-        aside={!isAddOnWorkspace ?
-          <div className="checklist-meta-card">
-            <span className="eyebrow">Current Event</span>
-            <strong>{activeEvent.name}</strong>
-            <span className="meta">{progress.completed} of {progress.total} required checklist items complete</span>
-            <progress aria-label="Checklist completion" className="checklist-progress" max={Math.max(1, progress.total)} value={progress.completed} />
-            <span className={`sync-chip sync-chip-${activeSaveState}`}>{saveMessage}</span>
-          </div>
-          : null}
-        description={pageDescription}
-        eyebrow="Event Host workspace"
-        title={pageTitle}
-      />
+      <EventSelectionBridge event={selection} />
       {sourceWarning ? <section className="checklist-meta-card" role="alert">{sourceWarning}</section> : null}
       {!isAddOnWorkspace ? savedRecordsError : null}
       {navigationBlocked && draftSavePending ? <p className="portal-navigation-notice" role="status">Please wait for your checklist draft to save before switching tabs.</p> : null}
@@ -731,7 +768,7 @@ export default function ChecklistsClient({
       </section> : null}
       {!isAddOnWorkspace && activeSaveState === "error" && !conflictByEvent[activeEvent.id] ? <section className="checklist-meta-card" role="alert"><p>Automatic saving is paused after the error. Your draft is still on this screen. This retry saves the draft only; food items still require their own Submit button.</p><button type="button" onClick={() => setSaveStateByEvent((current) => ({ ...current, [activeEvent.id]: "idle" }))}>Retry saving draft</button></section> : null}
 
-        <section
+        {!preferredEventId && visibleEvents.length > 1 ? <section
           className="event-tab-strip"
           aria-label={isAddOnWorkspace ? "Event add-on tabs" : "Event checklist tabs"}
         >
@@ -745,7 +782,7 @@ export default function ChecklistsClient({
                 key={event.id}
                 type="button"
                 className={`event-switcher${event.id === activeEvent.id ? " active" : ""}`}
-                onClick={() => { setActiveEventId(event.id); selectEvent(operationalEventFromPlan(event)); }}
+                onClick={() => { if (beforeNavigate()) { setActiveEventId(event.id); selectEvent(operationalEventFromPlan(event)); } }}
               >
                 <span>{event.name}</span>
                 <small>
@@ -754,12 +791,132 @@ export default function ChecklistsClient({
               </button>
             );
           })}
-        </section>
+        </section> : null}
 
-        {!isAddOnWorkspace ? <section className="event-header-card">
-          <div className="event-field-grid">
-            <Field label="Date" value={activeEvent.dateLabel} />
-            <Field label="Event Name" value={activeEvent.name} />
+        {!isAddOnWorkspace ? <div className={`op-ui ${styles.stack}`}>
+          {!warningActor && isEditable ? (
+            <div className="op-call op-red">
+              <UserPlus aria-hidden="true" />
+              <span><strong>Assign staff to start the checklist.</strong>Choose the team above or enter a BWA on the checklist.</span>
+              {isOverview ? toolLink("/checklists", "Checklist") : <a className={styles.link} href="#staff-details">Enter BWA</a>}
+            </div>
+          ) : null}
+          {floor && ["seating-review", "missing", "unavailable"].includes(floor.status) ? (
+            <div className="op-call op-amber">
+              <TriangleAlert aria-hidden="true" />
+              <span><strong>Floor plan needs review</strong>{floor.message}</span>
+              {toolLink("/floor-plans", "View floor plan")}
+            </div>
+          ) : null}
+          <section className="op-surface op-stack">
+            <div className="op-split">
+              <h2>{isOverview ? "Event progress" : "Checklist"}</h2>
+              {isOverview ? toolLink("/checklists", "Full checklist") : (
+                <button type="button" className="op-link" disabled={!next} onClick={() => {
+                  if (!next || !nextSection) return;
+                  setPhase({ eventId: activeEvent.id, key: nextSection.key });
+                  requestAnimationFrame(() => {
+                    const row = document.getElementById(`task-${next.key}`);
+                    row?.focus({ preventScroll: true });
+                    row?.scrollIntoView({ block: "center" });
+                  });
+                }}><ListStart aria-hidden="true" />Next task</button>
+              )}
+            </div>
+            {isOverview ? <div className="op-upnext">
+              <div className="op-substack">
+                <span className="op-label">{nextSection ? `Up next · ${phaseTitles[nextSection.key]}` : "Closeout"}</span>
+                <h3>{next?.label ?? "Review the checklist"}</h3>
+                {next?.applicability === "needs-review" ? <small>{next.reason}</small> : null}
+                {next?.dueAt ? <small>Due {formatTimestamp(next.dueAt)} ET</small> : null}
+              </div>
+              {next && !activeChecklist.tasks[next.key] ? (
+                <button type="button" key={next.key} className="op-main"
+                  disabled={!canMark || draftSavePending || activeSaveState === "error"}
+                  onClick={() => updateTask(next.key, true)}><Check aria-hidden="true" />Mark done</button>
+              ) : toolLink("/checklists", "Review")}
+            </div> : null}
+            <div className="op-progress">
+              <div className="op-split">
+                <strong>{progress.completed} of {progress.total} required tasks done</strong>
+                <span className={activeSaveState === "error" ? "op-red" : "op-small"} role="status">{saveMessage}</span>
+              </div>
+              <progress aria-label="Checklist completion" className="checklist-progress" max={Math.max(1, progress.total)} value={progress.completed} />
+            </div>
+            {isOverview && (details?.needsReview || readiness.warningMessages.length > 0) ? (
+              <div className="op-hint op-amber"><TriangleAlert aria-hidden="true" />Review the contract and checklist warnings before closeout.</div>
+            ) : null}
+            {!isOverview ? <div>
+              {checklistSections.map((section) => {
+                const tasks = section.items.map((item) => readiness.tasks.find((task) => task.key === item.key)!);
+                const required = tasks.filter((task) => task.applicability !== "optional");
+                const done = required.filter((task) => checklistTaskCompleted(activeChecklist, task.key) && !readiness.missing.includes(task)).length;
+                const expanded = expandedPhase === section.key;
+                return (
+                  <section className="op-phase" key={section.key}>
+                    <h3><button type="button" className="op-summary" aria-expanded={expanded} aria-controls={`phase-${section.key}`}
+                      onClick={() => setPhase({ eventId: activeEvent.id, key: expanded ? "" : section.key })}>
+                      {done === required.length ? <CircleCheck aria-hidden="true" /> : <Circle aria-hidden="true" />}
+                      {phaseTitles[section.key] ?? section.title}
+                      <span className="op-small">{done} / {required.length}</span>
+                      {expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+                    </button></h3>
+                    <div id={`phase-${section.key}`} className={styles.tasks} hidden={!expanded}>
+                      {tasks.map((task) => {
+                        const evidence = activeChecklist.taskEvidence?.[task.key];
+                        const checked = activeChecklist.tasks[task.key];
+                        const complete = checklistTaskCompleted(activeChecklist, task.key) && !readiness.missing.includes(task);
+                        return (
+                          <label className="op-choice" id={`task-${task.key}`} key={task.key} tabIndex={-1}>
+                            <input type="checkbox" checked={checked} disabled={!canMark} onChange={(event) => updateTask(task.key, event.target.checked)} />
+                            <span>
+                              <span className={complete ? "op-done" : undefined}>{task.label}</span>
+                              {task.critical && task.applicability !== "optional" ? " · Critical" : ""}
+                              <small>
+                                {task.applicability === "optional" ? "Available if needed — check against the contract." : task.applicability === "needs-review" ? task.reason : task.dueAt ? `Due ${formatTimestamp(task.dueAt)} Eastern` : ""}
+                                {evidence && complete ? ` · Recorded by ${evidence.employeeName} · ${formatTimestamp(evidence.completedAt)} Eastern` : ""}
+                                {checked && !complete ? " Uncheck and verify this task again." : ""}
+                              </small>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div> : null}
+          </section>
+          {isOverview ? <div className="op-pair">
+            <section className="op-surface op-stack">
+              <div className="op-split"><h2>Event details</h2>{toolLink("/contract", "Contract")}</div>
+              <div>
+                <div className="op-row"><UserRound aria-hidden="true" /><div><small>Party contact</small><strong>{details?.partyContact || "Check contract"}</strong></div></div>
+                <div className="op-row"><Utensils aria-hidden="true" /><div><small>Food</small><strong>{details?.food?.join(" · ") || "Check contract"}</strong></div></div>
+                <div className="op-row"><Armchair aria-hidden="true" /><div><small>Floor plan</small><strong>{floorSummary}</strong></div></div>
+                <div className="op-row"><Ticket aria-hidden="true" /><div><small>Entertainment</small><strong>{details?.entertainment?.join(" · ") || "Check contract"}</strong></div></div>
+              </div>
+            </section>
+            <section className="op-surface op-stack">
+              <div className="op-split"><h2>Timeline</h2>{toolLink("/itineraries", "Itinerary")}</div>
+              <div>
+                {matchingPayload?.cancelled ? <p className="op-hint op-amber">Event cancelled. Confirm with a manager.</p> : timeline.length ? timeline.map((item) => (
+                  <div className={`op-row${item.id === position?.current ? " op-focused" : ""}`} key={item.id}>
+                    <span className="op-stamp">{item.at ? workspaceClock(item.at, easternDateValue(new Date(item.at)) !== selection.date) : "—"}</span>
+                    <span>{item.label}{!item.at ? <small> · {item.instruction}</small> : null}</span>
+                  </div>
+                )) : <p className="op-small">{shared?.state === "loading" ? "Loading schedule…" : "Schedule unavailable. Check the itinerary."}</p>}
+                {matchingPayload && (!matchingPayload.sourceAvailable || matchingPayload.warnings.length > 0) ? (
+                  <p className="op-hint op-amber">Confirm the schedule in Entertainment.</p>
+                ) : null}
+              </div>
+            </section>
+          </div> : null}
+        </div> : null}
+
+        {workspace === "checklist" ? <section className={`event-header-card ${styles.staff}`} id="staff-details">
+          <h2>Staff &amp; notes</h2>
+          <div className="notes-grid">
             <EditableField
               disabled={!isEditable}
               label="Staff POC"
@@ -834,55 +991,26 @@ export default function ChecklistsClient({
               <span className="meta">
                 Submitted checklists are locked to preserve the final event record.
               </span>
-            </div> : !activeChecklist.bwa.trim() ? <span className="meta">Enter the BWA name before submitting.</span> : null}
+            </div> : <span className="meta">
+              {!activeChecklist.bwa.trim() ? "Enter the BWA name before submitting."
+                : readiness.missing.length ? `${readiness.missing.length} critical task${readiness.missing.length === 1 ? "" : "s"} remaining. Next: ${readiness.missing[0].label}`
+                : readiness.warningMessages.length && !warningsConfirmed ? "Review and confirm the contract warnings."
+                : !canSubmit ? "Check the save status above." : "Ready to submit."}
+            </span>}
             <button
               type="button"
               className={`submit-button${isSubmitted ? " submitted" : ""}`}
               disabled={!canSubmit || isSubmitted}
               onClick={() => void submitChecklist(activeEvent.id)}
             >
-              {activeSaveState === "submitting"
-                ? "Submitting..."
-                : isSubmitted
-                  ? isAddOnWorkspace
-                    ? "Event Record Submitted"
-                    : "Checklist Submitted"
-                  : isAddOnWorkspace
-                    ? "Submit Event Record to Admin"
-                    : "Submit Final Checklist"}
+              {activeSaveState === "submitting" ? "Submitting..." : isSubmitted ? "Checklist Submitted" : "Submit Final Checklist"}
             </button>
           </div>
         </section> : null}
 
-        {!isAddOnWorkspace ? (
-          <section className="paper-checklist">
-            {checklistSections.map((section) => (
-              <article className="task-section-card" key={section.key}>
-                <header className="task-section-header">{section.title}</header>
-                <div className="task-list">
-                  {section.items.map((item) => {
-                    const requirement = readiness.tasks.find((task) => task.key === item.key)!;
-                    const evidence = activeChecklist.taskEvidence?.[item.key];
-                    return (
-                    <label className={`task-row${!isEditable ? " task-row-disabled" : ""}`} key={item.key}>
-                      <input
-                        type="checkbox"
-                        checked={activeChecklist.tasks[item.key]}
-                        disabled={!isEditable || !completionActor(activeEvent, activeChecklist)}
-                        onChange={(event) => {
-                          const checked = event.target.checked;
-                          updateEventChecklist(activeEvent.id, (current) => completeChecklistTask(current, item.key, checked, completionActor(activeEvent, current), new Date().toISOString(), setupTaskFingerprint(activeEvent, item.key, setup)));
-                        }}
-                      />
-                      <span>{item.label}{requirement.critical && requirement.applicability !== "optional" ? " · Critical" : ""}<small className="meta">{requirement.applicability === "optional" ? "Available if needed — check against the contract." : requirement.applicability === "needs-review" ? requirement.reason : requirement.dueAt ? `Due ${formatTimestamp(requirement.dueAt)} Eastern` : section.title}{evidence && activeChecklist.tasks[item.key] ? ` · Recorded by ${evidence.employeeName} · ${formatTimestamp(evidence.completedAt)} Eastern` : ""}</small></span>
-                    </label>
-                  ); })}
-                </div>
-              </article>
-            ))}
-          </section>
-        ) : (
-          <section aria-label="Add-on ordering">
+        {isAddOnWorkspace ? (
+          <section aria-label="Add-on ordering" className={styles.stack}>
+            <div className="op-ui"><h2>Add-ons &amp; refills</h2></div>
             {savedRecordsError}
             <AddOnQuickOrder
               key={`${activeEvent.id}:${activeEvent.date}`}
@@ -903,8 +1031,9 @@ export default function ChecklistsClient({
               <span>{kitchenSyncErrorByEvent[activeEvent.id] || "Check the saved order before submitting again."}</span>
               {deliveryByEvent[activeEvent.id]?.filter((item) => !eventFoodDeliveryState(item).accepted).map((item) => <small key={item.requestId}>{item.quantity} × {item.foodName} · {eventFoodDeliveryState(item).label} · Order: {item.orderReference ?? "Not yet available"}</small>)}
             </div> : null}
+            <EventWorkspaceRequests key={selection.date + ":" + selection.eventId} />
           </section>
-        )}
+        ) : null}
     </PortalShell>
   );
 
@@ -1069,15 +1198,6 @@ export default function ChecklistsClient({
     }
   }
 
-}
-
-function Field({ label, value }: { label: string; value: string }) {
-  return (
-    <label className="field-card">
-      <span>{label}</span>
-      <input value={value} readOnly />
-    </label>
-  );
 }
 
 function EditableField({

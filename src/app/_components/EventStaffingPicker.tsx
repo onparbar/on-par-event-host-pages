@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import { formatClock } from "@/lib/entertainment/time";
 import { staffingEmployeeIdentity } from "@/lib/staffing/domain";
 import { broadcastStaffingUpdate } from "@/lib/staffing/live-updates";
+import "./event-command-center.css";
 
 type ExistingAssignment = {
   eventId: string;
@@ -43,6 +45,7 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     panel.current?.focus();
@@ -57,6 +60,7 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
     setSelected([]);
     setStale(false);
     setSaved(false);
+    setSearch("");
     setMessage("");
     const query = new URLSearchParams({ eventId, date });
     try {
@@ -73,6 +77,11 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
 
   const choices = roster?.shifts.filter((shift) => selected.includes(shift.shiftId)) ?? [];
   const manualChoices = roster?.manualEmployees?.filter((employee) => selected.includes(employee.employeeId)) ?? [];
+  const term = search.trim().toLocaleLowerCase("en-US");
+  const matches = ({ employeeName }: { employeeName: string }) => employeeName.toLocaleLowerCase("en-US").includes(term);
+  // Search affects the list only. A saved team must include checked employees outside the current search.
+  const shifts = roster?.shifts.filter(matches) ?? [];
+  const manual = roster?.manualEmployees?.filter(matches) ?? [];
   const employees = new Set([...choices, ...manualChoices].map(staffingEmployeeIdentity));
   const choiceCount = choices.length + manualChoices.length;
   const canSave = roster && !busy && !stale && !saved && (choiceCount > 0 || roster.selectedShiftIds.length > 0 || Boolean(roster.selectedManualEmployeeIds?.length));
@@ -127,17 +136,25 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
     }
   }
 
-  return <section id={id} aria-label="Event staffing picker" tabIndex={-1} ref={panel} className="event-command-staffing-picker"
+  return <section id={id} aria-label="Event staffing picker" tabIndex={-1} ref={panel} className="op-stafflist"
     onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); onClose(); } }}>
+    <div className="op-split">
+      <h3>Assign staff</h3>
+      <button className="op-cancel" disabled={busy} type="button" onClick={onClose}>{saved ? "Done" : "Cancel"}</button>
+    </div>
     {!roster && !message ? <p role="status">Loading published shifts…</p> : null}
     {roster && !saved ? <>
-      {roster.shifts.length ? <details open>
-        <summary>Employees working this day ({choices.length} selected)</summary>
-        <p>Select one or more employees, then save the staffing team.</p>
+      <label className="op-search"><Search />
+        <input aria-label="Find staff" placeholder="Find staff" type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+      </label>
+      {!shifts.length && !manual.length && term ? <p role="status">No matching staff</p> : null}
+      {!roster.shifts.length && !term ? <p>No published employee shifts for this day.</p> : null}
+      <div className="op-roster">
+      {shifts.length ? (
         <fieldset disabled={busy || stale} aria-label="Select employees from published shifts">
-          {roster.shifts.map((shift) => {
+          {shifts.map((shift) => {
             const checked = selected.includes(shift.shiftId);
-            return <div key={shift.shiftId}><label>
+            return <label className="op-choice" key={shift.shiftId}>
               <input type="checkbox" checked={checked} disabled={busy || stale}
                 onChange={() => toggleEmployee(shift.shiftId, shift)} />
               <span>{shift.employeeName}<small>{formatClock(shift.startAt)} – {formatClock(shift.endAt)}
@@ -145,28 +162,28 @@ export function EventStaffingPicker({ id, eventId, date, onClose, onSaved }: {
                 {shift.existingAssignments?.some((assignment) => assignment.overlaps) ? " · Overlaps this event" : ""}
                 {shift.existingAssignments?.some((assignment) => !assignment.verified) ? " · Time needs review" : ""}
                 {!shift.coversEvent ? " · Partial coverage" : ""}</small></span>
-            </label></div>;
+            </label>;
           })}
         </fieldset>
-      </details> : <p>No published employee shifts for this day.</p>}
-      {roster.manualEmployees?.length ? <fieldset disabled={busy || stale} aria-label="Approved manual employee">
+      ) : null}
+      {manual.length ? <fieldset disabled={busy || stale} aria-label="Approved manual employee">
         <legend>Manual assignment · not a published shift</legend>
-        {roster.manualEmployees.map((employee) => {
+        {manual.map((employee) => {
           const checked = selected.includes(employee.employeeId);
-          return <div key={employee.employeeId}><label>
+          return <label className="op-choice" key={employee.employeeId}>
             <input type="checkbox" checked={checked} disabled={busy || stale}
               onChange={() => toggleEmployee(employee.employeeId, employee)} />
             <span>{employee.employeeName}<small>{employee.conflict ? "Existing assignment needs review" : "Manually assigned · schedule coverage not verified"}
               {!employee.conflict && employee.existingAssignments?.length ? " · Also assigned to other events" : ""}
               {employee.existingAssignments?.some((assignment) => assignment.overlaps) ? " · Overlaps this event" : ""}
               {employee.existingAssignments?.some((assignment) => !assignment.verified) ? " · Time needs review" : ""}</small></span>
-          </label></div>;
+          </label>;
         })}
       </fieldset> : null}
-      <button className="button" type="button" disabled={!canSave} onClick={() => void save()}>{busy ? "Saving…" : `Save staffing team (${choiceCount})`}</button>
+      </div>
+      <button className="op-main op-full" type="button" disabled={!canSave} onClick={() => void save()}>{busy ? "Saving…" : `Save staffing team (${choiceCount})`}</button>
     </> : null}
     {message ? <p role={saved ? "status" : "alert"}>{message}</p> : null}
-    {(stale || (!roster && message)) ? <button className="secondary" type="button" disabled={busy} onClick={() => void loadRoster()}>Reload employees</button> : null}
-    <button className="secondary" disabled={busy} type="button" onClick={onClose}>{saved ? "Done" : "Close staffing picker"}</button>
+    {(stale || (!roster && message)) ? <button className="op-outline" type="button" disabled={busy} onClick={() => void loadRoster()}>Reload employees</button> : null}
   </section>;
 }

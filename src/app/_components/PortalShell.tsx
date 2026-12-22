@@ -2,7 +2,8 @@
 
 import Image from "next/image";
 import Link, { useLinkStatus } from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Armchair, ChevronDown, Clock3, FileText, Gamepad2, House, LayoutDashboard, ListChecks, Map, Utensils } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -13,7 +14,8 @@ import {
 import { formatEventDate } from "@/lib/event-format";
 import { useEventContext } from "./EventContext";
 import { ConnectivityBanner } from "./ConnectivityBanner";
-import { isStaffWorkspaceRoute, STAFF_WORKSPACE_NAVIGATION } from "@/lib/operations/staff-workspace";
+import { eventSelectionHref, isStaffWorkspaceRoute, STAFF_OVERVIEW, STAFF_WORKSPACE_NAVIGATION } from "@/lib/operations/staff-workspace";
+import { StaffEventHeading } from "./StaffEventHeading";
 import { EventWorkspaceReminders } from "./EventWorkspace";
 import { operationalEventRequestHref } from "@/lib/operations/event-context";
 
@@ -105,7 +107,9 @@ export function PortalHeader({
   const [fullscreen, setFullscreen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
   const pathname = usePathname();
-  const { selectedEvent, requestedEventId, preferredEventId, ready, clearEvent, switchEvent } = useEventContext();
+  const { selectedEvent, requestedEventId, preferredEventId, ready, clearEvent, switchEvent, eventHref } = useEventContext();
+  const inWorkspace = isStaffWorkspaceRoute(pathname) && Boolean(selectedEvent || requestedEventId) && (pathname !== "/floor-plans" || requestedEventId);
+  const staffHeader = showEventContext && (pathname === "/" || inWorkspace);
 
   // Keep the destination link (and its pending feedback) visible until navigation commits.
   useEffect(() => setMenuOpen(false), [pathname]);
@@ -144,7 +148,7 @@ export function PortalHeader({
     <>
     <header
       aria-hidden={blocked ? true : undefined}
-      className="portal-header"
+      className={staffHeader ? "portal-header staff-header" : "portal-header"}
       inert={blocked ? true : undefined}
       ref={headerRef}
     >
@@ -161,12 +165,25 @@ export function PortalHeader({
           width={162}
         />
         <span className="portal-brand-copy">
-          <strong>{sectionTitle}</strong>
-          <span>{sectionSubtitle}</span>
+          <strong>{staffHeader ? "Event Host" : sectionTitle}</strong>
+          {!staffHeader && <span>{sectionSubtitle}</span>}
         </span>
       </Link>
 
       <PortalNavigation beforeNavigate={beforeNavigate} />
+      {staffHeader && <nav aria-label="Staff views" className="staff-views">
+        <Link aria-current={pathname === "/" ? "page" : undefined}
+          href={eventSelectionHref(selectedEvent?.date ?? "")}
+          onNavigate={(event) => { if (beforeNavigate?.() === false) event.preventDefault(); }}>
+          <House size={17} aria-hidden />Home
+        </Link>
+        {selectedEvent || requestedEventId ? (
+          <Link aria-current={inWorkspace ? "page" : undefined} href={eventHref(STAFF_OVERVIEW)}
+            onNavigate={(event) => { if (beforeNavigate?.() === false) event.preventDefault(); }}>
+            <LayoutDashboard size={17} aria-hidden />Event workspace
+          </Link>
+        ) : <a href="#staff-events"><LayoutDashboard size={17} aria-hidden />Event workspace</a>}
+      </nav>}
 
       <div className="portal-header-actions">
         {actions}
@@ -211,7 +228,9 @@ export function PortalHeader({
       ) : null}
     </header>
     {!blocked ? <ConnectivityBanner /> : null}
-    {showEventContext && !pathname.startsWith("/admin") && (pathname !== "/floor-plans" || requestedEventId) && !blocked && ready && (selectedEvent || preferredEventId) ? (
+    {inWorkspace && showEventContext && ready && selectedEvent && !blocked ? (
+      <StaffEventHeading key={selectedEvent.date + ":" + selectedEvent.eventId} event={selectedEvent} beforeNavigate={beforeNavigate} />
+    ) : showEventContext && pathname !== "/" && !pathname.startsWith("/admin") && (pathname !== "/floor-plans" || requestedEventId) && !blocked && ready && (selectedEvent || preferredEventId) ? (
       <section aria-label="Selected event workspace" className="portal-event-context">
         <div>
           <span className="portal-event-context-label">Selected event</span>
@@ -265,15 +284,43 @@ export function PortalFrame({
   return (
     <div className={`portal-shell${workspace ? " staff-event-workspace" : ""}${className ? ` ${className}` : ""}`} ref={shellRef}>
       {children}
-      {workspace ? <aside aria-label="Event workspace sidebar" className="staff-workspace-sidebar"><StaffWorkspaceNavigation beforeNavigate={beforeNavigate} /><EventWorkspaceReminders /><button className="staff-all-operations" onClick={() => { if (beforeNavigate?.() !== false) switchEvent(); }} type="button">All operations</button></aside> : null}
+      {workspace ? <aside aria-label="Event workspace sidebar" className="staff-workspace-sidebar">
+        <StaffWorkspaceNavigation beforeNavigate={beforeNavigate} />
+        <EventWorkspaceReminders />
+        <button className="staff-all-operations" onClick={() => { if (beforeNavigate?.() !== false) switchEvent(); }} type="button">All operations</button>
+      </aside> : null}
     </div>
   );
 }
 
+const workspaceIcons = {
+  [STAFF_OVERVIEW]: LayoutDashboard, "/checklists": ListChecks, "/contract": FileText,
+  "/floor-plans": Map, "/set-up": Armchair, "/itineraries": Clock3,
+  "/entertainment-schedules": Gamepad2, "/event-host-addons": Utensils,
+};
+
 export function StaffWorkspaceNavigation({ beforeNavigate }: { beforeNavigate?: () => boolean }) {
   const pathname = usePathname();
+  const query = useSearchParams();
+  const active = pathname === "/checklists" && query.get("view") === "overview" ? STAFF_OVERVIEW : pathname;
+  const [expanded, setExpanded] = useState(false);
   const { eventHref } = useEventContext();
-  return <nav aria-label="My event workspace" className="staff-workspace-navigation">{STAFF_WORKSPACE_NAVIGATION.map((item) => <Link aria-current={pathname === item.href ? "page" : undefined} className={pathname === item.href ? "is-active" : undefined} href={eventHref(item.href)} key={item.href} onNavigate={(event) => { if (beforeNavigate?.() === false) event.preventDefault(); }}>{item.label}<PortalLinkPending /></Link>)}</nav>;
+  function tool({ href, label }: (typeof STAFF_WORKSPACE_NAVIGATION)[number]) {
+    const Icon = workspaceIcons[href];
+    return <Link aria-current={active === href ? "page" : undefined}
+      className={active === href ? "is-active" : undefined} href={eventHref(href)} key={href}
+      prefetch={false} onNavigate={(event) => {
+        if (beforeNavigate?.() === false) event.preventDefault();
+        else setExpanded(false);
+      }}><Icon aria-hidden size={17} />{label}<PortalLinkPending /></Link>;
+  }
+  const otherTool = STAFF_WORKSPACE_NAVIGATION.slice(2).find((item) => item.href === active);
+  return <nav aria-label="My event workspace" className="staff-workspace-navigation" data-expanded={expanded}>
+    {STAFF_WORKSPACE_NAVIGATION.slice(0, 2).map(tool)}
+    <button className={otherTool ? "is-active" : undefined} type="button" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? "Less" : "More"}<ChevronDown aria-hidden size={16} /></button>
+    {STAFF_WORKSPACE_NAVIGATION.slice(2).map(tool)}
+  </nav>;
 }
 
 export function PortalZoomControls({
@@ -355,6 +402,7 @@ export function PortalShell({
       />
       <main
         className={`portal-main${mainClassName ? ` ${mainClassName}` : ""}`}
+        id={mainClassName?.includes("portal-home-page") ? "staff-events" : undefined}
       >
         {children}
       </main>

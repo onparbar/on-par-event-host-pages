@@ -78,6 +78,18 @@ export function checklistTaskRequirements(event: EventPlan): ChecklistTaskRequir
   }));
 }
 
+type TaskProgress = Pick<EventChecklistState, "tasks" | "taskEvidence">;
+
+export function checklistTaskCompleted(state: TaskProgress, key: string) {
+  const evidence = state.taskEvidence?.[key];
+  return state.tasks[key] === true && typeof evidence?.employeeName === "string" && Boolean(evidence.employeeName.trim()) && Number.isFinite(Date.parse(evidence.completedAt));
+}
+
+export function nextChecklistTask(readiness: ReturnType<typeof checklistReadiness>, state: TaskProgress) {
+  return readiness.tasks.find((task) => task.applicability !== "optional" &&
+    (!checklistTaskCompleted(state, task.key) || readiness.missing.includes(task)));
+}
+
 export function checklistReadiness(event: EventPlan, state: Pick<EventChecklistState, "tasks" | "bwa" | "taskEvidence">, confirmedWarningFingerprint?: string) {
   const setup = contractSetup(event);
   const changedTasks = new Set<string>();
@@ -92,7 +104,7 @@ export function checklistReadiness(event: EventPlan, state: Pick<EventChecklistS
   });
   const review = tasks.filter((task) => task.critical && task.applicability === "needs-review");
   const applicable = tasks.filter((task) => task.applicability === "required");
-  const complete = (task: ChecklistTaskRequirement) => state.tasks[task.key] === true && typeof state.taskEvidence?.[task.key]?.employeeName === "string" && Boolean(state.taskEvidence[task.key].employeeName.trim()) && Number.isFinite(Date.parse(state.taskEvidence[task.key].completedAt));
+  const complete = (task: ChecklistTaskRequirement) => checklistTaskCompleted(state, task.key);
   const missing = tasks.filter((task) => task.critical && task.applicability !== "optional" && (!complete(task) || changedTasks.has(task.key)));
   const warningMessages = review.length ? [...new Set([
     ...review.map((task) => `${task.label}: ${task.reason}`),

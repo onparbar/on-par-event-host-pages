@@ -55,17 +55,39 @@ describe("home Assign Staff action", () => {
   it.each(["assigned", "unassigned", "review"] as const)("opens the exact event directly without a name chooser when staffing is %s", (status) => {
     const props: Props = { events, initialNow, staffingByEvent: { "2026-11-24:501": { status, names: status === "unassigned" ? [] : ["Assigned team"] } } };
     const tree = render(props);
-    const open = tree.find((element) => element.type === "button" && element.props.children === "Open Event")!;
+    const open = tree.find((element) => element.type === "button" && element.props["aria-label"] === "Open Event: Synthetic team event")!;
     open.props.onClick!({ currentTarget: {} as HTMLButtonElement });
     expect(navigation.openStaffEvent).toHaveBeenCalledExactlyOnceWith(events[0].event);
     expect(render(props).some((element) => element.props.className === "staff-event-opening")).toBe(false);
     expect(tree.some((element) => element.props.id === "open-event-employee")).toBe(false);
   });
-  it("gives every event card a stable exact-date anchor for existing-assignment links", () => {
+  it("gives the selected day's event card a stable exact-date anchor, omitting other dates", () => {
     const tree = render({ events, initialNow });
     expect(tree.filter((element) => element.type === "article").map((element) => element.props.id)).toEqual([
-      "event-card-2026-11-24-501", "event-card-2026-11-25-502",
+      "event-card-2026-11-24-501",
     ]);
+  });
+  it("filters real event times at arrival and end, flags seating issues, and opens the exact party", () => {
+    const current = buildOperationalEventSummaries([
+      plan,
+      { ...plan, id: 503, name: "Setup only", time: "4:00 PM – 6:00 PM" },
+      { ...plan, id: 504, name: "Just ended", time: "1:00 PM – 2:00 PM" },
+    ], [], null);
+    const props: Props = { events: current, initialNow: "2026-11-24T19:00:00Z",
+      floorReadiness: { "503": { status: "seating-review", coveredSeats: 0, message: "No seats assigned. See manager." } },
+    };
+    const filter = (label: string) => {
+      const button = render(props).find((node) => node.type === "button" && Array.isArray(node.props.children) && node.props.children.includes(label));
+      button!.props.onClick!({ currentTarget: {} as HTMLButtonElement });
+      return render(props).filter((node) => node.type === "article").map((node) => node.props.id);
+    };
+    expect(filter("In progress")).toEqual(["event-card-2026-11-24-501"]);
+    expect(filter("Upcoming")).toEqual(["event-card-2026-11-24-503"]);
+    expect(filter("Needs attention")).toEqual(["event-card-2026-11-24-503"]);
+    expect(render(props).some((node) => node.props.children === "No seats assigned. See manager.")).toBe(true);
+    render(props).find((node) => node.props["aria-label"] === "Open Event: Setup only")!.props.onClick!({ currentTarget: {} as HTMLButtonElement });
+    expect(navigation.openStaffEvent).toHaveBeenCalledExactlyOnceWith(current.find(({ event }) => event.eventId === "503")!.event);
+    expect(filter("Today")).toHaveLength(3);
   });
   it.each(["unverified", "review", "unassigned"] as const)("opens and toggles the exact event's multi-select picker from a %s alert", (status) => {
     const props: Props = { events, initialNow, staffingByEvent: {
@@ -73,7 +95,7 @@ describe("home Assign Staff action", () => {
       "2026-11-25:502": { status: "unassigned", names: [] },
     } };
     const closed = render(props);
-    expect(action(closed).props.children).toBe("Assign Staff");
+    expect(action(closed).props.children).toContain("Assign Staff");
     expect(action(closed).props["aria-expanded"]).toBe(false);
     expect(closed.some((element) => element.type === EventStaffingPicker)).toBe(false);
     const trigger = { focus: vi.fn() } as unknown as HTMLButtonElement;
@@ -85,7 +107,7 @@ describe("home Assign Staff action", () => {
     const pickers = opened.filter((element) => element.type === EventStaffingPicker);
     expect(pickers).toHaveLength(1);
     expect(pickers[0].props).toMatchObject({ id: "staffing-picker-2026-11-24-501", eventId: "501", date: "2026-11-24" });
-    expect(opened.find((element) => element.props["aria-label"] === "Assign Staff: Other event")?.props["aria-expanded"]).toBe(false);
+    expect(opened.find((element) => element.props["aria-label"] === "Assign Staff: Other event")).toBeUndefined();
 
     action(opened).props.onClick!({ currentTarget: trigger });
     expect(render(props).some((element) => element.type === EventStaffingPicker)).toBe(false);
@@ -110,8 +132,8 @@ describe("home Assign Staff action", () => {
       "2026-11-24:501": { status, names: ["Synthetic One", "Synthetic Two"] },
     } };
     const tree = render(props);
-    const names = tree.find((element) => element.type === "button" && element.props.className === "event-command-edit-staff")!;
-    expect(names.props.children).toBe("Synthetic One, Synthetic Two");
+    const names = tree.find((element) => element.type === "button" && element.props.className === "op-person")!;
+    expect(elements(names).some((element) => element.props.children === "Synthetic One, Synthetic Two")).toBe(true);
     expect(names.props["aria-label"]).toBe("Edit assigned staff: Synthetic team event — Synthetic One, Synthetic Two");
     const warning = tree.find((element) => element.type === "small" && element.props.className === "event-command-staffing-note");
     const alert = action(tree);
@@ -126,7 +148,7 @@ describe("home Assign Staff action", () => {
     const opened = render(props);
     const picker = opened.find((element) => element.type === EventStaffingPicker)!;
     expect(picker.props).toMatchObject({ id: "staffing-picker-2026-11-24-501", eventId: "501", date: "2026-11-24" });
-    expect(opened.find((element) => element.props.className === "event-command-edit-staff")?.props["aria-expanded"]).toBe(true);
+    expect(opened.find((element) => element.props.className === "op-person")?.props["aria-expanded"]).toBe(true);
     expect(navigation.refresh).not.toHaveBeenCalled();
   });
 
@@ -137,7 +159,7 @@ describe("home Assign Staff action", () => {
       "2026-11-24:vip-503": { status: "unverified", names: ["Private name"] },
     } };
     const tree = render(props);
-    expect(tree.some((element) => element.props.className === "event-command-staffing-alert")).toBe(false);
+    expect(tree.some((element) => element.props.className === "op-assign")).toBe(false);
     expect(tree.some((element) => Array.isArray(element.props.children) && element.props.children.includes("Shift Lead"))).toBe(true);
     expect(tree.some((element) => Array.isArray(element.props.children) && element.props.children.includes("Private name"))).toBe(false);
   });

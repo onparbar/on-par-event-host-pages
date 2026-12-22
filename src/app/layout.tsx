@@ -7,6 +7,7 @@ import "./globals.css";
 import "./workspace.css";
 import "./visual-refresh.css";
 import "./kitchen-refresh.css";
+import "./staff-dashboard.css";
 
 export const metadata: Metadata = {
   title: "On Par Event Host",

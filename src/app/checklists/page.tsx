@@ -5,6 +5,8 @@ import { loadAdminState } from "@/lib/admin-state";
 import { checklistEventsForPlans } from "@/lib/checklist-events";
 import { availableChecklistEvents } from "@/lib/event-lifecycle";
 import { loadStaffEventPlans } from "@/lib/operations/staff-events";
+import { loadStaffContract } from "@/lib/operations/staff-contract";
+import { loadStaffFloorReadiness } from "@/lib/operations/staff-floor-readiness";
 import { easternDateValue } from "@/lib/event-lifecycle";
 import { isValidEntertainmentDate } from "@/lib/entertainment/time";
 import { operationalEventWindow } from "@/lib/operations/command-center";
@@ -24,9 +26,9 @@ export const dynamic = "force-dynamic";
 export default async function ChecklistsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; date?: string }>;
+  searchParams: Promise<{ tab?: string; date?: string; eventId?: string; view?: string }>;
 }) {
-  const { tab, date: requestedDate } = await searchParams;
+  const { tab, date: requestedDate, eventId, view } = await searchParams;
   if (tab === "addons") {
     redirect("/event-host-addons");
   }
@@ -57,8 +59,15 @@ export default async function ChecklistsPage({
   }) : [];
   const allowPublicAssignments = process.env.EVENT_HOST_PUBLIC_STAFFING_ENABLED === "true";
   const allowAdminPreview = !allowPublicAssignments && staffingEvents.length > 0 && requiresStrongAdminSession() && hasAdminSession(await cookies());
-  const staffingCards: Record<string, StaffingCard> = staffingEvents.length && (allowPublicAssignments || allowAdminPreview)
-    ? await loadStaffingCards(staffingEvents, allowPublicAssignments ? { allowPublicAssignments: true } : { allowAdminPreview: true }).catch(() => ({})) : {};
+  const selected = eventId && checklistEvents.find((event) => event.date === requestedDate &&
+    (event.source_event_id ?? String(event.id)) === eventId && activeIds.has(event.id) && !submitted.has(`${event.date}:${event.id}`));
+  const [staffingCards, floor, contract] = await Promise.all([
+    staffingEvents.length && (allowPublicAssignments || allowAdminPreview)
+      ? loadStaffingCards(staffingEvents, allowPublicAssignments ? { allowPublicAssignments: true } : { allowAdminPreview: true })
+        .catch((): Record<string, StaffingCard> => ({})) : {} as Record<string, StaffingCard>,
+    selected && eventId ? loadStaffFloorReadiness(selected.date, [eventId]).then((plans) => plans[eventId]).catch(() => undefined) : undefined,
+    selected && eventId && view === "overview" ? loadStaffContract(eventId, selected.date).catch(() => null) : null,
+  ]);
   const staffingPrefills = Object.fromEntries(staffingEvents.flatMap((event) => {
     const names = staffingCards[`${event.date}:${event.eventId}`]?.names;
     return names?.length ? [[event.eventId, names]] : [];
@@ -69,6 +78,14 @@ export default async function ChecklistsPage({
       activeEventIds={activeEventIds}
       events={checklistEvents}
       initialRecords={initialRecords}
+      workspace={view === "overview" ? "overview" : "checklist"}
+      selectedDetails={selected && eventId ? {
+        eventId, date: selected.date, floor,
+        partyContact: contract?.originalDocument?.poc?.name,
+        food: contract?.foodPackages,
+        entertainment: contract?.entertainment.map((item) => item.name),
+        needsReview: contract?.needsReview,
+      } : undefined}
       staffingPrefills={staffingPrefills}
       sourceWarning={eventPlanWindow.sourceWarning}
     />

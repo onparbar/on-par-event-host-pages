@@ -1,5 +1,5 @@
 import type { ChecklistRecord } from "@/lib/checklist-model";
-import { checklistReadiness } from "@/lib/checklist-readiness";
+import { checklistReadiness, nextChecklistTask } from "@/lib/checklist-readiness";
 import { easternDateValue } from "@/lib/event-lifecycle";
 import { addCalendarDays, isValidEntertainmentDate, parseClockTime, zonedDateTimeToIso } from "@/lib/entertainment/time";
 import type { EventPlan, EventPlanSyncState } from "@/lib/event-plans/types";
@@ -16,6 +16,7 @@ export type OperationalEventSummary = {
   checklistStatus: "not-started" | "in-progress" | "submitted" | "unavailable";
   checklistCompleted: number;
   checklistTotal: number;
+  nextTask: string | null;
   hostAssigned: boolean;
 };
 
@@ -67,7 +68,8 @@ export function buildOperationalEventSummaries(
     else if (!sourceSyncedAt) attention.push("Source refresh not verified");
     else if (sourceUpdatedAt && Date.parse(sourceUpdatedAt) > Date.parse(sourceSyncedAt)) attention.push("Source changed after refresh");
     if (records === null) attention.push("Checklist status unavailable");
-    const readiness = checklistReadiness(plan, { tasks: record?.tasks ?? {}, bwa: record?.bwa ?? "", taskEvidence: record?.taskEvidence });
+    const state = { tasks: record?.tasks ?? {}, bwa: record?.bwa ?? "", taskEvidence: record?.taskEvidence };
+    const readiness = checklistReadiness(plan, state);
     return {
       event: operationalEventFromPlan(plan),
       startsAt: window?.startsAt ?? null,
@@ -78,6 +80,8 @@ export function buildOperationalEventSummaries(
       checklistStatus: records === null || ambiguousIds.has(plan.id) ? "unavailable" : record?.status === "submitted" ? "submitted" : record ? "in-progress" : "not-started",
       checklistCompleted: readiness.completed,
       checklistTotal: readiness.total,
+      nextTask: !records || ambiguousIds.has(plan.id) || record?.status === "submitted"
+        ? null : nextChecklistTask(readiness, state)?.label ?? null,
       hostAssigned: Boolean(record?.bwa.trim()),
     };
   }).sort((left, right) => left.event.date.localeCompare(right.event.date) || (left.startsAt ?? "~").localeCompare(right.startsAt ?? "~") || left.event.eventName.localeCompare(right.event.eventName));

@@ -1,0 +1,80 @@
+.op-home .op-home-controls input[type="date"] {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  min-height: 44px;
+  padding: 0 9px;
+  width: 148px;
+}
+
+.op-home > .op-hint {
+  margin-bottom: 14px;
+}
+
+.op-home .op-event h2,
+.op-home .op-event .op-meta span,
+.op-home .op-event .op-hint {
+  overflow-wrap: anywhere;
+}
+
+.op-home .op-event > .op-hint {
+  flex: 1;
+}
+
+.op-ui .op-roster {
+  max-height: min(18rem, 40vh);
+  overflow: auto;
+}
+
+.op-ui .op-roster fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+
+.op-ui .op-roster legend {
+  padding: 8px 0 4px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.op-ui .op-roster .op-choice {
+  cursor: pointer;
+  padding: 5px 3px;
+}
+
+.op-ui .op-roster .op-choice:has(:checked) {
+  background: var(--mint);
+}
+
+.op-home .op-week {
+  margin-top: 24px;
+}
+
+.op-home .op-week > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(133px, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.op-home .op-week .op-outline {
+  padding: 6px;
+  font-size: 13px;
+}
+
+.op-home .op-week [aria-current="date"] {
+  border-color: var(--action);
+  background: var(--mint);
+}
+
+@media (max-width: 550px) {
+  .op-home .op-home-controls,
+  .op-home .op-home-controls .op-search {
+    width: 100%;
+  }
+  .op-home .op-home-controls input[type="date"] {
+    width: 144px;
+    font-size: 16px;
+  }
+}

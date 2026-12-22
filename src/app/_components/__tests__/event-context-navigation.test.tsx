@@ -53,9 +53,9 @@ describe("event navigation without personal-name preference", () => {
     expect(values.has(STAFF_CONTEXT_STORAGE_KEY)).toBe(false);
   });
 
-  it("opens an exact checklist immediately without a staff argument or operational writes", () => {
+  it("opens the exact event overview without a staff argument or operational writes", () => {
     provider().openStaffEvent(event);
-    expect(hooks.push).toHaveBeenCalledExactlyOnceWith("/checklists?date=2026-12-10&eventId=source%3Aparty-501");
+    expect(hooks.push).toHaveBeenCalledExactlyOnceWith("/checklists?view=overview&date=2026-12-10&eventId=source%3Aparty-501");
     expect(JSON.parse(values.get(EVENT_CONTEXT_STORAGE_KEY)!)).toEqual({ version: 1, event });
     expect(provider()).not.toHaveProperty("staffName");
   });
@@ -76,7 +76,7 @@ describe("event navigation without personal-name preference", () => {
     storage.setItem.mockImplementation(() => { throw new Error("Blocked storage"); });
     provider(); hooks.effects.shift()!();
     provider().openStaffEvent(event);
-    expect(hooks.push).toHaveBeenCalledWith("/checklists?date=2026-12-10&eventId=source%3Aparty-501");
+    expect(hooks.push).toHaveBeenCalledWith("/checklists?view=overview&date=2026-12-10&eventId=source%3Aparty-501");
     expect(provider()).not.toHaveProperty("staffName");
   });
 });

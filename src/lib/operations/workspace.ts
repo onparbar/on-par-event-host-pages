@@ -40,6 +40,7 @@ export type WorkspacePayload = {
   record: ChecklistRecord | null;
   /** Event assignment labels, not an authenticated identity. */
   assignedStaffNames?: string[];
+  canAssignStaff?: boolean;
   activities: WorkspaceActivity[];
   eventStartAt: string | null;
   eventEndAt: string | null;

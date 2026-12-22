@@ -1,18 +1,14 @@
 import { cookies } from "next/headers";
-import {
-  PortalPageHeader,
-  PortalShell,
-  PortalStatusBadge,
-} from "@/app/_components/PortalShell";
+import { PortalShell } from "@/app/_components/PortalShell";
 import { loadAdminState } from "@/lib/admin-state";
 import { hasAdminSession, requiresStrongAdminSession } from "@/lib/admin-auth";
-import { checklistEventsForPlans } from "@/lib/checklist-events";
-import { activeEvents, easternDateValue } from "@/lib/event-lifecycle";
+import { easternDateValue } from "@/lib/event-lifecycle";
 import { addCalendarDays, isValidEntertainmentDate } from "@/lib/entertainment/time";
 import { listChecklistRecords } from "@/lib/checklist-storage";
 import { buildOperationalEventSummaries } from "@/lib/operations/command-center";
 import { EventCommandCenter } from "@/app/_components/EventCommandCenter";
 import { loadStaffEventPlans } from "@/lib/operations/staff-events";
+import { loadStaffFloorReadiness } from "@/lib/operations/staff-floor-readiness";
 import { loadStaffingCards, type StaffingCard } from "@/lib/staffing/service";
 
 export const dynamic = "force-dynamic";
@@ -34,39 +30,31 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     ...eventPlanWindow.plans.filter((plan) => plan.date >= today && plan.date <= through),
     ...(selectedDay?.plans.filter((plan) => plan.date === date) ?? []),
   ].filter((plan) => !plan.source_event_id?.startsWith("vip-"));
-  const visibleEvents = activeEvents(
-    plans,
-    adminState.archivedEventIds,
-    now,
-  );
-  const visibleFloorPlanDates = new Set(visibleEvents.map((event) => event.date)).size;
-  const checklistEvents = checklistEventsForPlans(plans);
-  const visibleChecklists = activeEvents(
-    checklistEvents,
-    adminState.archivedEventIds,
-    now,
-  );
   const operationalEvents = buildOperationalEventSummaries(
     plans.filter((event) => !adminState.archivedEventIds.includes(event.id)),
     checklistRecords,
     eventPlanWindow.sync,
-  ).map(({ attention: _privateReasons, hostAssigned: _checklistHost, ...card }) => card);
-  const assignedStaffByEvent = Object.fromEntries((checklistRecords ?? [])
-    .filter((record) => record.bwa.trim())
-    .map((record) => [`${record.eventDate}:${record.eventId}`, record.bwa]));
-  const staffingEvents = operationalEvents.flatMap(({ event, startsAt, endsAt }) =>
-    event.date >= today && !event.eventId.startsWith("vip-")
+  ).map(({ attention, hostAssigned: _checklistHost, ...card }) => ({
+    ...card,
+    // Never send internal source/review reasons to the home screen.
+    reviewHint: attention.length ? attention.includes("Contract needs review")
+      ? "Check the contract with a manager." : "Confirm event details with a manager." : null,
+  }));
+  const selectedEvents = operationalEvents.filter(({ event }) => event.date === date);
+  const staffingEvents = selectedEvents.flatMap(({ event, startsAt, endsAt }) =>
+    event.date >= today
       ? [{ eventId: event.eventId, date: event.date, startAt: startsAt, endAt: endsAt }] : []);
   const allowPublicAssignments = process.env.EVENT_HOST_PUBLIC_STAFFING_ENABLED === "true";
   const staffingEnabled = allowPublicAssignments || requiresStrongAdminSession();
-  const staffingByEvent: Record<string, StaffingCard> = staffingEnabled ? Object.fromEntries(operationalEvents
-    .filter(({ event }) => !event.eventId.startsWith("vip-"))
+  const staffingByEvent: Record<string, StaffingCard> = staffingEnabled ? Object.fromEntries(selectedEvents
     .map(({ event }) => [`${event.date}:${event.eventId}`, { names: [], status: "unverified" as const }])) : {};
-  if (staffingEnabled && staffingEvents.length) {
-    Object.assign(staffingByEvent, await loadStaffingCards(staffingEvents, {
+  const [floorReadiness, staffing] = await Promise.all([
+    selectedEvents.length ? loadStaffFloorReadiness(date, selectedEvents.map(({ event }) => event.eventId)) : {},
+    staffingEnabled && staffingEvents.length ? loadStaffingCards(staffingEvents, {
       now, ...(allowPublicAssignments ? { allowPublicAssignments: true } : hasAdminSession(await cookies()) ? { allowAdminPreview: true } : { allowPublicStatus: true }),
-    }).catch(() => ({})));
-  }
+    }).catch(() => ({})) : {},
+  ]);
+  Object.assign(staffingByEvent, staffing);
 
   return (
     <PortalShell
@@ -74,26 +62,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       sectionSubtitle="Unified operations portal"
       sectionTitle="Event Host"
     >
-      <PortalPageHeader
-        aside={
-          <div className="portal-status-row">
-            <PortalStatusBadge tone="success">
-              {visibleEvents.length} active events
-            </PortalStatusBadge>
-            <PortalStatusBadge>
-              {visibleFloorPlanDates} floor-plan dates
-            </PortalStatusBadge>
-            <PortalStatusBadge>
-              {visibleChecklists.length} active checklists
-            </PortalStatusBadge>
-          </div>
-        }
-        description="See today’s events and the week ahead, then open an event to get to work."
-        eyebrow="On Par operations"
-        title="Event Host Portal"
-      />
       <EventCommandCenter
-        assignedStaffByEvent={assignedStaffByEvent}
+        floorReadiness={floorReadiness}
         staffingByEvent={staffingByEvent}
         events={operationalEvents}
         initialNow={now.toISOString()}

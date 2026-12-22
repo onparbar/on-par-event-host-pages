@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import Page from "../page";
 import AddOnsPage from "@/app/event-host-addons/page";
 import { loadStaffEventPlans } from "@/lib/operations/staff-events";
+import { loadStaffContract } from "@/lib/operations/staff-contract";
+import { loadStaffFloorReadiness } from "@/lib/operations/staff-floor-readiness";
 import { loadStaffingCards } from "@/lib/staffing/service";
 import { hasAdminSession, requiresStrongAdminSession } from "@/lib/admin-auth";
 import { defaultChecklistState, type ChecklistRecord } from "@/lib/checklist-model";
@@ -10,6 +12,8 @@ vi.mock("@/lib/admin-state", () => ({ loadAdminState: async () => ({ archivedEve
 vi.mock("next/headers", () => ({ cookies: async () => new Map() }));
 vi.mock("@/lib/admin-auth", () => ({ hasAdminSession: vi.fn(() => false), requiresStrongAdminSession: vi.fn(() => false) }));
 vi.mock("@/lib/operations/staff-events", () => ({ loadStaffEventPlans: vi.fn() }));
+vi.mock("@/lib/operations/staff-contract", () => ({ loadStaffContract: vi.fn(async () => null) }));
+vi.mock("@/lib/operations/staff-floor-readiness", () => ({ loadStaffFloorReadiness: vi.fn(async () => ({})) }));
 vi.mock("@/lib/staffing/service", () => ({ loadStaffingCards: vi.fn(async () => ({})) }));
 vi.mock("../ChecklistsClient", () => ({ default: () => null }));
 
@@ -18,6 +22,41 @@ const plan = { id: 77, name: "Sanitized Saturday draft", date: "2026-10-24", day
 const record: ChecklistRecord = { ...defaultChecklistState(plan.date), eventId: plan.id, eventName: plan.name, eventDate: plan.date, poc: "",
   status: "draft", updatedAt: "2026-10-24T20:00:00Z", submittedAt: null };
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+describe("event overview selection", () => {
+  it("projects only the matching staff-safe details and no private fields from the contract", async () => {
+    vi.mocked(loadStaffEventPlans).mockResolvedValue({ plans: [plan], sync: null, sourceWarning: "", unfinishedEventIds: [], savedChecklistRecords: [record] });
+    const identity = { eventId: "77", date: plan.date, name: plan.name, time: plan.time };
+    vi.mocked(loadStaffContract).mockResolvedValueOnce({
+      event: { ...identity, rooms: plan.rooms, guestCount: 20 }, foodPackages: ["Taco Bar"], food: [], beverages: [],
+      entertainment: [{ name: "Bowling", quantity: "2", time: null, duration: null }],
+      sourceUpdatedAt: null, syncedAt: null, sourceLabel: "Saved Tripleseat details", detailsOmitted: false, needsReview: false,
+      originalDocument: {
+        event: { ...identity, areas: plan.rooms, guestCount: "20" }, version: "tripleseat-staff-contract-v1",
+        poc: { name: "Pat Example", email: "private@example.invalid", phone: "555-0100" },
+        sections: [], notes: ["Not for the summary"], detailsOmitted: false, needsReview: false,
+      },
+    });
+    const floor = { status: "seating-review", coveredSeats: 0, message: "No assigned seats" } as const;
+    vi.mocked(loadStaffFloorReadiness).mockResolvedValueOnce({ "77": floor });
+    const tree = await Page({ searchParams: Promise.resolve({ date: plan.date, eventId: "77", view: "overview" }) });
+    expect(loadStaffContract).toHaveBeenCalledExactlyOnceWith("77", plan.date);
+    expect(loadStaffFloorReadiness).toHaveBeenCalledExactlyOnceWith(plan.date, ["77"]);
+    expect(tree.props.workspace).toBe("overview");
+    expect(tree.props.selectedDetails).toEqual({
+      eventId: "77", date: plan.date, partyContact: "Pat Example", food: ["Taco Bar"], entertainment: ["Bowling"], floor, needsReview: false,
+    });
+    expect(tree.props.initialRecords[0].poc).toBe("");
+  });
+
+  it.each([{ date: plan.date, eventId: "78" }, { date: "2026-10-25", eventId: "77" }, { eventId: "77" }])("never substitutes another party for %o", async (query) => {
+    vi.mocked(loadStaffEventPlans).mockResolvedValue({ plans: [plan], sync: null, sourceWarning: "", unfinishedEventIds: [], savedChecklistRecords: [record] });
+    const tree = await Page({ searchParams: Promise.resolve({ ...query, view: "overview" }) });
+    expect(tree.props.selectedDetails).toBeUndefined();
+    expect(loadStaffContract).not.toHaveBeenCalled();
+    expect(loadStaffFloorReadiness).not.toHaveBeenCalled();
+  });
+});
 
 describe("past unfinished checklist access", () => {
   it("passes the exact displayed assigned team to Add-Ons, including retained manual names under review, not another date's team", async () => {

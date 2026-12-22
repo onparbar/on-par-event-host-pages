@@ -117,7 +117,10 @@ export async function loadEventWorkspace(requestedEventId: string, date: string 
   const settings = normalizeWorkspaceSettings((admin?.tasks as Record<string, unknown> | undefined)?.[WORKSPACE_SETTINGS_KEY]);
   let assignedStaffNames: string[] = [];
   const eventWindow = operationalEventWindow(event);
-  if (!unsafeRecordIdentity && !cancelled && !sourceEventId.startsWith("vip-") && (!event.source_event_id || event.source_event_id === sourceEventId) && eventWindow && process.env.EVENT_HOST_PUBLIC_STAFFING_ENABLED === "true") {
+  const canAssignStaff = !unsafeRecordIdentity && !cancelled && !sourceEventId.startsWith("vip-") &&
+    (!event.source_event_id || event.source_event_id === sourceEventId) && Boolean(eventWindow) &&
+    process.env.EVENT_HOST_PUBLIC_STAFFING_ENABLED === "true";
+  if (canAssignStaff && eventWindow) {
     try {
       const cards = await (options.loadStaffing ?? loadStaffingCards)([{
         eventId: sourceEventId, date: event.date, startAt: eventWindow.startsAt, endAt: eventWindow.endsAt,
@@ -127,7 +130,7 @@ export async function loadEventWorkspace(requestedEventId: string, date: string 
       warnings.push("The assigned event team could not be loaded. Saved checklist staff names remain available; no different team was substituted.");
     }
   }
-  return { ...buildWorkspacePayload({ event, record, reservations, sourceEventIds, scheduleAvailable, cancelled, warnings, settings }), assignedStaffNames };
+  return { ...buildWorkspacePayload({ event, record, reservations, sourceEventIds, scheduleAvailable, cancelled, warnings, settings }), assignedStaffNames, canAssignStaff };
 }
 
 export async function saveEventWorkspaceAction(requestedEventId: string, date: string | null, action: WorkspaceAction, options: WorkspaceStorageOptions = {}) {

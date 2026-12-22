@@ -52,9 +52,9 @@ describe("read-only event workspace storage", () => {
     const deps = await options();
     const loadStaffing = vi.fn(async () => ({ [`${workspaceEvent.date}:88`]: { names: ["Wrong event staff"], status: "assigned" as const } }));
     vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", "true");
-    expect((await loadEventWorkspace("77", workspaceEvent.date, { ...deps, loadStaffing }))?.assignedStaffNames).toEqual([]);
+    expect(await loadEventWorkspace("77", workspaceEvent.date, { ...deps, loadStaffing })).toMatchObject({ assignedStaffNames: [], canAssignStaff: true });
     vi.stubEnv("EVENT_HOST_PUBLIC_STAFFING_ENABLED", "false"); loadStaffing.mockClear();
-    expect((await loadEventWorkspace("77", workspaceEvent.date, { ...deps, loadStaffing }))?.assignedStaffNames).toEqual([]);
+    expect(await loadEventWorkspace("77", workspaceEvent.date, { ...deps, loadStaffing })).toMatchObject({ assignedStaffNames: [], canAssignStaff: false });
     expect(loadStaffing).not.toHaveBeenCalled(); vi.unstubAllEnvs();
   });
 

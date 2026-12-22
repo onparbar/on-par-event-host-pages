@@ -54,6 +54,24 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("password-free inline staffing picker", () => {
+  it("searches published and manual names without dropping selected employees hidden by the filter", async () => {
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ ...roster, manualEmployees: [{ ...MANUAL_BROOKE, conflict: false }] }))
+      .mockResolvedValueOnce(Response.json({ version: 8 }));
+    vi.stubGlobal("fetch", request); await load();
+    const search = (value: string) => {
+      const input = tree().find(({ type, props }) => type === "input" && props.type === "search")!;
+      (input.props.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
+    };
+    search("  JOR ");
+    expect(render()).toContain("Jordan"); expect(render()).not.toContain("Casey");
+    search("no such name");
+    expect(render()).toContain("No matching staff"); expect(checkboxes()).toHaveLength(0);
+    search("brooke");
+    expect(checkboxes()).toHaveLength(1); checkboxes()[0].props.onChange!();
+    await click("Save staffing team (3)");
+    expect(body(request, 1).choices).toEqual([{ shiftId: "shift-1" }, { shiftId: "shift-2" }, { manualEmployeeId: MANUAL_BROOKE.employeeId }]);
+    expect(globalThis.confirm).not.toHaveBeenCalled();
+  });
   it("labels Brooke as manual, saves alongside multiple staff without a fake shift, and permits removal", async () => {
     const manual = { ...MANUAL_BROOKE, conflict: false };
     const request = vi.fn().mockResolvedValueOnce(Response.json({ ...roster, manualEmployees: [manual], selectedManualEmployeeIds: [] }))

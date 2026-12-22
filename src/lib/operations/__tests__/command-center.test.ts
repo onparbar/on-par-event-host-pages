@@ -27,7 +27,18 @@ describe("event command center", () => {
     const [event] = buildOperationalEventSummaries([plan({ needs_review: true, rooms: [], synced_at: null })], null, null);
     expect(event.attention).toEqual(["Contract needs review", "Reserved area missing", "Source refresh not verified", "Checklist status unavailable"]);
     expect(event.checklistStatus).toBe("unavailable");
+    expect(event.nextTask).toBeNull();
     expect(event.hostAssigned).toBe(false);
+  });
+  it("uses the first applicable checklist task, advancing only on completion evidence and hiding tasks after submission", () => {
+    const source = plan();
+    const applicable = checklistReadiness(source, { tasks: {}, bwa: "" }).tasks.filter((task) => task.applicability !== "optional");
+    const key = applicable[0].key;
+    const draft = { eventId: 1, eventDate: source.date, status: "draft" as const, tasks: { [key]: true }, bwa: "Staff" };
+    expect(buildOperationalEventSummaries([source], [draft], null)[0].nextTask).toBe(applicable[0].label);
+    const saved = { ...draft, taskEvidence: { [key]: { employeeName: "Staff", completedAt: now.toISOString() } } };
+    expect(buildOperationalEventSummaries([source], [saved], null)[0].nextTask).toBe(applicable[1].label);
+    expect(buildOperationalEventSummaries([source], [{ ...saved, status: "submitted" }], null)[0].nextTask).toBeNull();
   });
   it("does not claim freshness from a synchronization of a different date window", () => {
     const [event] = buildOperationalEventSummaries([plan({ synced_at: null })], [], { windowStart: "2026-10-01", windowEnd: "2026-10-10", status: "success", eventCount: 1, startedAt: now.toISOString(), completedAt: now.toISOString(), lastSuccessfulSyncAt: now.toISOString(), errorMessage: null });

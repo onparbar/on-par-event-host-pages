@@ -1,0 +1,47 @@
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+
+.staff {
+  scroll-margin-block-start: 100px;
+}
+
+.staff > div + div {
+  margin-top: 14px;
+}
+
+.link {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.tasks label + label {
+  border-top: 1px solid var(--line);
+}
+
+.tasks label:focus-visible {
+  outline: 2px solid #297025;
+}
+
+@media print {
+  .tasks[hidden] {
+    display: block !important;
+  }
+
+  .tasks label {
+    display: flex;
+    gap: 8px;
+    break-inside: avoid;
+  }
+}

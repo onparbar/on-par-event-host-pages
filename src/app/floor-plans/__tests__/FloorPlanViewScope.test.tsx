@@ -18,12 +18,12 @@ vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
   return { ...actual, useState: (initial: unknown) => localState.enabled ? [localState.eventId, (eventId: string | null) => { localState.eventId = eventId; }] : actual.useState(initial) };
 });
-vi.mock("next/navigation", () => ({ usePathname: () => "/floor-plans", useRouter: () => router }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/floor-plans", useSearchParams: () => new URLSearchParams(), useRouter: () => router }));
 vi.mock("@/app/_components/EventContext", () => ({
   useEventContext: () => ({ ...context, ready: true, staffName: "Carlos", eventHref: (path: string) => path, switchEvent: vi.fn() }),
   EventSelectionBridge: () => null,
 }));
-vi.mock("@/app/_components/EventWorkspace", () => ({ EventWorkspaceReminders: () => null }));
+vi.mock("@/app/_components/EventWorkspace", () => ({ useEventWorkspace: () => null, EventWorkspaceReminders: () => null }));
 
 import FloorPlansClient from "../FloorPlansClient";
 import PublishedFloorPlanMap, { PublishedFloorPlanMapView } from "../PublishedFloorPlanMap";

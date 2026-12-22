@@ -2,14 +2,16 @@ import { isValidEntertainmentDate } from "@/lib/entertainment/time";
 import type { OperationalEventSummary } from "./command-center";
 
 export const STAFF_CONTEXT_STORAGE_KEY = "event-host:selected-staff:v1";
+export const STAFF_OVERVIEW = "/checklists?view=overview";
 export const STAFF_WORKSPACE_NAVIGATION = [
-  { href: "/checklists", label: "Checklists" },
+  { href: STAFF_OVERVIEW, label: "Overview" },
+  { href: "/checklists", label: "Checklist" },
   { href: "/contract", label: "Contract" },
-  { href: "/set-up", label: "Set Up" },
-  { href: "/floor-plans", label: "Floor Plans" },
+  { href: "/floor-plans", label: "Floor plan" },
+  { href: "/set-up", label: "Set up" },
+  { href: "/itineraries", label: "Itinerary" },
   { href: "/entertainment-schedules", label: "Entertainment" },
-  { href: "/event-host-addons", label: "Add-ons & Refills" },
-  { href: "/itineraries", label: "Itineraries" },
+  { href: "/event-host-addons", label: "Add-ons & refills" },
 ] as const;
 
 export function isStaffWorkspaceRoute(pathname: string) {

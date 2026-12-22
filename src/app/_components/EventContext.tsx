@@ -12,7 +12,7 @@ import {
   validatedOperationalEvent,
   type SelectedOperationalEvent,
 } from "@/lib/operations/event-context";
-import { STAFF_CONTEXT_STORAGE_KEY, eventSelectionHref } from "@/lib/operations/staff-workspace";
+import { STAFF_CONTEXT_STORAGE_KEY, STAFF_OVERVIEW, eventSelectionHref } from "@/lib/operations/staff-workspace";
 
 type EventContextValue = {
   selectedEvent: SelectedOperationalEvent | null;
@@ -80,7 +80,7 @@ export function EventContextProvider({ children }: { children: ReactNode }) {
     if (!safe) return;
     selectionCleared.current = false;
     persist(safe);
-    router.push(operationalEventHref("/checklists", safe));
+    router.push(operationalEventHref(STAFF_OVERVIEW, safe));
   }, [persist, router]);
   const switchEvent = useCallback(() => {
     selectionCleared.current = true;

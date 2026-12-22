@@ -9,8 +9,8 @@ import { eventFoodDeliveryState, type EventFoodDelivery } from "@/lib/gotab/deli
 import { formatEntertainmentIntervalHours } from "@/lib/entertainment/duration";
 import { ENTERTAINMENT_UPDATE_CHANNEL } from "@/lib/entertainment/live-updates";
 import { subscribeStaffingUpdates } from "@/lib/staffing/live-updates";
+import { isStaffWorkspaceRoute } from "@/lib/operations/staff-workspace";
 
-const WORKSPACE_PATHS = new Set(["/checklists", "/set-up", "/floor-plans", "/entertainment-schedules", "/event-host-addons", "/itineraries"]);
 type WorkspaceContextValue = {
   payload: WorkspacePayload | null;
   now: Date;
@@ -28,7 +28,7 @@ export function workspaceClock(value: string | null, includeDate = false) {
 export function EventWorkspaceProvider({ children }: { children: ReactNode }) {
   const { selectedEvent, requestedEventId, ready } = useEventContext();
   const pathname = usePathname();
-  const scope = ready && selectedEvent && WORKSPACE_PATHS.has(pathname) && (pathname !== "/floor-plans" || requestedEventId) ? `${selectedEvent.eventId}|${selectedEvent.date}` : null;
+  const scope = ready && selectedEvent && isStaffWorkspaceRoute(pathname) && (pathname !== "/floor-plans" || requestedEventId) ? `${selectedEvent.eventId}|${selectedEvent.date}` : null;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const visitRef = useRef({ scope });
@@ -145,9 +145,13 @@ export function EventWorkspaceReminders() {
   const { payload, state, error } = workspace;
   const disabled = state === "saving" || !workspaceAssignedStaff(payload) || payload.record?.status === "submitted";
   return <section className="event-workspace-reminders" aria-label="Event reminders">
-    <div className="workspace-section-heading"><strong>{due.length ? `${due.length} event reminder${due.length === 1 ? "" : "s"}` : "Event reminders"}</strong><span role="status">{state === "saving" ? "Saving…" : state === "error" ? "Not saved" : "Shared progress saved"}</span></div>
+    {state === "saving" && <span role="status">Saving reminder…</span>}
+    <details className="staff-reminder-settings">
+    <summary>{due.length ? `${due.length} event reminder${due.length === 1 ? "" : "s"}` : "Event reminders"}</summary>
     <button type="button" aria-pressed={sound} onClick={() => { if (!sound) { audio.current ??= new AudioContext(); void audio.current.resume(); } setSound(!sound); }}>{sound ? "Mute sound" : "Enable sound"}</button>
     <small>In-app alerts while this event is open. All times Eastern.</small>
+    {!due.length && <p>No reminders due.</p>}
+    </details>
     {error ? <p role="alert">{error} <button onClick={workspace.refresh} type="button">Refresh</button></p> : null}
     {due.map((reminder) => {
       const activity = payload.activities.find((item) => item.id === reminder.activityId);
@@ -164,7 +168,6 @@ export function EventWorkspaceReminders() {
         </div>
       </article>;
     })}
-    {!due.length ? <p>No reminders due. Acknowledging a reminder does not complete its task.</p> : null}
   </section>;
 }
 
@@ -222,12 +225,39 @@ export function EventWorkspaceRequests() {
     return () => { active = false; controller?.abort(); window.clearInterval(timer); window.removeEventListener("focus", load); window.removeEventListener("online", load); document.removeEventListener("visibilitychange", load); };
   }, [id, kitchenId]);
   if (!workspace?.payload) return null;
-  return <FoodRequestsDisclosure foodCount={workspace.payload.event.food.length} deliveries={history && history.eventId === id ? history.deliveries : null} error={error}><ul>{workspace.payload.event.food.map((item) => <li key={item}>{item}</li>)}</ul><p>Opening this tab does not order the included food. VIP booked food awaits explicit customer arrival confirmation.</p>
-    <h3>Saved food requests & delivery</h3>{error ? <p role="alert">{error}</p> : null}
-    {history && history.eventId === id ? history.deliveries.length ? <div className="workspace-activity-grid">{history.deliveries.map((delivery) => {
-      const key = `workspace:request:${delivery.requestId}:fulfilled`;
-      const fulfilled = workspace.payload?.record?.taskEvidence?.[key];
-      return <article className="workspace-activity" key={delivery.requestId}><strong>{delivery.quantity} × {delivery.foodName} {delivery.panSize}</strong><p>{eventFoodDeliveryState(delivery).label}</p><small>{delivery.requesterName || "Requester not recorded"} · {delivery.requestedAt ? workspaceClock(delivery.requestedAt, true) : "Request time not recorded"}</small>{delivery.notes ? <p>{delivery.notes}</p> : null}{delivery.error ? <p role="alert">{delivery.error}</p> : null}{fulfilled ? <p>Fulfilled by {fulfilled.employeeName} · {workspaceClock(fulfilled.completedAt, true)}</p> : delivery.status === "SENT" ? <button disabled={workspace.state === "saving" || !workspaceAssignedStaff(workspace.payload) || workspace.payload?.cancelled || workspace.payload?.record?.status === "submitted"} onClick={() => void workspace.act({ action: "FULFILL_REQUEST", requestId: delivery.requestId })} type="button">Mark Fulfilled</button> : null}</article>;
-    })}</div> : <p>No saved food requests for this event.</p> : <p>Loading saved requests…</p>}
-  </FoodRequestsDisclosure>;
+  const { payload } = workspace;
+  const requests = history?.eventId === id ? history?.deliveries : null;
+  const recent = requests?.slice().sort((a, b) =>
+    Date.parse(b.requestedAt || b.updatedAt) - Date.parse(a.requestedAt || a.updatedAt));
+  return <>
+    <section className="event-workspace-panel workspace-recent" aria-label="Recent requests">
+      <h3>Recent requests</h3>
+      {error && <p role="alert">{error}</p>}
+      {!error && !recent && <p role="status">Loading saved requests…</p>}
+      {!error && recent?.length === 0 && <p>No requests yet.</p>}
+      {recent?.map((delivery) => {
+        const fulfilled = payload.record?.taskEvidence?.[`workspace:request:${delivery.requestId}:fulfilled`];
+        const result = eventFoodDeliveryState(delivery);
+        return <article key={delivery.requestId}>
+          <div>
+            <strong>{delivery.quantity} × {delivery.foodName} {delivery.panSize}</strong>
+            <small>{delivery.requesterName || "Requester not recorded"} · {delivery.requestedAt ? workspaceClock(delivery.requestedAt, true) : "Request time not recorded"}</small>
+            <span>{result.label}{delivery.orderReference && ` · Order: ${delivery.orderReference}`}</span>
+            {delivery.notes && <p>{delivery.notes}</p>}
+            {delivery.error && <p role="alert">{delivery.error}</p>}
+          </div>
+          {fulfilled ? <small>Fulfilled by {fulfilled.employeeName} · {workspaceClock(fulfilled.completedAt, true)}</small>
+            : result.accepted && <button type="button"
+                disabled={!!error || workspace.state !== "saved" || !workspaceAssignedStaff(payload) || payload.cancelled || payload.record?.status === "submitted"}
+                onClick={() => void workspace.act({ action: "FULFILL_REQUEST", requestId: delivery.requestId })}>
+                Mark Fulfilled
+              </button>}
+        </article>;
+      })}
+    </section>
+    <FoodRequestsDisclosure foodCount={payload.event.food.length} deliveries={requests ?? null} error={error}>
+      <ul>{payload.event.food.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      <p>Opening this tab does not order the included food. VIP booked food awaits explicit customer arrival confirmation.</p>
+    </FoodRequestsDisclosure>
+  </>;
 }

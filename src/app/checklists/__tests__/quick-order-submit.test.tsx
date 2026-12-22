@@ -33,7 +33,7 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
 vi.mock("@/app/_components/EventContext", () => ({ EventSelectionBridge: () => null,
   useEventContext: () => ({ preferredEventId: hooks.preferredEventId, ready: true, selectEvent: vi.fn(), clearEvent: vi.fn(), staffName: hooks.staffName }) }));
 vi.mock("@/app/_components/PortalShell", () => ({ PortalPageHeader: () => null, PortalShell: () => null, PortalStatusBadge: () => null }));
-vi.mock("@/app/_components/EventWorkspace", () => ({ useEventWorkspace: () => ({ payload: hooks.workspacePayload }) }));
+vi.mock("@/app/_components/EventWorkspace", () => ({ EventWorkspaceRequests: () => null, useEventWorkspace: () => ({ payload: hooks.workspacePayload }) }));
 
 const event: ChecklistEvent = { id: 77, name: "Redacted event", date: "2026-11-03", dateLabel: "Tuesday, November 3", day: "Tuesday", time: "5:00 PM - 8:00 PM",
   rooms: ["VIP 1"], guest_count: 20, color: "#18332F", food: ["1 × Wing Platter"], drink_options: [], entertainment: [], verification_status: "Verified",
@@ -68,7 +68,7 @@ function treeText(node: unknown): string {
   if (Array.isArray(node)) return node.map(treeText).join(" ");
   return node && typeof node === "object" ? treeText((node as ReactElement<any>).props?.children) : "";
 }
-function render(workspace: "addons" | "checklist" = "addons", staffingPrefills?: Record<string, string[]>) {
+function render(workspace: "addons" | "checklist" | "overview" = "addons", staffingPrefills?: Record<string, string[]>) {
   hooks.stateIndex = 0; hooks.refIndex = 0; hooks.effects = [];
   return ChecklistsClient({ activeEventIds: [77, 88], events, initialRecords, workspace, staffingPrefills })!;
 }
@@ -94,6 +94,56 @@ beforeEach(() => {
   vi.stubGlobal("window", { dispatchEvent: vi.fn(), location: { reload: vi.fn() }, setTimeout: vi.fn((callback) => { hooks.timers.push(callback); return hooks.timers.length; }), clearTimeout: vi.fn() });
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+describe("overview and checklist", () => {
+  it("marks exactly the proposed task with the assigned team and blocks switching until saved", () => {
+    const fetch = acceptFetch();
+    hooks.preferredEventId = "77";
+    initialRecords = [];
+    const staffing = { "77": ["Host A", "Host B"] };
+    const tree = render("overview", staffing);
+    expect(treeText(tree)).toContain("Confirm 2 copies");
+    expect(treeText(tree)).not.toContain(otherEvent.name);
+    expect(findElement(tree, (node) => node.type === AddOnQuickOrder)).toBeNull();
+    const go = findElement(tree, (node) => node.props?.href === `/checklists?date=${event.date}&eventId=77`)!;
+    expect(go.props.prefetch).toBe(false);
+    const button = findElement(tree, (node) => node.type === "button" && treeText(node).includes("Mark done"))!;
+    expect(button.props.disabled).toBe(false);
+    button.props.onClick();
+    const after = currentState();
+    expect(Object.keys(after.tasks).filter((key) => after.tasks[key])).toEqual(["tripleseat-contract-printed"]);
+    expect(after.taskEvidence?.["tripleseat-contract-printed"].employeeName).toBe("Host A, Host B");
+    expect(after.food).toEqual(defaultChecklistState(event.date).food);
+    const edited = render("overview", staffing);
+    expect(treeText(edited)).toContain("Place one copy");
+    expect(findElement(edited, (node) => node.type === "button" && treeText(node).includes("Mark done"))!.props.disabled).toBe(true);
+    const preventDefault = vi.fn();
+    findElement(edited, (node) => node.props?.href === `/checklists?date=${event.date}&eventId=77`)!.props.onNavigate({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps sign-off locked when no team or BWA is available", () => {
+    initialRecords = [];
+    const tree = render("overview");
+    expect(treeText(tree)).toContain("Assign staff");
+    expect(findElement(tree, (node) => node.type === "button" && treeText(node).includes("Mark done"))!.props.disabled).toBe(true);
+    expect(currentState().taskEvidence).toEqual({});
+  });
+
+  it("opens the next phase by default, then lets staff inspect another without changing checkmarks", () => {
+    const fetch = acceptFetch();
+    const section = (key: string) => findElement(render("checklist"), (node) => node.props?.["aria-controls"] === `phase-${key}`)!;
+    expect(section("morning-of-event").props["aria-expanded"]).toBe(true);
+    const closing = section("end-of-event");
+    expect(closing.props["aria-expanded"]).toBe(false);
+    closing.props.onClick();
+    expect(section("morning-of-event").props["aria-expanded"]).toBe(false);
+    expect(section("end-of-event").props["aria-expanded"]).toBe(true);
+    expect(currentState().tasks).toEqual(initialRecords![0].tasks);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
 
 describe("simplified add-on explicit submission", () => {
   it("lets a saved manual BWA explicitly resume automatic team updates without changing prior sign-offs", () => {
