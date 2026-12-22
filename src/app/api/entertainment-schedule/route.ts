@@ -1,9 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 
+import { bookingSchedule } from "@/lib/entertainment/booking-schedule";
 import { getEntertainmentDay } from "@/lib/entertainment/sync";
 import { isValidEntertainmentDate } from "@/lib/entertainment/time";
 import { ENTERTAINMENT_TIME_ZONE } from "@/lib/entertainment/types";
+import { getFloorPlanStorage } from "@/lib/floor-plans/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -92,31 +94,20 @@ export async function GET(request: Request) {
   }
 
   try {
-    const days = await Promise.all(dates.map((date) => getEntertainmentDay(date)));
-    const reservations = days
-      .flatMap((day) => day.reservations)
-      .map((reservation) => ({
-        id: reservation.id,
-        operatingDate: reservation.operatingDate,
-        eventId:
-          reservation.tripleseatEventId ?? reservation.localEventId ?? null,
-        eventName: reservation.eventName,
-        resourceId: reservation.resourceId,
-        resourceName: reservation.resourceName,
-        resourceCategory: reservation.resourceCategory,
-        startAt: reservation.startAt,
-        endAt: reservation.endAt,
-        eventColor: reservation.eventColor,
-        source: reservation.source,
-        manualOverride: reservation.manualOverride,
-        needsReview: reservation.needsReview,
-        updatedAt: reservation.updatedAt,
-      }))
-      .sort((left, right) =>
-        `${left.startAt}:${left.resourceId}`.localeCompare(
-          `${right.startAt}:${right.resourceId}`,
-        ),
-      );
+    const storage = getFloorPlanStorage();
+    const days = await Promise.all(dates.map(async (date) => {
+      // Share the schedule's color lookup, but require that read to succeed for availability.
+      const saved = storage.get(date);
+      const [day, plan] = await Promise.all([
+        getEntertainmentDay(date, { readOnly: true, floorPlanStorage: { get: () => saved } }),
+        saved,
+      ]);
+      return bookingSchedule(day.reservations, plan);
+    }));
+    const reservations = days.flat().sort((left, right) =>
+      Date.parse(left.startAt) - Date.parse(right.startAt) ||
+      left.resourceId.localeCompare(right.resourceId),
+    );
 
     return NextResponse.json(
       {

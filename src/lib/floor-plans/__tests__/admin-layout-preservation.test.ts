@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bookingSchedule } from "@/lib/entertainment/booking-schedule";
 import { createMemoryEntertainmentStorage, setEntertainmentStorageForTests } from "@/lib/entertainment/storage";
 import { createMemoryEventPlanStorage, setEventPlanStorageForTests } from "@/lib/event-plans/storage";
 import { syncEventPlanWindow } from "@/lib/event-plans/sync";
@@ -41,6 +42,36 @@ afterEach(() => {
 });
 
 describe("saved Admin layout ownership", () => {
+  it("keeps VIP overflow blocked through automatic maintenance and pre-event refresh until staff remove it", async () => {
+    const { storage, update } = setup();
+    const initial = await generateFloorPlan(DATE, "fill-missing", storage);
+    const event = initial.plan.events[0];
+    const rooms = ["vip-1", "vip-2"].map((areaId) => ({
+      id: `overflow-${areaId}`, floorPlanEventId: event.id, areaId, reservationType: "room",
+      startAt: event.startAt, endAt: areaId === "vip-2" ? `${DATE}T18:30:00-04:00` : event.endAt,
+      label: "", lockedByUser: true,
+    }));
+    const saved = await saveFloorPlanEdits(DATE, {
+      ...initial.plan, reservations: [...initial.plan.reservations, ...rooms],
+    }, storage);
+    const feed = async () => bookingSchedule([], await storage.get(DATE));
+    const before = await feed();
+    expect(before.map((row) => [row.resourceId, row.startAt, row.endAt])).toEqual([
+      ["private-room-vip-1", "2026-10-26T21:00:00.000Z", "2026-10-26T23:00:00.000Z"],
+      ["private-room-vip-2", "2026-10-26T21:00:00.000Z", "2026-10-26T22:30:00.000Z"],
+    ]);
+    await maintainTwoWeekFloorPlanHorizon(new Date(`${DATE}T12:00:00Z`), storage);
+    expect(await feed()).toEqual(before);
+    update([source({ guestCount: 38, sourceUpdatedAt: `${DATE}T14:00:00Z` })]);
+    const changed = await refreshFloorPlanSources(DATE, storage, saved.plan.version, { recordRollingSync: false });
+    expect(bookingSchedule(changed.entertainmentReservations, await storage.get(DATE)))
+      .toEqual(before.map(({ id, startAt, endAt }) => expect.objectContaining({ id, startAt, endAt })));
+    await saveFloorPlanEdits(DATE, {
+      ...changed.plan, reservations: changed.plan.reservations.filter((row) => row.areaId !== "vip-1"),
+    }, storage);
+    expect(await feed()).toEqual([expect.objectContaining({ id: before[1].id })]);
+  });
+
   it.each(["delete-table", "delete-all", "color-only"])("does not refill or rewrite a saved %s edit during scheduled maintenance", async (edit) => {
     const { storage } = setup();
     const initial = await generateFloorPlan(DATE, "fill-missing", storage);
