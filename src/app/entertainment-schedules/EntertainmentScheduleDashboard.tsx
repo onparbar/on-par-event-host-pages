@@ -1,5 +1,7 @@
 "use client";
 
+import { Circle, CircleDot, Disc3, DoorOpen, Target } from "lucide-react";
+import { blockLabel, blockTextColor, groupedResources, resourceRange } from "./schedule-view";
 import {
   useEffect,
   useMemo,
@@ -31,6 +33,7 @@ import {
   formatFullDate,
   isoForOperatingMinutes,
   operatingMinutesForIso,
+  operatingWindow,
   snapOperatingMinutes,
   startOfWeek,
   todayInEntertainmentTimeZone,
@@ -46,85 +49,37 @@ import type {
   EntertainmentResource,
 } from "@/lib/entertainment/types";
 
-const PIXELS_PER_MINUTE = 1.2;
-const COMPACT_PIXELS_PER_MINUTE = 0.98;
 const OPERATING_MINUTES = 15 * 60;
-const RESOURCE_COLUMN_WIDTH = 190;
-const COMPACT_RESOURCE_COLUMN_WIDTH = 140;
-const RESOURCE_ROW_HEIGHT_MIN = 14;
-const RESOURCE_ROW_HEIGHT_MAX = 22;
-const ENTERTAINMENT_ZOOM_MIN = 27;
-const ENTERTAINMENT_ZOOM_MAX = 120;
+const ENTERTAINMENT_ZOOM_MIN = 60;
+const ENTERTAINMENT_ZOOM_MAX = 200;
 const ENTERTAINMENT_ZOOM_STEP = 10;
-const ENTERTAINMENT_ZOOM_DEFAULT = 80;
+const ENTERTAINMENT_ZOOM_DEFAULT = 100;
 const ENTERTAINMENT_LAYOUT_GAP = 8;
-const ENTERTAINMENT_FIT_GUTTER = 20;
-const ENTERTAINMENT_KIOSK_GRID_HEADER_HEIGHT = 30;
-const ENTERTAINMENT_KIOSK_GROUP_HEADER_HEIGHT = 18;
-const ENTERTAINMENT_VERTICAL_FIT_GUTTER = 28;
-const CATEGORY_ORDER: EntertainmentCategory[] = [
+const HEADING_HEIGHT = 24;
+const CATEGORY_ORDER = [
   "bowling",
   "darts",
   "pool",
   "shuffleboard",
   "private-rooms",
-];
-const MAIN_CATEGORIES: EntertainmentCategory[] = [
-  "bowling",
-  "private-rooms",
-];
-const COMPACT_CATEGORIES: EntertainmentCategory[] = [
-  "darts",
-  "pool",
-  "shuffleboard",
-];
+] satisfies EntertainmentCategory[];
+type BoardCategory = (typeof CATEGORY_ORDER)[number];
+const MAIN_CATEGORIES: readonly BoardCategory[] = ["bowling", "pool"];
+const COMPACT_CATEGORIES: readonly BoardCategory[] = ["darts", "shuffleboard", "private-rooms"];
+const GROUP_ICONS = { bowling: CircleDot, darts: Target, pool: Circle, shuffleboard: Disc3, "private-rooms": DoorOpen };
+const BOARD_RESOURCES = CATEGORY_ORDER.flatMap(resourcesForCategory);
 
-export function calculateEntertainmentFitZoom(availableWidth: number) {
-  const fixedWidth =
-    RESOURCE_COLUMN_WIDTH +
-    COMPACT_RESOURCE_COLUMN_WIDTH +
-    ENTERTAINMENT_LAYOUT_GAP +
-    ENTERTAINMENT_FIT_GUTTER;
-  const timelineWidthAtFullScale =
-    OPERATING_MINUTES *
-    (PIXELS_PER_MINUTE + COMPACT_PIXELS_PER_MINUTE);
-  const fittedZoom = Math.floor(
-    ((Math.max(0, availableWidth) - fixedWidth) /
-      timelineWidthAtFullScale) *
-      100,
-  );
-
-  return Math.max(
-    ENTERTAINMENT_ZOOM_MIN,
-    Math.min(ENTERTAINMENT_ZOOM_MAX, fittedZoom),
-  );
+export function calculateEntertainmentColumnWidth(availableWidth: number) {
+  return Math.floor((availableWidth - ENTERTAINMENT_LAYOUT_GAP) / 2);
 }
 
-export function calculateEntertainmentFitRowHeight(
-  availableHeight: number,
-  mainSlotUnits: number,
-  compactSlotUnits: number,
-) {
-  function fitColumn(slotUnits: number, groupCount: number) {
-    const fixedHeight =
-      ENTERTAINMENT_KIOSK_GRID_HEADER_HEIGHT +
-      groupCount * ENTERTAINMENT_KIOSK_GROUP_HEADER_HEIGHT +
-      ENTERTAINMENT_VERTICAL_FIT_GUTTER;
-    return Math.floor(
-      (Math.max(0, availableHeight) - fixedHeight) /
-        Math.max(1, slotUnits),
-    );
-  }
+export function calculateEntertainmentFitRowHeight(availableHeight: number, slotUnits: number, groupCount: number) {
+  const rowsHeight = availableHeight - HEADING_HEIGHT * (groupCount + 1) - 1;
+  return Math.max(12, Math.min(60, rowsHeight / slotUnits));
+}
 
-  const fittedHeight = Math.min(
-    fitColumn(mainSlotUnits, MAIN_CATEGORIES.length),
-    fitColumn(compactSlotUnits, COMPACT_CATEGORIES.length),
-  );
-
-  return Math.max(
-    RESOURCE_ROW_HEIGHT_MIN,
-    Math.min(RESOURCE_ROW_HEIGHT_MAX, fittedHeight),
-  );
+function shortResource(resource: EntertainmentResource) {
+  return resource.canonicalName.replace(/^(Bowling |Pool |Shuffleboard |The (?!Big Show))/, "").replace("Dart Lane", "Dart lane");
 }
 
 type DragPreview = {
@@ -313,7 +268,7 @@ export function calculateEntertainmentColumnSlotUnits(
         total +
         layoutReservations(
           reservations.filter(
-            (reservation) => reservation.resourceId === resource.id,
+            (reservation) => reservation.active && reservation.resourceId === resource.id,
           ),
           1,
         ).slotCount,
@@ -795,12 +750,9 @@ export default function EntertainmentScheduleDashboard({
   const [scheduleZoom, setScheduleZoom] = useState(
     ENTERTAINMENT_ZOOM_DEFAULT,
   );
-  const [scheduleFitZoom, setScheduleFitZoom] = useState(
-    ENTERTAINMENT_ZOOM_DEFAULT,
-  );
-  const [scheduleRowHeight, setScheduleRowHeight] = useState(
-    RESOURCE_ROW_HEIGHT_MAX,
-  );
+  const [board, setBoard] = useState({ width: 1280, height: 720 });
+  const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const [pickedMinute, setPickedMinute] = useState<number | null>(null);
   const [modal, setModal] = useState<ReservationDraft | null>(null);
   const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
   const dragPreviewRef = useRef<DragPreview | null>(null);
@@ -809,7 +761,6 @@ export default function EntertainmentScheduleDashboard({
   const syncInFlightRef = useRef(false);
   const [syncInFlight, setSyncInFlight] = useState(false);
   const scheduleScrollRef = useRef<HTMLDivElement>(null);
-  const previousFitZoomRef = useRef(ENTERTAINMENT_ZOOM_DEFAULT);
   const ignoredRequestedDateRef = useRef<string | null>(null);
   const handledEditRequestRef = useRef<string | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -850,17 +801,14 @@ export default function EntertainmentScheduleDashboard({
     selectedDate === today
       ? operatingMinutesForIso(now.toISOString(), selectedDate)
       : null;
-  const pixelsPerMinute =
-    PIXELS_PER_MINUTE * (scheduleZoom / 100);
-  const compactPixelsPerMinute =
-    COMPACT_PIXELS_PER_MINUTE * (scheduleZoom / 100);
-  const timelineWidth = OPERATING_MINUTES * pixelsPerMinute;
-  const compactTimelineWidth =
-    OPERATING_MINUTES * compactPixelsPerMinute;
-  const scheduleGridWidth = RESOURCE_COLUMN_WIDTH + timelineWidth;
-  const compactScheduleGridWidth =
-    COMPACT_RESOURCE_COLUMN_WIDTH + compactTimelineWidth;
-
+  const dayStart = useMemo(() => Date.parse(operatingWindow(selectedDate).startAt), [selectedDate]);
+  const resourceWidth = board.width < 900 ? 86 : 106;
+  const narrow = board.width < 700;
+  const timeView = narrow && !isEditing && scheduleZoom === ENTERTAINMENT_ZOOM_DEFAULT;
+  const columnWidth = narrow ? board.width : calculateEntertainmentColumnWidth(board.width);
+  const timelineWidth = (columnWidth - resourceWidth) * scheduleZoom / 100;
+  const pixelsPerMinute = timelineWidth / OPERATING_MINUTES;
+  const scheduleGridWidth = resourceWidth + timelineWidth;
   async function loadDay(date: string, signal?: AbortSignal) {
     const response = await fetch(
       `/api/entertainment/schedule?date=${encodeURIComponent(date)}`,
@@ -897,6 +845,8 @@ export default function EntertainmentScheduleDashboard({
     setError("");
     setNotice("");
     setSelectedEvent(null);
+    setInspectedId(null);
+    setPickedMinute(null);
     setIsEditing(false);
     setModal(null);
     setDragPreview(null);
@@ -940,36 +890,16 @@ export default function EntertainmentScheduleDashboard({
 
   useEffect(() => {
     const scheduleScroll = scheduleScrollRef.current;
-    if (!scheduleScroll) {
-      return;
-    }
-    const observedScheduleScroll = scheduleScroll;
+    if (!scheduleScroll) return;
 
-    function updateScheduleFit() {
-      const nextFitZoom = calculateEntertainmentFitZoom(
-        observedScheduleScroll.clientWidth,
-      );
-      const nextRowHeight = calculateEntertainmentFitRowHeight(
-        observedScheduleScroll.clientHeight,
-        mainSlotUnits,
-        compactSlotUnits,
-      );
-      const previousFitZoom = previousFitZoomRef.current;
-      setScheduleFitZoom(nextFitZoom);
-      setScheduleRowHeight(nextRowHeight);
-      setScheduleZoom((currentZoom) =>
-        currentZoom === previousFitZoom
-          ? nextFitZoom
-          : currentZoom,
-      );
-      previousFitZoomRef.current = nextFitZoom;
-    }
-
+    const updateScheduleFit = () => {
+      setBoard({ width: scheduleScroll.clientWidth, height: scheduleScroll.clientHeight });
+    };
     updateScheduleFit();
     const resizeObserver = new ResizeObserver(updateScheduleFit);
-    resizeObserver.observe(observedScheduleScroll);
+    resizeObserver.observe(scheduleScroll);
     return () => resizeObserver.disconnect();
-  }, [compactSlotUnits, mainSlotUnits, state]);
+  }, [state]);
 
   async function syncDay(automatic = false) {
     if (state === "syncing" || syncInFlightRef.current) {
@@ -1057,7 +987,7 @@ export default function EntertainmentScheduleDashboard({
   );
 
   const displayedReservations = useMemo(() => {
-    return (payload?.reservations ?? []).map((reservation) => {
+    return (payload?.reservations ?? []).filter((row) => row.active).map((reservation) => {
       if (dragPreview?.reservationId !== reservation.id) {
         return reservation;
       }
@@ -1084,24 +1014,51 @@ export default function EntertainmentScheduleDashboard({
     selectedDate,
   ]);
 
+  const mainRowHeight = narrow ? 28 : calculateEntertainmentFitRowHeight(board.height, mainSlotUnits, MAIN_CATEGORIES.length);
+  const compactRowHeight = narrow ? 28 : calculateEntertainmentFitRowHeight(board.height, compactSlotUnits, COMPACT_CATEGORIES.length);
   const reservationsByResource = useMemo(() => {
-    const map = new Map<
-      string,
-      ReturnType<typeof layoutReservations>
-    >();
-    for (const resource of ENTERTAINMENT_RESOURCES) {
-      map.set(
-        resource.id,
-        layoutReservations(
-          displayedReservations.filter(
-            (reservation) => reservation.resourceId === resource.id,
-          ),
-          scheduleRowHeight,
-        ),
-      );
+    const map = new Map<string, ReturnType<typeof layoutReservations>>();
+    for (const resource of BOARD_RESOURCES) {
+      map.set(resource.id, layoutReservations(
+        displayedReservations.filter((row) => row.resourceId === resource.id),
+        MAIN_CATEGORIES.some((category) => category === resource.category) ? mainRowHeight : compactRowHeight,
+      ));
     }
     return map;
-  }, [displayedReservations, scheduleRowHeight]);
+  }, [displayedReservations, mainRowHeight, compactRowHeight]);
+
+  const groups = useMemo(() => isEditing
+    ? new Map<string, EntertainmentReservation[]>()
+    : groupedResources(displayedReservations, conflictReservationIds),
+  [isEditing, displayedReservations, conflictReservationIds]);
+  const firstStart = Math.min(...displayedReservations
+    .filter((row) => reservationsByResource.has(row.resourceId))
+    .map((row) => (Date.parse(row.startAt) - dayStart) / 60000));
+  const defaultMinute = nowMinutes != null && nowMinutes >= 0 && nowMinutes < OPERATING_MINUTES
+    ? nowMinutes : Number.isFinite(firstStart) && firstStart < OPERATING_MINUTES ? firstStart : 0;
+  const minute = pickedMinute ?? Math.max(0, Math.floor(defaultMinute / 15) * 15);
+  const instant = dayStart + minute * 60000;
+  const occupied = displayedReservations.filter((row) =>
+    reservationsByResource.has(row.resourceId) && Date.parse(row.startAt) <= instant && instant < Date.parse(row.endAt));
+  const booked = new Set(occupied.map((row) => row.resourceId));
+  const inspected = (timeView ? occupied : displayedReservations).find((row) => row.id === inspectedId);
+  const inspectedGroup = inspected && !timeView ? groups.get(inspected.id) : null;
+  const focusedEvent = inspected ? reservationEventKey(inspected) : selectedEvent;
+  const timeOptions = useMemo(() => Array.from({ length: OPERATING_MINUTES / 15 }, (_, index) =>
+    formatClock(new Date(dayStart + index * 15 * 60000).toISOString())), [dayStart]);
+
+  function renderGroupHeading(category: BoardCategory) {
+    const Icon = GROUP_ICONS[category];
+    const resources = resourcesForCategory(category);
+    const count = resources.filter((resource) => booked.has(resource.id)).length;
+    return (
+      <div className="entertainment-group-heading">
+        <Icon size={15} aria-hidden="true" />
+        {ENTERTAINMENT_CATEGORY_LABELS[category]}
+        <span className={count === resources.length ? "is-full" : ""}>{count}/{resources.length} booked</span>
+      </div>
+    );
+  }
 
   function draftForReservation(reservation: EntertainmentReservation) {
     setModal({
@@ -1539,40 +1496,66 @@ export default function EntertainmentScheduleDashboard({
       "The latest Tripleseat sync failed. The last saved schedule remains visible.",
   );
 
-  function renderScheduleColumn(
-    categories: readonly EntertainmentCategory[],
-    variant: "main" | "compact",
-    columnPixelsPerMinute: number,
-    columnTimelineWidth: number,
-    columnResourceWidth: number,
-    columnGridWidth: number,
-  ) {
-    const labels = hourLabels();
-    const visibleLabels =
-      variant === "compact" || columnPixelsPerMinute < 0.62
-        ? labels.filter((_, index) => index % 2 === 0)
-        : labels;
+  function renderTimeView() {
+    return (
+      <div className="entertainment-time-view" aria-label={"Bookings at " + timeOptions[minute / 15]}>
+        {CATEGORY_ORDER.map((category) => {
+          const resources = resourcesForCategory(category);
+          const columns = category === "bowling" ? 6 : category === "private-rooms" ? 4 : resources.length;
+          return (
+            <section key={category} data-category={category}>
+              {renderGroupHeading(category)}
+              <div className="entertainment-tiles" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+                {resources.map((resource) => {
+                  const rows = occupied.filter((row) => row.resourceId === resource.id);
+                  const row = rows[0];
+                  const label = category === "private-rooms" ? shortResource(resource).replace(" Room", "") : resource.id.split("-").at(-1);
+                  const conflict = rows.some((item) => conflictReservationIds.has(item.id));
+                  return (
+                    <button key={resource.id} type="button" disabled={!row}
+                      aria-label={resource.canonicalName + ": " + (rows.map((item) => item.eventName).join(", ") || "No booking at this time")}
+                      aria-pressed={rows.some((item) => inspected?.id === item.id)}
+                      className={conflict ? "has-conflict" : row?.needsReview ? "needs-review" : ""}
+                      style={row ? { backgroundColor: row.eventColor + "cc", color: blockTextColor(row.eventColor) } : undefined}
+                      onClick={() => setInspectedId(rows[rows.findIndex((item) => inspected?.id === item.id) + 1]?.id ?? null)}>
+                      <strong>{label}</strong>
+                      <span>{rows.length > 1 ? rows.length + " overlap" : row ? blockLabel(row.eventName, board.width / columns - 10) : "—"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    );
+  }
 
+  function renderScheduleColumn(
+    categories: readonly BoardCategory[],
+    variant: "main" | "compact",
+  ) {
+    const scheduleRowHeight = variant === "main" ? mainRowHeight : compactRowHeight;
+    const visibleLabels = hourLabels().filter((_, index) => index % (timelineWidth < 280 ? 5 : 3) === 0);
     return (
       <div
         className={`entertainment-grid-column is-${variant}`}
         data-layout-region={variant}
         style={{
-          "--ent-grid-width": `${columnGridWidth}px`,
-          "--ent-hour-width": `${60 * columnPixelsPerMinute}px`,
-          "--ent-quarter-width": `${15 * columnPixelsPerMinute}px`,
-          "--ent-resource-width": `${columnResourceWidth}px`,
-          "--ent-timeline-width": `${columnTimelineWidth}px`,
-          width: columnGridWidth,
+          "--ent-hour-width": `${60 * pixelsPerMinute}px`,
+          "--ent-quarter-width": `${15 * pixelsPerMinute}px`,
+          "--ent-resource-width": `${resourceWidth}px`,
+          "--ent-timeline-width": `${timelineWidth}px`,
+          width: scheduleGridWidth,
         } as CSSProperties}
       >
         <div className="entertainment-grid-header">
           <div className="entertainment-resource-heading">
-            {variant === "main" ? "Physical resource" : "Other activities"}
+            Time · ET
           </div>
           <div
             className="entertainment-time-heading"
-            style={{ width: columnTimelineWidth }}
+            style={{ width: timelineWidth }}
           >
             {visibleLabels.map((hour) => (
               <span
@@ -1581,7 +1564,7 @@ export default function EntertainmentScheduleDashboard({
                 }
                 key={hour.label}
                 style={{
-                  left: hour.minute * columnPixelsPerMinute,
+                  left: hour.minute * pixelsPerMinute,
                 }}
               >
                 {hour.label}
@@ -1591,14 +1574,12 @@ export default function EntertainmentScheduleDashboard({
         </div>
         {categories.map((category) => (
           <div
-            className={`entertainment-resource-group has-category-border category-${category}`}
+            className={`entertainment-resource-group category-${category}`}
             data-category={category}
             data-layout-region={variant}
             key={category}
           >
-            <div className="entertainment-group-heading">
-              {ENTERTAINMENT_CATEGORY_LABELS[category]}
-            </div>
+            {renderGroupHeading(category)}
             {resourcesForCategory(category).map((resource) => {
               const layout = reservationsByResource.get(resource.id) ?? {
                 placed: [],
@@ -1613,7 +1594,7 @@ export default function EntertainmentScheduleDashboard({
                   style={{ minHeight: layout.height }}
                 >
                   <div className="entertainment-resource-name">
-                    {resource.canonicalName}
+                    {shortResource(resource)}
                   </div>
                   <div
                     aria-label={`${resource.canonicalName} timeline${
@@ -1631,81 +1612,55 @@ export default function EntertainmentScheduleDashboard({
                             beginRangeSelection(
                               event,
                               resource,
-                              columnPixelsPerMinute,
+                              pixelsPerMinute,
                             )
                         : undefined
                     }
                     style={{
                       height: layout.height,
-                      width: columnTimelineWidth,
+                      width: timelineWidth,
                     }}
                   >
-                    {nowMinutes != null &&
-                    nowMinutes >= 0 &&
-                    nowMinutes <= OPERATING_MINUTES ? (
-                      <span
-                        aria-hidden="true"
-                        className="entertainment-now-line"
-                        style={{
-                          left: nowMinutes * columnPixelsPerMinute,
-                        }}
-                      />
-                    ) : null}
+                    <span
+                      aria-hidden="true"
+                      className="entertainment-now-line"
+                      style={{ left: minute * pixelsPerMinute }}
+                    />
                     {rangeDraft?.resourceId === resource.id ? (
                       <span
                         className="entertainment-range-draft"
                         style={{
-                          height: Math.max(
-                            12,
-                            scheduleRowHeight -
-                              (scheduleRowHeight <= 14 ? 2 : 3),
-                          ),
-                          left:
-                            rangeDraft.startMinute *
-                            columnPixelsPerMinute,
-                          top: scheduleRowHeight <= 14 ? 1 : 2,
-                          width:
-                            (rangeDraft.endMinute -
-                              rangeDraft.startMinute) *
-                            columnPixelsPerMinute,
+                          height: scheduleRowHeight - 2,
+                          left: rangeDraft.startMinute * pixelsPerMinute,
+                          top: 1,
+                          width: (rangeDraft.endMinute - rangeDraft.startMinute) * pixelsPerMinute,
                         }}
                       />
                     ) : null}
                     {layout.placed.map(({ reservation, slot }) => {
+                      const members = groups.get(reservation.id) ?? [reservation];
+                      if (!members.length) return null;
                       const duration = formatEntertainmentIntervalHours(reservation.startAt, reservation.endAt);
-                      const startMinute =
-                        operatingMinutesForIso(
-                          reservation.startAt,
-                          selectedDate,
-                        ) ?? 0;
-                      const endMinute =
-                        operatingMinutesForIso(
-                          reservation.endAt,
-                          selectedDate,
-                        ) ?? startMinute + 15;
-                      const left =
-                        Math.max(0, startMinute) *
-                        columnPixelsPerMinute;
-                      const width =
-                        Math.max(
-                          15,
-                          Math.min(OPERATING_MINUTES, endMinute) -
-                            Math.max(0, startMinute),
-                        ) * columnPixelsPerMinute;
-                      const hasConflict = conflictReservationIds.has(
-                        reservation.id,
-                      );
-                      const isUnrelated =
-                        selectedEvent != null &&
-                        reservationEventKey(reservation) !== selectedEvent;
+                      const start = Math.max(0, (Date.parse(reservation.startAt) - dayStart) / 60000);
+                      const end = Math.min(OPERATING_MINUTES, (Date.parse(reservation.endAt) - dayStart) / 60000);
+                      if (start >= end) return null;
+                      const width = (end - start) * pixelsPerMinute;
+                      const height = members.length * scheduleRowHeight - 2;
+                      const range = resourceRange(members);
+                      const hasConflict = conflictReservationIds.has(reservation.id);
+                      const isUnrelated = focusedEvent != null && reservationEventKey(reservation) !== focusedEvent;
+                      const canResize = isEditing && width >= 24;
+                      const source = reservation.source === "vip-prep" ? "On Par Bookings" : reservation.source === "manual" ? "Manual" : "Tripleseat";
+                      const description = `${reservation.eventName}, ${range}, ${formatClock(reservation.startAt)} to ${formatClock(reservation.endAt)}, ${duration}, ${source}` +
+                        (hasConflict ? ", overlap conflict" : reservation.needsReview ? ", needs review" : "");
                       return (
                         <button
-                          aria-disabled={!isEditing}
-                          aria-label={`${reservation.eventName}, ${reservation.resourceName}, ${formatClock(
-                            reservation.startAt,
-                          )} to ${formatClock(reservation.endAt)}, ${duration}${
-                            hasConflict ? ", overlap conflict" : ""
-                          }, ${reservation.source === "vip-prep" ? "On Par Bookings" : reservation.source === "manual" ? "Manual" : "Tripleseat"}`}
+                          aria-label={description}
+                          aria-pressed={isEditing ? undefined : reservation.id === inspectedId}
+                          onClick={(event) => {
+                            if (!isEditing) setInspectedId(inspectedId === reservation.id ? null : reservation.id);
+                            else if (event.detail === 0) draftForReservation(reservation);
+                          }}
                           className={[
                             "entertainment-reservation-block",
                             reservation.needsReview ? "needs-review" : "",
@@ -1723,35 +1678,22 @@ export default function EntertainmentScheduleDashboard({
                                     event,
                                     reservation,
                                     "move",
-                                    columnPixelsPerMinute,
+                                    pixelsPerMinute,
                                   )
                               : undefined
                           }
                           style={{
-                            backgroundColor: reservation.eventColor,
-                            color: textColorForBackground(
-                              reservation.eventColor,
-                            ),
-                            height: Math.max(
-                              12,
-                              scheduleRowHeight -
-                                (scheduleRowHeight <= 14 ? 2 : 3),
-                            ),
-                            left,
-                            top:
-                              slot * scheduleRowHeight +
-                              (scheduleRowHeight <= 14 ? 1 : 2),
+                            backgroundColor: reservation.eventColor + "cc",
+                            color: blockTextColor(reservation.eventColor),
+                            height,
+                            left: start * pixelsPerMinute,
+                            top: slot * scheduleRowHeight + 1,
                             width,
                           }}
-                          tabIndex={isEditing ? 0 : -1}
-                          title={`${formatClock(
-                            reservation.startAt,
-                          )} – ${formatClock(reservation.endAt)} · ${duration}\n${
-                            reservation.eventName
-                          }\n${reservation.resourceName}\n${reservation.source === "vip-prep" ? "On Par Bookings" : reservation.source === "manual" ? "Manual" : "Tripleseat"}`}
+                          title={description}
                           type="button"
                         >
-                          {isEditing ? (
+                          {canResize ? (
                             <span
                               aria-hidden="true"
                               className="entertainment-resize-handle is-left"
@@ -1760,23 +1702,18 @@ export default function EntertainmentScheduleDashboard({
                                   event,
                                   reservation,
                                   "resize-start",
-                                  columnPixelsPerMinute,
+                                  pixelsPerMinute,
                                 )
                               }
                             />
                           ) : null}
                           <span className="entertainment-block-copy">
-                            <strong>
-                              {width >= 140
-                                ? `${formatClock(reservation.startAt)} – ${formatClock(reservation.endAt)}`
-                                : compactTimeRange(
-                                    reservation.startAt,
-                                    reservation.endAt,
-                                  )}
-                            </strong>
-                            <span>{duration}{width >= 210 ? ` · ${reservation.eventName}` : ""}</span>
+                            <strong>{blockLabel(reservation.eventName, width - 4)}</strong>
+                            {height >= 31 && width >= 44 ? (
+                              <span>{compactTimeRange(reservation.startAt, reservation.endAt)}</span>
+                            ) : null}
                           </span>
-                          {isEditing ? (
+                          {canResize ? (
                             <span
                               aria-hidden="true"
                               className="entertainment-resize-handle is-right"
@@ -1785,7 +1722,7 @@ export default function EntertainmentScheduleDashboard({
                                   event,
                                   reservation,
                                   "resize-end",
-                                  columnPixelsPerMinute,
+                                  pixelsPerMinute,
                                 )
                               }
                             />
@@ -1813,7 +1750,7 @@ export default function EntertainmentScheduleDashboard({
             maximum={ENTERTAINMENT_ZOOM_MAX}
             minimum={ENTERTAINMENT_ZOOM_MIN}
             onChange={setScheduleZoom}
-            resetValue={scheduleFitZoom}
+            resetValue={ENTERTAINMENT_ZOOM_DEFAULT}
             step={ENTERTAINMENT_ZOOM_STEP}
             value={scheduleZoom}
           />
@@ -1922,6 +1859,7 @@ export default function EntertainmentScheduleDashboard({
                   state === "saving"
                 }
                 onClick={() => {
+                  setInspectedId(null);
                   setIsEditing(true);
                   setNotice("Editing enabled. Select Save when you are finished.");
                 }}
@@ -2003,34 +1941,34 @@ export default function EntertainmentScheduleDashboard({
                 className="entertainment-grid-scroll"
                 ref={scheduleScrollRef}
               >
-                <div
-                  className="entertainment-grid entertainment-grid-layout"
-                  style={{
-                    "--ent-layout-width": `${scheduleGridWidth + compactScheduleGridWidth + ENTERTAINMENT_LAYOUT_GAP}px`,
-                    "--ent-main-grid-width": `${scheduleGridWidth}px`,
-                    "--ent-compact-grid-width": `${compactScheduleGridWidth}px`,
-                  } as CSSProperties}
-                >
-                  {renderScheduleColumn(
-                    MAIN_CATEGORIES,
-                    "main",
-                    pixelsPerMinute,
-                    timelineWidth,
-                    RESOURCE_COLUMN_WIDTH,
-                    scheduleGridWidth,
-                  )}
-                  {renderScheduleColumn(
-                    COMPACT_CATEGORIES,
-                    "compact",
-                    compactPixelsPerMinute,
-                    compactTimelineWidth,
-                    COMPACT_RESOURCE_COLUMN_WIDTH,
-                    compactScheduleGridWidth,
-                  )}
-                </div>
+                {timeView ? renderTimeView() : (
+                  <div
+                    className="entertainment-grid entertainment-grid-layout" data-stacked={narrow}
+                    style={{
+                      "--ent-layout-width": `${2 * scheduleGridWidth + ENTERTAINMENT_LAYOUT_GAP}px`,
+                      "--ent-main-grid-width": `${scheduleGridWidth}px`,
+                      "--ent-compact-grid-width": `${scheduleGridWidth}px`,
+                      "--ent-heading-height": `${HEADING_HEIGHT}px`,
+                    } as CSSProperties}
+                  >
+                    {renderScheduleColumn(MAIN_CATEGORIES, "main")}
+                    {renderScheduleColumn(COMPACT_CATEGORIES, "compact")}
+                  </div>
+                )}
               </div>
             )}
           </section>
+
+          <div className="entertainment-time-tools">
+            <strong>{payload?.date === selectedDate ? `${booked.size} / ${BOARD_RESOURCES.length} booked` : "—"}</strong>
+            <div>
+              <button type="button" aria-label="Previous 15 minutes" disabled={minute <= 0} onClick={() => setPickedMinute(minute - 15)}>‹</button>
+              <select aria-label="Check bookings at time (Eastern)" value={minute} onChange={(event) => setPickedMinute(Number(event.target.value))}>
+                {timeOptions.map((label, index) => <option key={label} value={index * 15}>{label}</option>)}
+              </select>
+              <button type="button" aria-label="Next 15 minutes" disabled={minute >= OPERATING_MINUTES - 15} onClick={() => setPickedMinute(minute + 15)}>›</button>
+            </div>
+          </div>
 
           <details className="entertainment-event-panel">
             <summary>
@@ -2049,7 +1987,7 @@ export default function EntertainmentScheduleDashboard({
             {selectedEvent ? (
               <button
                 className="entertainment-clear-filter"
-                onClick={() => { setSelectedEvent(null); eventContext.clearEvent(); }}
+                onClick={() => { setInspectedId(null); setSelectedEvent(null); eventContext.clearEvent(); }}
                 type="button"
               >
                 Clear event highlight
@@ -2089,6 +2027,7 @@ export default function EntertainmentScheduleDashboard({
                       <button
                         className="entertainment-event-chip"
                         onClick={() => {
+                          setInspectedId(null);
                           if (selectedEvent === key) { setSelectedEvent(null); eventContext.clearEvent(); }
                           else { setSelectedEvent(key); eventContext.selectEvent(contextForEvent(event)); }
                         }}
@@ -2164,22 +2103,24 @@ export default function EntertainmentScheduleDashboard({
           </details>
         </div>
 
-        <section
-          aria-label="Schedule legend"
-          className="entertainment-legend"
-        >
-          <span>
-            <i className="legend-solid" /> Confirmed reservation
-          </span>
-          <span>
-            <i className="legend-dashed" /> Auto-assigned / needs review
-          </span>
-          <span>
-            <i className="legend-conflict" /> Overlap conflict
-          </span>
-          <span>✎ Manual override</span>
-          <span>↻ Imported from Tripleseat</span>
-          <span>On Par Bookings · VIP reservations</span>
+        <section aria-label="Schedule legend" className="entertainment-legend" aria-live="polite">
+          {inspected ? (
+            <>
+              <strong title={inspected.eventName}>{inspected.eventName}</strong>
+              <span>{resourceRange(inspectedGroup?.length ? inspectedGroup : [inspected])}</span>
+              <span>{formatClock(inspected.startAt)} – {formatClock(inspected.endAt)}</span>
+              <span>{inspected.source === "vip-prep" ? "On Par Bookings" : inspected.source === "manual" ? "Manual" : "Tripleseat"}</span>
+              {conflictReservationIds.has(inspected.id) ? <b>Overlap conflict</b> : inspected.needsReview ? <b>Needs review</b> : null}
+              <button type="button" aria-label="Close reservation details" onClick={() => setInspectedId(null)}>×</button>
+            </>
+          ) : (
+            <>
+              <span><i className="legend-solid" /> Confirmed</span>
+              <span><i className="legend-dashed" /> Needs review</span>
+              <span><i className="legend-conflict" /> Overlap conflict</span>
+              <span className="entertainment-board-tip">{isEditing ? "Select a booking to edit or drag to move." : "Select a booking for details."}</span>
+            </>
+          )}
         </section>
       </main>
 

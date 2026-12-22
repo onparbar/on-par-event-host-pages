@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   EntertainmentDayPayload,
   EntertainmentReservation,
@@ -22,8 +22,8 @@ vi.mock("@/app/_components/EventWorkspace", () => ({
 
 import EntertainmentScheduleDashboard, {
   calculateEntertainmentColumnSlotUnits,
+  calculateEntertainmentColumnWidth,
   calculateEntertainmentFitRowHeight,
-  calculateEntertainmentFitZoom,
   manualEntertainmentReservationDraft,
   ReservationModal,
 } from "../EntertainmentScheduleDashboard";
@@ -81,37 +81,32 @@ function reservation(
 
 describe("entertainment schedule kiosk fit", () => {
   it.each([
-    [1912, 79],
-    [1358, 50],
-    [1341, 50],
-    [1255, 45],
-    [1180, 41],
-    [1123, 38],
-    [1024, 33],
-    [960, 30],
-    [900, 27],
-    [892, 27],
-    [4000, 120],
-  ])("fits a %ipx schedule container at %i%%", (width, zoom) => {
-    expect(calculateEntertainmentFitZoom(width)).toBe(zoom);
+    [1912, 952],
+    [1358, 675],
+    [1341, 666],
+    [1255, 623],
+    [1180, 586],
+    [1123, 557],
+    [1024, 508],
+    [960, 476],
+    [900, 446],
+    [892, 442],
+    [700, 346],
+    [4000, 1996],
+  ])("fits two columns and the gap in %ipx at %ipx per column", (width, columnWidth) => {
+    expect(calculateEntertainmentColumnWidth(width)).toBe(columnWidth);
   });
 
   it.each([
-    [580, 20, 10, 22],
-    [448, 20, 10, 17],
-    [448, 23, 10, 15],
-    [300, 20, 10, 14],
-    [4000, 20, 10, 22],
+    [580, 15, 2, 33.8],
+    [448, 15, 3, 23.4],
+    [448, 16, 3, 21.9375],
+    [270, 15, 3, 12],
+    [4000, 15, 2, 60],
   ])(
-    "fits resource rows inside %ipx with %i main and %i compact slots at %ipx",
-    (height, mainSlots, compactSlots, rowHeight) => {
-      expect(
-        calculateEntertainmentFitRowHeight(
-          height,
-          mainSlots,
-          compactSlots,
-        ),
-      ).toBe(rowHeight);
+    "fits %ipx with %i slots and %i category headers at %fpx per row",
+    (height, slots, groups, rowHeight) => {
+      expect(calculateEntertainmentFitRowHeight(height, slots, groups)).toBeCloseTo(rowHeight);
     },
   );
 
@@ -131,6 +126,50 @@ describe("entertainment schedule kiosk fit", () => {
     expect(
       calculateEntertainmentColumnSlotUnits(reservations, ["darts"]),
     ).toBe(5);
+  });
+});
+
+describe("locked schedule reservations", () => {
+  const lanes = [
+    reservation(),
+    reservation({ id: "reservation-2", resourceId: "bowling-2", resourceName: "Bowling Lane 2" }),
+  ];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2026-08-12T16:00:00Z") });
+    return () => { vi.useRealTimers(); };
+  });
+
+  it("shows one translucent booking for adjacent lanes and counts both at the day's first start", () => {
+    const html = renderToStaticMarkup(createElement(EntertainmentScheduleDashboard, {
+      initialDate: loadedPayload.date, initialPayload: { ...loadedPayload, reservations: lanes },
+    }));
+    expect(html.match(/class="entertainment-reservation-block[\s"]/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-label="[^"]*Bowling 1–2[^"]*"/);
+    expect(html).toContain("background-color:#0F766Ecc");
+    expect(html.replace(/<[^>]+>/g, " ")).toMatch(/\b2\s*\/\s*30\s+booked/);
+  });
+
+  it("shows each conflicting reservation without counting its lane twice", () => {
+    const overlap = reservation({
+      id: "reservation-3", localEventId: "78", tripleseatEventId: "78", eventName: "Other Event",
+    });
+    const html = renderToStaticMarkup(createElement(EntertainmentScheduleDashboard, {
+      initialDate: loadedPayload.date,
+      initialPayload: {
+        ...loadedPayload,
+        reservations: [...lanes, overlap],
+        conflicts: [{
+          id: "conflict-1", resourceId: overlap.resourceId, resourceName: overlap.resourceName,
+          startAt: overlap.startAt, endAt: overlap.endAt,
+          reservationIds: [lanes[0].id, overlap.id], eventNames: [lanes[0].eventName, overlap.eventName],
+        }],
+      },
+    }));
+    expect(html.match(/class="entertainment-reservation-block[\s"]/g)).toHaveLength(3);
+    expect(html.match(/class="entertainment-reservation-block[^"]*has-conflict/g)).toHaveLength(2);
+    expect(html).not.toContain("Bowling 1–2");
+    expect(html.replace(/<[^>]+>/g, " ")).toMatch(/\b2\s*\/\s*30\s+booked/);
   });
 });
 
@@ -249,7 +288,7 @@ describe("entertainment schedule dashboard controls", () => {
     expect(html).toContain(">Edit</button>");
     expect(html).toContain(">Save</button>");
     expect(html).toContain('aria-label="Entertainment schedule zoom"');
-    expect(html).toContain("80%");
+    expect(html).toContain('aria-label="Reset entertainment schedule zoom from 100% to 100%"');
   });
 
   it("uses a collapsed Tripleseat event dropdown and removes the filter strip", () => {
@@ -269,7 +308,7 @@ describe("entertainment schedule dashboard controls", () => {
     expect(html).not.toContain("Review Conflicts");
   });
 
-  it("uses the open right side for bordered, color-coded activity groups", () => {
+  it("balances 15 resources per column with private rooms below darts and shuffleboard", () => {
     const html = renderToStaticMarkup(
       createElement(EntertainmentScheduleDashboard, {
         initialDate: "2026-08-14",
@@ -282,14 +321,15 @@ describe("entertainment schedule dashboard controls", () => {
 
     const mainColumn = html.slice(0, compactStart);
     const compactColumn = html.slice(compactStart);
-    expect(mainColumn).toContain('data-category="bowling"');
-    expect(mainColumn).toContain('data-category="private-rooms"');
-    expect(mainColumn).not.toContain('data-category="darts"');
-    expect(compactColumn).toContain('data-category="darts"');
-    expect(compactColumn).toContain('data-category="pool"');
-    expect(compactColumn).toContain('data-category="shuffleboard"');
-    expect(compactColumn).not.toContain('data-category="bowling"');
-    expect(compactColumn).not.toContain('data-category="private-rooms"');
+    expect(mainColumn.match(/data-category="[^"]+"/g)).toEqual([
+      'data-category="bowling"', 'data-category="pool"',
+    ]);
+    expect(compactColumn.match(/data-category="[^"]+"/g)).toEqual([
+      'data-category="darts"', 'data-category="shuffleboard"', 'data-category="private-rooms"',
+    ]);
+    for (const column of [mainColumn, compactColumn]) {
+      expect(column.match(/class="entertainment-resource-row"/g)).toHaveLength(15);
+    }
 
     expect(
       html.match(
@@ -317,10 +357,9 @@ describe("entertainment schedule dashboard controls", () => {
       ),
     ).toHaveLength(8);
 
-    for (const category of ["darts", "pool", "shuffleboard"]) {
-      expect(html).toContain(
-        `has-category-border category-${category}`,
-      );
+    expect(html).not.toContain("has-category-border");
+    for (const category of ["bowling", "pool", "darts", "shuffleboard", "private-rooms"]) {
+      expect(html).toContain(`category-${category}`);
     }
   });
 
