@@ -1,0 +1,105 @@
+.viewport {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-width: 0;
+  min-height: clamp(410px, min(52vw, 100dvh - 307px), 730px);
+  overflow: auto;
+  scrollbar-width: none;
+  background: #fbfcfa;
+  user-select: none;
+}
+
+.viewport[data-expanded="true"] { min-height: clamp(460px, 74vh, 920px); }
+.viewport[data-pan="true"] { cursor: grab; }
+.viewport[data-pan="true"]:active { cursor: grabbing; }
+.stage { position: absolute; top: 0; left: 0; overflow: hidden; }
+.drawing { position: absolute; transform-origin: top left; mix-blend-mode: multiply; }
+
+.drawing :global(.published-floor-plan-map),
+.drawing :global(.floor-plan-map-canvas) {
+  border: 0;
+  border-radius: 0;
+  min-width: 0 !important;
+  margin: 0;
+  overflow: visible;
+}
+
+.drawing :global(.floor-plan-full-buyout-overlay) { left: 31.25%; right: 18%; }
+.drawing :global(.floor-plan-area) > span { font-size: 14px; }
+.drawing :global(.floor-plan-area) { border-width: 3px; }
+.drawing :global(.floor-plan-custom-note) { position: absolute; }
+.drawing :global(.published-floor-plan-area-layer) button {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.drawing button:is(:hover, :focus-visible) { outline: 4px solid #18332f; outline-offset: 1px; }
+.muted { position: absolute; opacity: .2; pointer-events: none; }
+
+@media screen {
+  .drawing :global(.floor-plan-time-label),
+  .drawing :global(.floor-plan-entertainment-outline-time) { display: none; }
+}
+
+.viewport .pin {
+  position: absolute;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: max-content;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  margin: 0;
+  border: 2px solid #fff;
+  border-radius: 9px;
+  background: var(--tone);
+  box-shadow: 0 2px 5px #18332f30;
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pin small {
+  margin-left: 5px;
+  padding-left: 5px;
+  border-left: 1px solid currentColor;
+  font-size: 11px;
+  font-weight: 650;
+}
+.pin:is(:focus-visible,:hover) { outline: 2px solid var(--tone); }
+
+@media (max-width: 640px) {
+  .viewport { min-height: clamp(310px, 91vw, 455px); }
+}
+
+@media print {
+  .viewport, .viewport[data-expanded="true"] {
+    min-height: 0;
+    background: white;
+    overflow: visible;
+    break-inside: avoid;
+  }
+  .stage { position: relative; width: 100% !important; height: auto !important; aspect-ratio: var(--print-ratio); }
+  .drawing {
+    top: 0 !important;
+    left: var(--print-left) !important;
+    width: var(--print-width) !important;
+    transform: none !important;
+  }
+  .viewport .pin, .muted { display: none; }
+  .drawing :global(.floor-plan-area) > span { font-size: 8px; }
+  .drawing button[data-party]::after {
+    content: attr(data-party);
+    position: absolute;
+    inset: -3px auto auto -3px;
+    z-index: 3;
+    padding: 0 2px;
+    background: white;
+    color: black;
+    border: 1px solid;
+    font: bold 9px/1.1 sans-serif;
+  }
+}

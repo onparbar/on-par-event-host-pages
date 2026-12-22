@@ -1035,6 +1035,7 @@ export default function FloorPlanDashboard({ initialDate }: { initialDate: strin
           <button disabled={!plan?.events.length || dirty || requestState === "saving"} onClick={() => void runAction("validate")} type="button">Validate</button>
           <button disabled={!plan?.events.length || dirty || requestState === "saving"} onClick={() => void runAction("approve")} type="button">Approve</button>
           {plan?.events.length && !dirty ? <a className="button-link" href="/floor-plans">View saved plan</a> : null}
+          {!dirty && !specialHighlights.dirty ? <a className="button-link" href={`/floor-plans?view=manage&date=${date}`}>Sync &amp; drafts</a> : null}
           {plan?.status === "Approved" || plan && !plan.events.length && specialHighlights.highlights.length > 0 ? <><button disabled={dirty || specialHighlights.dirty || !specialHighlights.canEdit} onClick={() => void exportPng()} type="button">{mapView?.selectedEventId ? "Export selected event PNG" : "Export PNG"}</button><button disabled={dirty || specialHighlights.dirty || !specialHighlights.canEdit} onClick={() => window.print()} type="button">{mapView?.selectedEventId ? "Print selected event / PDF" : "Print / PDF"}</button></> : null}
         </div>
         <div className={`floor-plan-save-state is-${requestState}`} role="status">

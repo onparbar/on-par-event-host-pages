@@ -1,3 +1,6 @@
+import { cookies } from "next/headers";
+import { hasAdminSession } from "@/lib/admin-auth";
+import { loadFloorStaff } from "./load-floor-staff";
 import { loadAdminState } from "@/lib/admin-state";
 import { todayInEntertainmentTimeZone } from "@/lib/entertainment/time";
 import { floorPlans, floorPlanSpecialPages } from "@/lib/events";
@@ -18,10 +21,11 @@ export const metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function FloorPlansPage({ searchParams }: { searchParams: Promise<{ date?: string | string[] }> }) {
+export default async function FloorPlansPage({ searchParams }: { searchParams: Promise<{ date?: string | string[]; view?: string }> }) {
   const today = todayInEntertainmentTimeZone();
   const planningMonth = "2026-12";
   const params = await searchParams;
+  const manage = params.view === "manage" && hasAdminSession(await cookies());
   const requestedDate = typeof params.date === "string" ? params.date : null;
   const storage = getFloorPlanStorage();
   const [adminState, publications] = await Promise.all([
@@ -38,6 +42,8 @@ export default async function FloorPlansPage({ searchParams }: { searchParams: P
     .map((date) => [date, floorPlanHighlightsFromState(adminState, date)]));
   return (
     <FloorPlansClient
+      staffView={!manage}
+      staffing={manage ? {} : await loadFloorStaff(publications.filter(({ payload }) => payload), today)}
       initialState={{
         archivedAssetKeys: adminState.archivedAssetKeys,
         overlaysByAsset: Object.fromEntries([...floorPlans, ...floorPlanSpecialPages].flatMap(({ image }) => {

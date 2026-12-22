@@ -18,6 +18,7 @@ import type {
   FloorPlanEvent,
 } from "@/lib/floor-plans/types";
 import PublishedFloorPlanMap from "./PublishedFloorPlanMap";
+import StaffFloorPlans, { type FloorStaff } from "./StaffFloorPlans";
 import { findOperationalFloorPlanEvent } from "@/lib/operations/floor-plan-context";
 import { floorPlanEventView } from "@/lib/floor-plans/event-view";
 import { ENTERTAINMENT_UPDATE_CHANNEL } from "@/lib/entertainment/live-updates";
@@ -604,6 +605,8 @@ export function AwaitingApprovalSection({
 }
 
 export default function FloorPlansClient({
+  staffView,
+  staffing = {},
   initialState,
   plans,
   publications,
@@ -613,6 +616,8 @@ export default function FloorPlansClient({
   highlightsByDate = {},
 }: {
   initialState: Pick<AdminState, "archivedAssetKeys" | "overlaysByAsset">;
+  staffView?: boolean;
+  staffing?: FloorStaff;
   plans: DateAsset[];
   publications: FloorPlanPublication[];
   specialPages: DateAsset[];
@@ -833,6 +838,19 @@ export default function FloorPlansClient({
         zoom={planZoom}
       />
     );
+  }
+
+  if (staffView && !focusedWorkspace) {
+    return <StaffFloorPlans
+      today={today}
+      requestedDate={eventContext.requestedDate}
+      upcoming={allUpcoming}
+      archived={archived}
+      pending={publications.filter(({ payload }) => !payload)}
+      overlays={initialState.overlaysByAsset}
+      highlights={highlightsByDate}
+      staffing={staffing}
+    />;
   }
 
   return (

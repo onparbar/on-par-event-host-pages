@@ -18,6 +18,7 @@ import {
 } from "../FloorPlansClient";
 import PublishedFloorPlanMap, { PublishedFloorPlanMapView } from "../PublishedFloorPlanMap";
 import FloorPlanEventLegend from "../FloorPlanEventLegend";
+import { StaffPlanDay } from "../StaffFloorPlans";
 import { floorPlanEventView, floorPlanLocalReservationOutlines } from "@/lib/floor-plans/event-view";
 import { staffFloorPlanPayload, STAFF_FLOOR_PLAN_INCOMPLETE, STAFF_FLOOR_PLAN_REFRESH_ERROR } from "@/lib/floor-plans/staff-publication";
 import type {
@@ -108,6 +109,33 @@ const interactivePayload: FloorPlanDayPayload = {
   sourceMode: "live",
   warnings: [],
 };
+
+describe("staff day view", () => {
+  function renderDay(plan: FloorPlanDocument, today: string) {
+    return renderToStaticMarkup(createElement(StaffPlanDay, {
+      payload: staffFloorPlanPayload({ ...interactivePayload, plan }), today, highlights: [], staffing: {},
+    }));
+  }
+
+  it("links numbered map areas to today's event without management controls", () => {
+    const html = renderDay(interactivePlan, interactivePlan.eventDate);
+    expect(html).toContain('aria-label="Venue map"');
+    expect(html).toContain('aria-label="VIP 1 assigned to Redacted August 5 Event"');
+    expect(html).toContain('data-party="1"');
+    expect(html).toContain('aria-label="Print floor plan"');
+    expect(html).toContain("Finalized");
+    expect(html).toContain(">Now</button>");
+    expect(html).toContain(">Later</button>");
+    expect(html).not.toMatch(/Sync On Par|Edit in Admin/);
+  });
+
+  it("warns about drafts and hides live time controls on other days", () => {
+    const html = renderDay({ ...interactivePlan, status: "Draft" }, "2026-08-04");
+    expect(html).toContain("Not finalized");
+    expect(html).toContain("Pick time");
+    expect(html).not.toMatch(/>(Now|Later)<\/button>/);
+  });
+});
 
 describe("published floor-plan freshness after Admin saves", () => {
   const render = (published: FloorPlanDayPayload, local: FloorPlanDayPayload) => renderToStaticMarkup(createElement(PublishedFloorPlanCard, {

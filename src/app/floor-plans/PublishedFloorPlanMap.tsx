@@ -69,6 +69,7 @@ export function PublishedFloorPlanMapView({
   onSelectEvent,
   focused = false,
   highlights = [],
+  mapOnly = false,
 }: {
   payload: StaffFloorPlanPayload;
   zoom?: number;
@@ -76,6 +77,7 @@ export function PublishedFloorPlanMapView({
   onSelectEvent: (eventId: string | null) => void;
   focused?: boolean;
   highlights?: readonly AdminAssetOverlay[];
+  mapOnly?: boolean;
 }) {
   const view = floorPlanEventView(payload.plan, payload.entertainmentReservations, selectedEventId);
   const { plan, entertainmentReservations } = view;
@@ -87,10 +89,18 @@ export function PublishedFloorPlanMapView({
     plan,
     entertainmentReservations,
   );
+  // The staff workspace supplies a separate legend and status above the viewport.
+  const Area = mapOnly ? "button" : "span";
+  function selectArea(id: string) {
+    return mapOnly ? {
+      type: "button" as const,
+      onClick: () => onSelectEvent(id === selectedEventId ? null : id),
+    } : {};
+  }
   return (
     <div className="published-floor-plan-map">
-      {highlights.length ? <FloorPlanDayHighlightNotice /> : null}
-      {payload.incomplete ? <p className="floor-plan-warning-copy" role="status">{STAFF_FLOOR_PLAN_INCOMPLETE}</p> : null}
+      {!mapOnly && highlights.length ? <FloorPlanDayHighlightNotice /> : null}
+      {!mapOnly && payload.incomplete ? <p className="floor-plan-warning-copy" role="status">{STAFF_FLOOR_PLAN_INCOMPLETE}</p> : null}
       <div
         className="floor-plan-map-canvas"
         style={{
@@ -118,12 +128,12 @@ export function PublishedFloorPlanMapView({
               } as React.CSSProperties}
             />
           ))}
-        <FloorPlanEventLegend
+        {!mapOnly && <FloorPlanEventLegend
           onSelectEvent={onSelectEvent}
           plan={focused ? plan : payload.plan}
           selectedEventId={view.selectedEventId}
           readOnly={focused}
-        />
+        />}
         <div className="floor-plan-area-layer published-floor-plan-area-layer">
           <FloorPlanDayHighlights highlights={highlights} />
           <FloorPlanLocalOutlines plan={plan} entertainmentReservations={entertainmentReservations} />
@@ -171,10 +181,12 @@ export function PublishedFloorPlanMapView({
             );
             const label = floorPlanOverlayLabel(area, local, shared);
             return (
-              <span
+              <Area
+                key={area.id}
+                {...selectArea(event.id)}
+                data-party={mapOnly ? payload.plan.events.findIndex(candidate => candidate.id === event.id) + 1 || undefined : undefined}
                 aria-label={`${area.name} assigned to ${event.name}`}
                 className={`floor-plan-area is-assigned${showTime ? " has-time-label" : ""}${area.type === "pool" || area.type === "shuffleboard" ? " has-time-below" : ""}`}
-                key={area.id}
                 style={{
                   left: `${(area.x / 1920) * 100}%`,
                   top: `${(area.y / 1080) * 100}%`,
@@ -193,7 +205,7 @@ export function PublishedFloorPlanMapView({
                     {entertainmentTimingLabel(shared, event, area)}
                   </small>
                 ) : null}
-              </span>
+              </Area>
             );
           })}
           {plan.reservations
@@ -208,10 +220,11 @@ export function PublishedFloorPlanMapView({
               }
               const fillColor = event.color;
               return (
-                <span
+                <Area
+                  key={reservation.id}
+                  {...selectArea(event.id)}
                   aria-label={`Custom highlight: ${reservation.label}`}
                   className="floor-plan-custom-note"
-                  key={reservation.id}
                   style={{
                     left: `${(geometry.x / 1920) * 100}%`,
                     top: `${(geometry.y / 1080) * 100}%`,
@@ -223,7 +236,7 @@ export function PublishedFloorPlanMapView({
                   }}
                 >
                   {reservation.label}
-                </span>
+                </Area>
               );
             })}
         </div>
