@@ -177,6 +177,7 @@ describe("staff event workspace shell", () => {
     expect(html).toContain('aria-label="Next day"');
     expect(html).toContain('type="search"');
     expect(html.match(/aria-label="Open Event:/g)).toHaveLength(1);
+    expect(html).toMatch(/<time[^>]+datetime="2026-10-23"[^>]*>Fri, Oct 23<\/time><span class="op-time">2:00 PM – 4:00 PM<\/span>/i);
     expect(html).toContain("Tina");
     expect(html).not.toContain("Tomorrow&#x27;s party");
     expect(html).not.toContain("Future VIP booking");
@@ -201,6 +202,7 @@ describe("staff event workspace shell", () => {
     ], [], null);
     const html = renderToStaticMarkup(createElement(EventCommandCenter, { events, initialNow: "2026-10-24T02:00:00Z" }));
     expect(html).toContain("Thursday, October 22, 2026");
+    expect(html).toMatch(/<time[^>]+datetime="2026-10-22"[^>]*>Thu, Oct 22<\/time>/i);
     expect(html).toContain("Selected-date party");
     expect(html).not.toContain("Current-week party");
     expect(html).toContain("Next seven days");

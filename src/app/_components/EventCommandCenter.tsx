@@ -136,7 +136,13 @@ export function EventCommandCenter({ events, initialNow, staffingByEvent = {}, f
         return (
           <article id={`event-card-${event.date}-${event.eventId}`} className={`op-surface op-event${pickerOpen ? " op-picking" : ""}`} key={key}>
             <div className="op-event-head">
-              <div className="op-split"><span className="op-time">{event.time || "Time not confirmed"}</span><span className={`op-badge op-${tone}`}>{label}</span></div>
+              <div className="op-split">
+                <div className="op-compact">
+                  <time className="op-small" dateTime={event.date}>{shortDate.format(new Date(`${event.date}T12:00:00Z`))}</time>
+                  <span className="op-time">{event.time || "Time not confirmed"}</span>
+                </div>
+                <span className={`op-badge op-${tone}`}>{label}</span>
+              </div>
               <h2>{event.eventName}</h2>
               <div className="op-meta">
                 <span><MapPin />{event.area || "Area not confirmed"}</span>
