@@ -113,7 +113,7 @@ describe("December server-side planning orchestration", () => {
     const repaired = (await deps.floorPlanStorage.get(date))!;
     expect(repaired.events[0]).toEqual(original.events[0]);
     expect(repaired.reservations.filter((row) => row.floorPlanEventId === original.events[0].id)).toEqual(original.reservations);
-    expect(summarizeEventSeating(repaired.events[1], repaired.reservations)).toMatchObject({ fullEventCoverage: true, coveredCapacity: 90, foodAssigned: 1 });
+    expect(summarizeEventSeating(repaired.events[1], repaired.reservations)).toMatchObject({ fullEventCoverage: true, coveredCapacity: 94, foodAssigned: 1 });
     expect(await deps.entertainment.getDay(date)).toEqual(sharedBefore);
     expect(repaired.approvedAt).toBeNull();
   });

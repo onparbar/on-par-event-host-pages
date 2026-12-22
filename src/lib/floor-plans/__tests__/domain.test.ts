@@ -502,14 +502,12 @@ describe("floor-plan capacities and generation", () => {
         .filter((item) => item.reservationType === "room")
         .map((item) => item.areaId),
     ).toEqual(["vip-1", "vip-2"]);
+    expect(reservedSeatingCapacity(generated)).toBe(60);
     expect(
       generated
         .filter((item) => item.reservationType === "seating")
-        .every(
-          (item) =>
-            getFloorPlanArea(item.areaId)?.parentAreaId === "main-dining",
-        ),
-    ).toBe(true);
+        .map((item) => item.areaId),
+    ).toEqual(["main-rect-left-2", "main-rect-left-3"]);
     expect(
       generated.some((item) => item.areaId.startsWith("vip1-extra")),
     ).toBe(false);
@@ -666,7 +664,7 @@ describe("floor-plan capacities and generation", () => {
     ]);
   });
 
-  it.each([[10, 1, 10], [11, 2, 20], [90, 9, 90], [91, 10, 94], [102, 12, 102], [103, 0, 0], [110, 0, 0], [122, 0, 0], [123, 0, 0]])(
+  it.each([[10, 1, 10], [11, 2, 20], [90, 10, 94], [91, 10, 94], [102, 12, 102], [103, 0, 0], [110, 0, 0], [122, 0, 0], [123, 0, 0]])(
     "uses sufficient Main Dining seating nearest food for %i guests",
     (guestCount, count, expectedCapacity) => {
       const generated = generateFloorPlanReservations(plan([floorPlanEvent({ guestCount })]), "fill-missing");
@@ -674,17 +672,18 @@ describe("floor-plan capacities and generation", () => {
       expect(seating).toHaveLength(count);
       expect(reservedSeatingCapacity(generated)).toBe(expectedCapacity);
       if (guestCount === 11) expect(seating.map((item) => item.areaId)).toEqual(["main-rect-left-2", "main-rect-left-3"]);
+      if (guestCount === 90) expect(seating.map((item) => item.areaId)).toContain("main-round-left");
     },
   );
 
-  it("keeps square capacities verified while choosing the closer food-side group for 24 guests", () => {
+  it("keeps square capacities verified while choosing a connected food-side group for 24 guests", () => {
     const squares = ["main-round-left", "main-round-center", "main-round-right"].map((id) => getFloorPlanArea(id)!);
     expect(squares.every((area) => area.type === "square-table" && area.capacity === 4 && area.isReservable)).toBe(true);
     const generated = generateFloorPlanReservations(plan([floorPlanEvent({ guestCount: 24 })]), "fill-missing");
     expect(reservedSeatingCapacity(generated)).toBe(30);
     expect(generated.filter((item) => item.reservationType === "seating")).toHaveLength(3);
     expect(generated.filter((item) => item.reservationType === "seating").map((item) => item.areaId))
-      .toEqual(["main-rect-left-2", "main-rect-left-3", "main-convo-2"]);
+      .toEqual(["main-rect-left-1", "main-rect-left-2", "main-rect-left-3"]);
   });
 
   it("keeps three saved Main Dining rectangle tables for 30 guests", () => {

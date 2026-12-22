@@ -1,4 +1,4 @@
-import { getPhysicalFloorPlanAreaId } from "./configuration/areas";
+import { floorPlanAreaBelongsToSection, getPhysicalFloorPlanAreaId } from "./configuration/areas";
 import type { FloorPlanArea } from "./types";
 
 export type SeatingSearchResult = {
@@ -11,26 +11,32 @@ function center(table: FloorPlanArea) {
   return { x: table.x + table.width / 2, y: table.y + table.height / 2 };
 }
 
-function components(tables: readonly FloorPlanArea[]) {
-  const unseen = new Set(tables.map((_, index) => index));
-  let result = 0;
+/** Grow from a table in breadth-first order so every prefix is connected.
+ * A room's mapped extra seats belong with it even if the room center is far away. */
+function* seatingGroups(tables: readonly FloorPlanArea[]) {
+  const unseen = new Set(tables);
   while (unseen.size) {
-    result += 1;
-    const first = unseen.values().next().value as number;
+    const first = unseen.values().next().value!;
     const queue = [first];
     unseen.delete(first);
-    while (queue.length) {
-      const left = center(tables[queue.pop()!]);
-      for (const index of unseen) {
-        const right = center(tables[index]);
-        if (Math.hypot(left.x - right.x, left.y - right.y) <= 90) {
-          unseen.delete(index);
-          queue.push(index);
+    for (const table of queue) {
+      const left = center(table);
+      for (const other of unseen) {
+        const right = center(other);
+        if (Math.hypot(left.x - right.x, left.y - right.y) <= 90 ||
+          (table.type === "room" && floorPlanAreaBelongsToSection(other.id, table.id)) ||
+          (other.type === "room" && floorPlanAreaBelongsToSection(table.id, other.id))) {
+          unseen.delete(other);
+          queue.push(other);
         }
       }
     }
+    yield queue;
   }
-  return result;
+}
+
+export function isConnectedSeating(tables: readonly FloorPlanArea[]) {
+  return !tables.length || seatingGroups(tables).next().value?.length === tables.length;
 }
 
 /** Exact capacity/radius search, followed by bounded grouping optimization.
@@ -58,9 +64,23 @@ export function searchSeatingCombination(
   if (candidates.reduce((total, table) => total + table.capacity, 0) < guestCount) {
     return { tables: [], status: "no-valid-combination", explored: 0 };
   }
-  // Recounts should release excess seats without replacing otherwise suitable tables.
+  // Ensure even a bounded search starts with a connected fallback, including any saved seats.
+  function connectedSeed(available: readonly FloorPlanArea[]) {
+    for (const group of seatingGroups([...reservedSeating, ...available])) {
+      let anchors = reservedSeating.length;
+      let needed = guestCount;
+      const seed: FloorPlanArea[] = [];
+      for (const table of group) {
+        if (reservedSeating.includes(table)) anchors -= 1;
+        else { needed -= table.capacity; seed.push(table); }
+        if (!anchors && needed <= 0) return seed;
+      }
+    }
+    return null;
+  }
+  // Keep a prior grouping only when it can still seat the party together.
   const prior = candidates.filter((table) => priorAreaIds?.has(getPhysicalFloorPlanAreaId(table.id)));
-  if (prior.reduce((total, table) => total + table.capacity, 0) >= guestCount) candidates = prior;
+  if (prior.length && connectedSeed(prior)) candidates = prior;
   const distances = new Map(candidates.map((table) => {
     const point = center(table);
     return [table.id, foodTables.length ? Math.min(...foodTables.map((food) => {
@@ -68,34 +88,27 @@ export function searchSeatingCombination(
       return Math.hypot(point.x - anchor.x, point.y - anchor.y);
     })) : 0];
   }));
-  // Food access is the existing first priority, ahead of unused seats.
+  // Find the closest food radius with a sufficient connected group, not just enough total seats.
   const byDistance = [...candidates].sort((left, right) => distances.get(left.id)! - distances.get(right.id)!);
   let capacity = 0;
   let radius = 0;
-  for (const table of byDistance) {
+  let seed: FloorPlanArea[] | null = null;
+  for (const [index, table] of byDistance.entries()) {
     capacity += table.capacity;
     radius = distances.get(table.id)!;
-    if (capacity >= guestCount) break;
+    if (capacity < guestCount || distances.get(byDistance[index + 1]?.id) === radius) continue;
+    seed = connectedSeed(byDistance.slice(0, index + 1));
+    if (seed) break;
   }
+  if (!seed) return { tables: [], status: "no-valid-combination", explored: 0 };
   candidates = candidates.filter((table) => distances.get(table.id)! <= radius);
-  // The minimum sufficient capacity is at most demand + largest table - 1.
-  const limit = guestCount + Math.max(...candidates.map((table) => table.capacity)) - 1;
+  const limit = seed.reduce((total, table) => total + table.capacity, 0);
   const reachable: Set<number>[] = Array.from({ length: candidates.length + 1 }, () => new Set<number>());
   reachable[candidates.length].add(0);
   for (let index = candidates.length - 1; index >= 0; index -= 1) {
     for (const value of reachable[index + 1]) {
       reachable[index].add(value);
       if (value + candidates[index].capacity <= limit) reachable[index].add(value + candidates[index].capacity);
-    }
-  }
-  const target = Math.min(...[...reachable[0]].filter((value) => value >= guestCount));
-  if (!Number.isFinite(target)) return { tables: [], status: "no-valid-combination", explored: 0 };
-  const seed: FloorPlanArea[] = [];
-  let remaining = target;
-  for (let index = 0; index < candidates.length && remaining > 0; index += 1) {
-    if (reachable[index + 1].has(remaining - candidates[index].capacity)) {
-      seed.push(candidates[index]);
-      remaining -= candidates[index].capacity;
     }
   }
   const score = (selected: readonly FloorPlanArea[]) => {
@@ -107,9 +120,9 @@ export function searchSeatingCombination(
         return sum + Math.hypot(point.x - other.x, point.y - other.y);
       }, 0);
     }, 0);
-    return [components([...reservedSeating, ...selected]), selected.length, proximity];
+    return [selected.reduce((total, table) => total + table.capacity, 0), selected.length, proximity];
   };
-  let best = seed;
+  let best = candidates.filter((table) => seed.includes(table));
   let bestScore = score(best);
   let explored = 0;
   let incomplete = false;
@@ -118,6 +131,7 @@ export function searchSeatingCombination(
     if (explored >= maxNodes) { incomplete = true; return; }
     explored += 1;
     if (needed === 0) {
+      if (!isConnectedSeating([...reservedSeating, ...selected])) return;
       const nextScore = score(selected);
       const firstDifference = nextScore.findIndex((value, position) => value !== bestScore[position]);
       if (firstDifference >= 0 && nextScore[firstDifference] < bestScore[firstDifference]) {
@@ -135,6 +149,9 @@ export function searchSeatingCombination(
     }
     if (reachable[index + 1].has(needed)) visit(index + 1, needed);
   }
-  visit(0, target);
+  for (const target of [...reachable[0]].filter((value) => value >= guestCount).sort((a, b) => a - b)) {
+    visit(0, target);
+    if (incomplete || bestScore[0] === target) break;
+  }
   return { tables: best, status: incomplete ? "search-incomplete" : "complete", explored };
 }

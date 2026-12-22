@@ -1,11 +1,21 @@
 import { detectEntertainmentConflicts, validEntertainmentInterval } from "@/lib/entertainment/domain";
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
-import { areaUsesSeatingBuffer } from "./configuration/areas";
+import { areaUsesSeatingBuffer, floorPlanAreaBelongsToSection, getFloorPlanArea } from "./configuration/areas";
 import { detectFloorPlanConflicts } from "./conflicts";
 import { eventForFloorPlanEntertainment } from "./presentation";
 import type { StaffFloorPlanPayload } from "./staff-publication";
 
 export type PlanMode = "all" | "now" | "later" | "time";
+
+// The karaoke-side conversation wall is shared. Use the room actually assigned
+// to this party, not the wall's historic VIP 1 parent or the contract request.
+export function assignedVipRoom(plan: StaffFloorPlanPayload["plan"], eventId: string) {
+  const seats = plan.reservations.filter(r => r.floorPlanEventId === eventId &&
+    (r.reservationType === "room" || r.reservationType === "seating") && areaUsesSeatingBuffer(r.areaId));
+  const vip = seats.find(r => r.areaId === "vip-1" || r.areaId === "vip-2");
+  return vip && seats.every(r => floorPlanAreaBelongsToSection(r.areaId, vip.areaId))
+    ? getFloorPlanArea(vip.areaId) : null;
+}
 
 type Interval = { startAt: string | null; endAt: string | null };
 

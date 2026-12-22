@@ -32,6 +32,23 @@ function table(index: number): FloorPlanArea {
 }
 
 describe("bounded deterministic table selection", () => {
+  it("does not accept a split seed when the comparison budget runs out", () => {
+    const near = table(0);
+    const far = table(10);
+    const neighbor = table(11);
+    const result = searchSeatingCombination([near, far, neighbor], 20, [], [], 1);
+    expect(result.tables).toEqual([far, neighbor]);
+    expect(result.status).toBe("search-incomplete");
+  });
+
+  it("chooses adjacent tables even if scattered prior seats have the exact capacity", () => {
+    const near = table(0);
+    const far = { ...table(10), capacity: 4 };
+    const neighbor = table(1);
+    const result = searchSeatingCombination([near, far, neighbor], 14, [], [], undefined, new Set([near.id, far.id]));
+    expect(result.tables).toEqual([near, neighbor]);
+  });
+
   it.each([32, 33, 48, 80])("finds sufficient seating above the former bitmask boundary: %i candidates", (count) => {
     const candidates = Array.from({ length: count }, (_, index) => table(index));
     const result = searchSeatingCombination(candidates, 20);
@@ -51,6 +68,51 @@ describe("bounded deterministic table selection", () => {
 });
 
 describe("event-scoped seating repair", () => {
+  it("flags a manual VIP 2 placement without adding a second group in contracted Main Dining", () => {
+    const party = event();
+    const manual = [
+      row(party, "vip-2", { reservationType: "room" }),
+      row(party, "vip1-conversation-wall"),
+      row(party, "vip2-extra-bowling-table"),
+    ];
+    const result = generateFloorPlanReservationProposal(plan([party], manual), "fill-missing");
+    expect(result.reservations).toEqual(manual);
+    expect(summarizeEventSeating(party, result.reservations).coveredCapacity).toBe(0);
+    expect(result.complete).toBe(false);
+    expect(result.issues).toContainEqual(expect.objectContaining({ eventId: party.id, code: "assignments-preserved", blocking: true }));
+  });
+
+  it("seats 30 together in Main Dining even when a separate conversation wall is closer to food", () => {
+    const party = event();
+    const result = generateFloorPlanReservationProposal(plan([party]), "fill-missing");
+    expect(result.complete).toBe(true);
+    expect(result.reservations.filter((item) => item.reservationType === "seating").map((item) => item.areaId))
+      .toEqual(["main-rect-left-1", "main-rect-left-2", "main-rect-left-3"]);
+  });
+
+  it("requires review rather than seating 28 on the right and another four across a booked party", () => {
+    const party = event();
+    const other = event("other");
+    const held = ["main-rect-left-1", "main-rect-left-2", "main-rect-left-3", "main-rect-left-4",
+      "main-rect-center-1", "main-rect-center-2", "main-convo-1", "main-convo-2"].map((id) => row(other, id));
+    const result = generateFloorPlanReservationProposal(plan([party, other], held), "fill-missing", party.id);
+    expect(result.complete).toBe(false);
+    expect(result.issues).toContainEqual(expect.objectContaining({ code: "no-valid-combination", blocking: true }));
+    expect(result.reservations.filter((item) => item.floorPlanEventId === other.id)).toEqual(held);
+    expect(result.reservations.filter((item) => item.floorPlanEventId === party.id).map((item) => item.areaId)).toEqual(["main-food-2"]);
+  });
+
+  it("keeps new seats beside a manual table even when the food is on the opposite side", () => {
+    const party = event("first", { guestCount: 20 });
+    const seat = row(party, "main-rect-right-1");
+    const food = row(party, "main-food-1", { reservationType: "food-table" });
+    const result = generateFloorPlanReservationProposal(plan([party], [seat, food]), "fill-missing");
+    expect(result.complete).toBe(true);
+    expect(result.reservations).toEqual(expect.arrayContaining([seat, food]));
+    expect(result.reservations.filter((item) => item.reservationType === "seating").map((item) => item.areaId))
+      .toEqual(["main-rect-right-1", "main-rect-center-2"]);
+  });
+
   it("holds the lower VIP 1 conversation wall even for a small event without counting seats there", () => {
     const vip = event("vip", { contractedAreaIds: ["vip-1"], guestCount: 12 });
     const result = generateFloorPlanReservationProposal(plan([vip]), "fill-missing", vip.id);
@@ -194,8 +256,9 @@ describe("event-scoped seating repair", () => {
     const result = generateFloorPlanReservationProposal(source, "fill-missing", first.id);
     expect(existing.every((saved) => result.reservations.some((next) => JSON.stringify(next) === JSON.stringify(saved)))).toBe(true);
     expect(result.reservations.filter((next) => next.floorPlanEventId === second.id)).toEqual([other]);
-    expect(summarizeEventSeating(first, result.reservations).coveredCapacity).toBe(40);
-    expect(result.addedReservationIds).toHaveLength(1);
+    expect(summarizeEventSeating(first, result.reservations).coveredCapacity).toBe(44);
+    expect(result.reservations.filter((item) => result.addedReservationIds.includes(item.id)).map((item) => item.areaId))
+      .toEqual(["main-rect-center-1", "main-round-left"]);
     expect(result.complete).toBe(true);
   });
 

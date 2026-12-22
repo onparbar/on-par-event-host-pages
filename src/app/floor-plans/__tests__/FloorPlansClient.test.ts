@@ -19,6 +19,7 @@ import {
 import PublishedFloorPlanMap, { PublishedFloorPlanMapView } from "../PublishedFloorPlanMap";
 import FloorPlanEventLegend from "../FloorPlanEventLegend";
 import { StaffPlanDay } from "../StaffFloorPlans";
+import { mapGroups } from "../StaffVenueMap";
 import { floorPlanEventView, floorPlanLocalReservationOutlines } from "@/lib/floor-plans/event-view";
 import { staffFloorPlanPayload, STAFF_FLOOR_PLAN_INCOMPLETE, STAFF_FLOOR_PLAN_REFRESH_ERROR } from "@/lib/floor-plans/staff-publication";
 import type {
@@ -133,6 +134,25 @@ describe("staff day view", () => {
     expect(html).toContain("Not finalized");
     expect(html).toContain("Pick time");
     expect(html).not.toMatch(/>(Now|Later)<\/button>/);
+  });
+
+  it("labels a staff move to VIP 2 and groups its shared wall without claiming VIP 1", () => {
+    const plan = {
+      ...interactivePlan,
+      events: [{ ...interactivePlan.events[0], contractedAreaIds: ["main-dining"] }],
+      reservations: ["vip-2", "vip1-conversation-wall", "vip2-extra-bowling-table"].map((areaId, i) => ({
+        ...interactivePlan.reservations[0], id: areaId, areaId, label: "",
+        reservationType: i === 0 ? "room" as const : "seating" as const,
+      })),
+    };
+    const html = renderDay(plan, plan.eventDate);
+    expect(html).toContain(">VIP 2</span>");
+    expect(html).not.toContain(">Main Dining</span>");
+    const groups = mapGroups(staffFloorPlanPayload({ ...interactivePayload, plan }));
+    expect(groups.map(group => group.label)).toEqual(["VIP 2"]);
+    expect(groups[0].boxes).toHaveLength(3);
+    expect(html).toContain('aria-label="VIP Shared Conversation Wall assigned to Redacted August 5 Event"');
+    expect(plan.events[0].contractedAreaIds).toEqual(["main-dining"]);
   });
 });
 

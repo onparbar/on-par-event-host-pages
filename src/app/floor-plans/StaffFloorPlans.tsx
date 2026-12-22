@@ -14,7 +14,7 @@ import { addCalendarDays, formatClock, formatFullDate, isValidEntertainmentDate,
 import { areaUsesSeatingBuffer, getFloorPlanArea } from "@/lib/floor-plans/configuration/areas";
 import { readableOverlayText } from "@/lib/floor-plans/configuration/colors";
 import { floorPlanEventView } from "@/lib/floor-plans/event-view";
-import { staffDayView, type PlanMode } from "@/lib/floor-plans/staff-day-view";
+import { assignedVipRoom, staffDayView, type PlanMode } from "@/lib/floor-plans/staff-day-view";
 import type { StaffFloorPlanPayload } from "@/lib/floor-plans/staff-publication";
 import type { FloorPlanEvent } from "@/lib/floor-plans/types";
 import { operationalEventRequestHref } from "@/lib/operations/event-context";
@@ -47,8 +47,10 @@ function range({ startAt, endAt }: { startAt: string | null; endAt: string | nul
     ? `${formatClock(startAt)} – ${formatClock(endAt)}` : "Time needs review";
 }
 
-function room(event: FloorPlanEvent) {
+function room(event: FloorPlanEvent, plan: StaffFloorPlanPayload["plan"]) {
   if (event.fullBuyout) return "Entire facility";
+  const assigned = assignedVipRoom(plan, event.id);
+  if (assigned) return assigned.name;
   return event.contractedAreaIds.map(id => getFloorPlanArea(id)?.name).filter(Boolean).join(", ") ||
     event.source.rooms.join(", ");
 }
@@ -84,7 +86,7 @@ function Party({ event, payload, number, active, select, conflict, phase, staffi
   const vip = id.startsWith("vip-");
   const linked = (vip || /^[1-9]\d*$/.test(id)) && findOperationalFloorPlanEvent(payload.plan.events, id) === event;
   const staff = linked ? staffing[`${payload.date}:${id}`] : null;
-  const area = room(event);
+  const area = room(event, payload.plan);
   const { holds, activities } = assignmentDetails(payload, event);
   return <article className={styles.party} style={{ "--tone": event.color } as CSSProperties}>
     <button type="button" aria-pressed={active} onClick={select}>

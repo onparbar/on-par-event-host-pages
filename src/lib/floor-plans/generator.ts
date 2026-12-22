@@ -14,7 +14,7 @@ import {
 } from "./configuration/areas";
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
 import { detectFloorPlanConflicts, floorPlanAreaTimeOverlap } from "./conflicts";
-import { searchSeatingCombination } from "./seating-search";
+import { isConnectedSeating, searchSeatingCombination } from "./seating-search";
 import { distinctPhysicalSeatingCapacity, summarizeEventSeating } from "./seating-summary";
 import { reservationTimingSource } from "./reservation-state";
 import type {
@@ -144,6 +144,16 @@ function eventBaseReservations(
   ) ?? seatingContractedAreas[0] ?? null;
   const generated: FloorPlanReservation[] = [];
 
+  if (seatingContractedAreas.length && existing.some((item) =>
+    item.floorPlanEventId === event.id && (item.source === "manual" || item.lockedByUser || item.placementOverride) &&
+    distinctPhysicalSeatingCapacity([item]) > 0 &&
+    !floorPlanSeatingAreaEligible(item.areaId, event.contractedAreaIds, event.guestCount),
+  )) {
+    issues.push({ eventId: event.id, code: "assignments-preserved", blocking: true,
+      message: `${event.name}: staff placed seating outside the contracted area. Review the location before adding seats. Existing assignments were retained.` });
+    return generated;
+  }
+
   if (event.fullBuyout) {
     generated.push(reservation(event, "facility", "room", "FULL BUYOUT"));
   }
@@ -242,6 +252,8 @@ function eventBaseReservations(
   const reservedSeating = [...new Set(existingEventReservations.flatMap((item) =>
     item.reservationType === "room" || item.reservationType === "seating" ? [item.areaId] : [],
   ))].flatMap((id) => {
+    // Separately booked VIP rooms count toward capacity, not the dining tables' adjacency.
+    if (onParBookingAreaIds.has(id)) return [];
     const area = getFloorPlanArea(id);
     return area && area.capacity > 0 && floorPlanSeatingAreaEligible(area.id, event.contractedAreaIds, event.guestCount) ? [area] : [];
   });
@@ -253,16 +265,23 @@ function eventBaseReservations(
         !foodPhysicalIds.has(getPhysicalFloorPlanAreaId(table.id)),
     ),
   );
+  const vip1Only = seatingContractedAreas.length === 1 && seatingContractedAreas[0] === "vip-1";
   function addTables(candidates: readonly FloorPlanArea[], guests: number, shortage: string, ordered = false) {
+    if (!guests) return 0;
+    // VIP 1 has a separate approved overflow group spanning Level Up and Clubhouse.
+    const vipBase = (area: FloorPlanArea) => floorPlanAreaBelongsToSection(area.id, "vip-1");
+    const anchors = vip1Only && event.guestCount > VIP1_BASE_SEATING_CAPACITY
+      ? reservedSeating.filter((table) => vipBase(table) === candidates.some(vipBase))
+      : reservedSeating;
     let orderedSeats = 0;
     const orderedTables = ordered ? candidates.filter((table) => {
       if (orderedSeats >= guests) return false;
       orderedSeats += table.capacity;
       return true;
     }) : [];
-    const selection = ordered
-      ? { tables: orderedSeats < guests ? [] : orderedTables, status: orderedSeats < guests ? "no-valid-combination" : "complete" }
-      : searchSeatingCombination(candidates, guests, reservedSeating, foodTables, undefined, priorAreaIds);
+    const selection = ordered && orderedSeats >= guests && isConnectedSeating([...anchors, ...orderedTables])
+      ? { tables: orderedTables, status: "complete" }
+      : searchSeatingCombination(candidates, guests, anchors, foodTables, undefined, priorAreaIds);
     if (selection.status === "search-incomplete") {
       issues.push({ eventId: event.id, code: "search-incomplete", message: `${event.name}: a sufficient table group was found, but the bounded search could not finish comparing every grouping. Review the proposed placement.`, blocking: false });
     } else if (selection.status === "no-valid-combination") {
@@ -279,8 +298,7 @@ function eventBaseReservations(
     }
     return seatingCapacity(selection.tables);
   }
-  const contractedShortage = "no sufficient combination is available in the contracted area for the full seating interval, including setup and cleanup occupancy.";
-  const vip1Only = seatingContractedAreas.length === 1 && seatingContractedAreas[0] === "vip-1";
+  const contractedShortage = "no connected table group can seat the party together in the contracted area for the full seating interval, including setup and cleanup occupancy.";
   if (!vip1Only || event.guestCount <= VIP1_BASE_SEATING_CAPACITY) {
     const tables = availableTablesFor(seatingContractedAreas);
     const levelUpOnly = seatingContractedAreas.length === 1 && seatingContractedAreas[0] === "level-up-seating";

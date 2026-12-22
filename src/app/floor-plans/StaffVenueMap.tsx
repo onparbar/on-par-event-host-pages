@@ -6,6 +6,7 @@ import { getAreaForEntertainmentResource, getFloorPlanArea, getPhysicalFloorPlan
 import { readableOverlayText } from "@/lib/floor-plans/configuration/colors";
 import { eventForFloorPlanEntertainment, floorPlanCustomGeometry } from "@/lib/floor-plans/presentation";
 import type { StaffFloorPlanPayload } from "@/lib/floor-plans/staff-publication";
+import { assignedVipRoom } from "@/lib/floor-plans/staff-day-view";
 import { FLOOR_PLAN_BASE_HEIGHT as H, FLOOR_PLAN_BASE_WIDTH as W, type FloorPlanArea } from "@/lib/floor-plans/types";
 import { PublishedFloorPlanMapView } from "./PublishedFloorPlanMap";
 import styles from "./StaffVenueMap.module.css";
@@ -25,11 +26,12 @@ function bounds(boxes: Box[]): Box {
 }
 
 /** Use the saved assignments, not the requested rooms, to center and label each party. */
-function mapGroups({ plan, entertainmentReservations }: StaffFloorPlanPayload) {
+export function mapGroups({ plan, entertainmentReservations }: StaffFloorPlanPayload) {
   const groups = new Map<string, { eventId: string; label: string; boxes: Box[]; lanes: Set<number> }>();
   function add(eventId: string, area: FloorPlanArea | null, custom?: Box | null) {
     if (!area) return;
-    const section = getFloorPlanArea(area.parentAreaId ?? area.id) ?? area;
+    const wallRoom = area.id === "vip1-conversation-wall" ? assignedVipRoom(plan, eventId) : null;
+    const section = wallRoom ?? getFloorPlanArea(area.parentAreaId ?? area.id) ?? area;
     const lane = !custom && (area.type === "bowling" || area.type === "darts");
     const key = eventId + ":" + (custom ? "note" : lane ? area.type : section.id);
     const label = custom ? "Note" : lane ? (area.type === "bowling" ? "Lane" : "Dart") : section.shortLabel || section.name;
