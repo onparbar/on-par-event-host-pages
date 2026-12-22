@@ -1906,7 +1906,7 @@ button.floor-plan-day-highlight {
   touch-action: pan-x pan-y;
 }
 
-.entertainment-reservation-block:is(:hover, [aria-pressed="true"]) {
+.entertainment-reservation-block:is(:hover, [aria-expanded="true"]) {
   z-index: 7;
   outline: 2px solid var(--ent-forest);
   outline-offset: -2px;
@@ -2211,6 +2211,74 @@ button.floor-plan-day-highlight {
   border-color: #e2251a;
   box-shadow: 0 0 0 1px #e2251a;
 }
+
+.entertainment-booking-details {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  width: min(440px, 94vw);
+  max-height: 90dvh;
+  color: var(--ent-forest);
+  background: white;
+  box-shadow: 0 20px 60px #10282340;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.entertainment-booking-details::backdrop { background: #10282380; }
+
+.entertainment-booking-details header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px 8px 22px;
+  background: var(--ent-forest);
+  color: white;
+}
+
+.entertainment-booking-details h2 {
+  font: inherit;
+  font-weight: 700;
+  margin: 0;
+}
+
+.entertainment-booking-details article {
+  padding: 20px 22px;
+  line-height: 1.45;
+}
+
+.entertainment-booking-details article + article { border-top: 1px solid var(--ent-line); }
+
+.entertainment-booking-details h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1.35rem;
+  line-height: 1.2;
+  margin: 0 0 12px;
+}
+
+.entertainment-booking-details h3 i {
+  flex: 0 0 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid #18332f33;
+}
+
+.entertainment-booking-details p { margin: 4px 0 0; font-size: 0.94rem; }
+.entertainment-booking-details .entertainment-event-badges span { font-size: 0.76rem; }
+.entertainment-booking-details .booking-overlap { color: #8d1b13; }
+.entertainment-booking-details .booking-notes {
+  white-space: pre-wrap;
+  margin-top: 14px;
+  padding: 10px 14px;
+  background: var(--ent-cream);
+  border-radius: 8px;
+}
+.entertainment-booking-details .booking-notes strong { display: block; }
 
 .entertainment-modal-backdrop {
   position: fixed;
@@ -2675,19 +2743,11 @@ button.floor-plan-day-highlight {
     grid-row: 3;
   }
 
-  .entertainment-legend strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--ent-forest);
-  }
-
   .entertainment-legend span {
     flex-shrink: 0;
     gap: 5px;
   }
 
-  .entertainment-legend button,
   .entertainment-board-tip {
     margin-left: auto;
   }
@@ -2762,8 +2822,7 @@ button.floor-plan-day-highlight {
   border: 1px solid var(--ent-line);
 }
 
-.entertainment-time-tools :is(button, select),
-.entertainment-legend button {
+.entertainment-time-tools :is(button, select) {
   border: 0;
   min-height: 30px;
   padding: 0 6px;
@@ -2774,8 +2833,7 @@ button.floor-plan-day-highlight {
   cursor: pointer;
 }
 
-.entertainment-time-tools button,
-.entertainment-legend button {
+.entertainment-time-tools button {
   min-width: 30px;
   font-size: 1.1rem;
 }
@@ -2820,7 +2878,7 @@ button.floor-plan-day-highlight {
 }
 
 .entertainment-tiles button:disabled { opacity: 1; cursor: default; }
-.entertainment-tiles button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ent-forest); }
+.entertainment-tiles button[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--ent-forest); }
 .entertainment-tiles button.has-conflict { border: 2px solid #e2251a; }
 .entertainment-tiles button.needs-review { border: 1px dashed var(--ent-forest); }
 .entertainment-tiles button > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2934,9 +2992,6 @@ button.floor-plan-day-highlight {
     margin: 3px;
     position: relative;
   }
-  .entertainment-main .entertainment-legend:has(button) { padding-right: 32px; }
-  .entertainment-legend strong { flex-basis: 100%; }
-  .entertainment-legend button { position: absolute; right: 1px; top: 6px; }
   .entertainment-legend i { width: 12px; }
 }
 

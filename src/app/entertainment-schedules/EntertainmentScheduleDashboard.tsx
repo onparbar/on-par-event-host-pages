@@ -32,6 +32,7 @@ import {
   formatClock,
   formatFullDate,
   isoForOperatingMinutes,
+  localDateForIso,
   operatingMinutesForIso,
   operatingWindow,
   snapOperatingMinutes,
@@ -309,6 +310,78 @@ async function responseError(response: Response) {
     error?: string;
   } | null;
   return payload?.error || `Request failed (${response.status}).`;
+}
+
+const RESERVATION_SOURCES: Record<EntertainmentReservation["source"], string> = {
+  tripleseat: "Tripleseat",
+  "vip-prep": "On Par Bookings",
+  "event-host-fallback": "Event Host",
+  manual: "Manual",
+};
+
+export function ReservationDetails({
+  bookings, conflicts, onClose,
+}: {
+  bookings: EntertainmentReservation[][];
+  conflicts: EntertainmentConflict[];
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="entertainment-booking-details"
+      aria-labelledby="booking-details-title"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+    >
+      <header>
+        <h2 id="booking-details-title">Reservation details</h2>
+        <button
+          type="button"
+          className="entertainment-close-button"
+          aria-label="Close reservation details"
+          onClick={() => dialog.current?.close()}
+        >×</button>
+      </header>
+      {bookings.map((members) => {
+        const row = members[0];
+        const startDate = localDateForIso(row.startAt);
+        const endDate = localDateForIso(row.endAt);
+        const overlaps = conflicts.filter((conflict) => conflict.reservationIds.includes(row.id));
+        return (
+          <article key={row.id}>
+            <h3><i aria-hidden="true" style={{ backgroundColor: row.eventColor }} />{row.eventName}</h3>
+            <strong>{resourceRange(members)}</strong>
+            <p>{formatFullDate(startDate)}</p>
+            <p>
+              {formatClock(row.startAt)} – {formatClock(row.endAt)} ET
+              {endDate !== startDate && " (next day)"} · {formatEntertainmentIntervalHours(row.startAt, row.endAt)}
+            </p>
+            <div className="entertainment-event-badges">
+              <span>{RESERVATION_SOURCES[row.source]}</span>
+              {row.manualOverride && row.source !== "manual" && <span>Manual override</span>}
+              {row.needsReview && <span className="is-warning">Needs review</span>}
+              {row.hasSourceUpdate && <span className="is-warning">Source updated</span>}
+              {overlaps.length > 0 && <span className="is-danger">Overlap conflict</span>}
+            </div>
+            {overlaps.map((conflict) => (
+              <p key={conflict.id} className="booking-overlap">
+                Overlaps {conflict.eventNames[conflict.reservationIds[0] === row.id ? 1 : 0]} · {formatClock(conflict.startAt)} – {formatClock(conflict.endAt)}
+              </p>
+            ))}
+            {row.notes.trim() && <p className="booking-notes"><strong>Notes</strong>{row.notes}</p>}
+          </article>
+        );
+      })}
+    </dialog>
+  );
 }
 
 export function ReservationModal({
@@ -1514,10 +1587,11 @@ export default function EntertainmentScheduleDashboard({
                   return (
                     <button key={resource.id} type="button" disabled={!row}
                       aria-label={resource.canonicalName + ": " + (rows.map((item) => item.eventName).join(", ") || "No booking at this time")}
-                      aria-pressed={rows.some((item) => inspected?.id === item.id)}
+                      aria-haspopup={row ? "dialog" : undefined}
+                      aria-expanded={rows.some((item) => inspected?.id === item.id)}
                       className={conflict ? "has-conflict" : row?.needsReview ? "needs-review" : ""}
                       style={row ? { backgroundColor: row.eventColor + "cc", color: blockTextColor(row.eventColor) } : undefined}
-                      onClick={() => setInspectedId(rows[rows.findIndex((item) => inspected?.id === item.id) + 1]?.id ?? null)}>
+                      onClick={() => setInspectedId(row.id)}>
                       <strong>{label}</strong>
                       <span>{rows.length > 1 ? rows.length + " overlap" : row ? blockLabel(row.eventName, board.width / columns - 10) : "—"}</span>
                     </button>
@@ -1650,15 +1724,16 @@ export default function EntertainmentScheduleDashboard({
                       const hasConflict = conflictReservationIds.has(reservation.id);
                       const isUnrelated = focusedEvent != null && reservationEventKey(reservation) !== focusedEvent;
                       const canResize = isEditing && width >= 24;
-                      const source = reservation.source === "vip-prep" ? "On Par Bookings" : reservation.source === "manual" ? "Manual" : "Tripleseat";
+                      const source = RESERVATION_SOURCES[reservation.source];
                       const description = `${reservation.eventName}, ${range}, ${formatClock(reservation.startAt)} to ${formatClock(reservation.endAt)}, ${duration}, ${source}` +
                         (hasConflict ? ", overlap conflict" : reservation.needsReview ? ", needs review" : "");
                       return (
                         <button
                           aria-label={description}
-                          aria-pressed={isEditing ? undefined : reservation.id === inspectedId}
+                          aria-haspopup="dialog"
+                          aria-expanded={isEditing ? undefined : reservation.id === inspectedId}
                           onClick={(event) => {
-                            if (!isEditing) setInspectedId(inspectedId === reservation.id ? null : reservation.id);
+                            if (!isEditing) setInspectedId(reservation.id);
                             else if (event.detail === 0) draftForReservation(reservation);
                           }}
                           className={[
@@ -2103,27 +2178,23 @@ export default function EntertainmentScheduleDashboard({
           </details>
         </div>
 
-        <section aria-label="Schedule legend" className="entertainment-legend" aria-live="polite">
-          {inspected ? (
-            <>
-              <strong title={inspected.eventName}>{inspected.eventName}</strong>
-              <span>{resourceRange(inspectedGroup?.length ? inspectedGroup : [inspected])}</span>
-              <span>{formatClock(inspected.startAt)} – {formatClock(inspected.endAt)}</span>
-              <span>{inspected.source === "vip-prep" ? "On Par Bookings" : inspected.source === "manual" ? "Manual" : "Tripleseat"}</span>
-              {conflictReservationIds.has(inspected.id) ? <b>Overlap conflict</b> : inspected.needsReview ? <b>Needs review</b> : null}
-              <button type="button" aria-label="Close reservation details" onClick={() => setInspectedId(null)}>×</button>
-            </>
-          ) : (
-            <>
-              <span><i className="legend-solid" /> Confirmed</span>
-              <span><i className="legend-dashed" /> Needs review</span>
-              <span><i className="legend-conflict" /> Overlap conflict</span>
-              <span className="entertainment-board-tip">{isEditing ? "Select a booking to edit or drag to move." : "Select a booking for details."}</span>
-            </>
-          )}
+        <section aria-label="Schedule legend" className="entertainment-legend">
+          <span><i className="legend-solid" /> Confirmed</span>
+          <span><i className="legend-dashed" /> Needs review</span>
+          <span><i className="legend-conflict" /> Overlap conflict</span>
+          <span className="entertainment-board-tip">{isEditing ? "Select a booking to edit or drag to move." : "Select a booking for details."}</span>
         </section>
       </main>
 
+      {inspected && !isEditing && !modal && (
+        <ReservationDetails
+          bookings={timeView
+            ? occupied.filter((row) => row.resourceId === inspected.resourceId).map((row) => [row])
+            : [inspectedGroup?.length ? inspectedGroup : [inspected]]}
+          conflicts={payload?.conflicts ?? []}
+          onClose={() => setInspectedId(null)}
+        />
+      )}
       {modal ? (
         <ReservationModal
           conflicts={payload?.conflicts ?? []}

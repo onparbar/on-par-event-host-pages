@@ -26,6 +26,7 @@ import EntertainmentScheduleDashboard, {
   calculateEntertainmentFitRowHeight,
   manualEntertainmentReservationDraft,
   ReservationModal,
+  ReservationDetails,
 } from "../EntertainmentScheduleDashboard";
 
 const loadedPayload: EntertainmentDayPayload = {
@@ -145,9 +146,43 @@ describe("locked schedule reservations", () => {
       initialDate: loadedPayload.date, initialPayload: { ...loadedPayload, reservations: lanes },
     }));
     expect(html.match(/class="entertainment-reservation-block[\s"]/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-label="[^"]*Bowling 1–2[^"]*"/);
+    expect(html).toMatch(/aria-label="[^"]*Bowling 1–2[^"]*" aria-haspopup="dialog"/);
     expect(html).toContain("background-color:#0F766Ecc");
     expect(html.replace(/<[^>]+>/g, " ")).toMatch(/\b2\s*\/\s*30\s+booked/);
+  });
+
+  it("shows grouped resources, time, duration and notes without edit controls or private metadata", () => {
+    const bookings = [lanes.map((row) => ({
+      ...row, source: "vip-prep" as const, notes: "Set up early & check lanes",
+      sourceReference: "internal-reference", updatedBy: "internal-user",
+    }))];
+    const html = renderToStaticMarkup(createElement(ReservationDetails, {
+      bookings, conflicts: [], onClose: vi.fn(),
+    }));
+    expect(html).toContain("Current Event");
+    expect(html).toContain("Bowling 1–2");
+    expect(html).toContain("Friday, August 14, 2026");
+    expect(html).toContain("12:00 PM – 2:00 PM ET · 2 hours");
+    expect(html).toContain("On Par Bookings");
+    expect(html).toContain("Set up early &amp; check lanes");
+    expect(html).not.toMatch(/<input|<textarea|<select|Save|internal-reference|internal-user/);
+  });
+
+  it("shows both overlapping bookings on one tile, including the exact conflict time", () => {
+    const other = reservation({ id: "alternate", eventName: "Walk-in", needsReview: true });
+    const html = renderToStaticMarkup(createElement(ReservationDetails, {
+      bookings: [[lanes[0]], [other]], onClose: vi.fn(),
+      conflicts: [{
+        id: "overlap", resourceId: other.resourceId, resourceName: other.resourceName,
+        reservationIds: [lanes[0].id, other.id], eventNames: [lanes[0].eventName, other.eventName],
+        startAt: other.startAt, endAt: other.endAt,
+      }],
+    }));
+    expect(html.match(/<article>/g)).toHaveLength(2);
+    expect(html).toContain("Overlaps Walk-in · 12:00 PM – 2:00 PM");
+    expect(html).toContain("Overlaps Current Event");
+    expect(html).toContain("Needs review");
+    expect(html).not.toContain("booking-notes");
   });
 
   it("shows each conflicting reservation without counting its lane twice", () => {
