@@ -374,14 +374,14 @@ export class GoTabIntegrationStorage {
     }
     const params = new URLSearchParams({
       event_id: `in.(${ids.join(",")})`,
-      select: "id,event_id,source_record_id,display_name,quantity,pan_size,dispatch_status,requester_name,created_at,request_notes",
+      select: "id,event_id,source_type,source_record_id,display_name,quantity,pan_size,dispatch_status,requester_name,created_at,request_notes",
       order: "created_at.desc",
       limit: "1000",
       ...(requestIds ? { id: `in.(${[...new Set(requestIds)].join(",")})` } : {}),
     });
     const response = await this.request("event_food_requests", params, { method: "GET" });
     const requests = await response.json() as Array<{
-      id: string; event_id: string; source_record_id: string; display_name: string;
+      id: string; event_id: string; source_type: EventFoodDelivery["sourceType"]; source_record_id: string; display_name: string;
       quantity: number; pan_size: string; dispatch_status: string;
       requester_name?: string; created_at?: string; request_notes?: string;
     }>;
@@ -403,7 +403,7 @@ export class GoTabIntegrationStorage {
       for (const request of batch) {
         const latest = dispatches.find((dispatch) => dispatch.request_id === request.id);
         result.push({
-          requestId: request.id, eventId: request.event_id, sourceKey: request.source_record_id,
+          requestId: request.id, eventId: request.event_id, sourceType: request.source_type, sourceKey: request.source_record_id,
           foodName: request.display_name, quantity: request.quantity, panSize: request.pan_size,
           status: latest?.status ?? "UNKNOWN", orderReference: latest?.gotab_order_uuid ?? null,
           acceptedAt: latest?.sent_at ?? null, updatedAt: latest?.updated_at ?? "",

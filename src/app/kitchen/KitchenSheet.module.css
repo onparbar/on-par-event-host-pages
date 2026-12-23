@@ -1,0 +1,180 @@
+.workspace {
+  --line: #d5e2dc;
+  --muted: #536c62;
+  --pale: #e9f4e5;
+  color: #18332f;
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.workspace :is(button, summary, select, input) { cursor: pointer; }
+.workspace :disabled { cursor: default; }
+.workspace :is(button, summary, select, input):focus-visible { outline: 3px solid #297025; outline-offset: 2px; }
+.workspace :is(button, summary, label) svg { flex: none; }
+.workspace summary::-webkit-details-marker { display: none; }
+.workspace :is(summary, button)[aria-expanded=true] > svg:last-child,
+.workspace details[open] > summary > svg:last-child { transform: rotate(180deg); }
+.brand, .facts, .facts > span, .nav, .nav nav, .nav button, .nav summary, .review summary,
+.cooks, .cooks label, .progress, .progress > div, .progress label, .row button, .row label,
+.workspace :global(.kitchen-checklist-toolbar-actions) button {
+  display: flex; align-items: center; gap: 8px;
+}
+@media screen {
+  .workspace:global(.kitchen-checklist-wrap) { padding: 0; background: #f2f6f4; grid-template-columns: minmax(0, 1fr); }
+  .top, .workspace :global(.kitchen-sheet-canvas) { max-width: 1640px; margin-inline: auto; width: 100%; }
+  .top { max-width: none; }
+  .brand { background: #18332f; color: white; padding: 6px 18px; gap: 14px; font-weight: 600; }
+  .brand img { width: 70px; height: auto; }
+  .brand span:first-of-type { padding-left: 14px; border-left: 1px solid #75908b; }
+  .brand span + span { color: #bfcfc6; font-size: 20px; }
+  .workspace :global(.kitchen-checklist-toolbar) { margin: auto; max-width: 1640px; padding: 14px 18px; }
+  .workspace :global(.kitchen-checklist-toolbar) h2 { font-family: inherit; }
+  .workspace :global(.kitchen-event-collapse-toggle) { background: none; padding: 0; border: 0; gap: 8px; min-height: 0; }
+  .workspace :global(.kitchen-event-collapse-identity) > strong { font-size: 1.65rem; line-height: 1.15; letter-spacing: -.035em; }
+  .workspace :global(.kitchen-event-collapse-action) { font-size: .75rem; color: var(--muted); }
+  .workspace .facts { font-size: .8rem; color: var(--muted); flex-wrap: wrap; gap: 4px 14px; font-weight: 500; letter-spacing: normal; }
+  .facts > span { gap: 5px; }
+  .workspace :global(.kitchen-checklist-toolbar-actions) button, .cooks select, .cooks button {
+    color: #18332f; background: white; font-family: inherit; font-size: .8rem; font-weight: 650;
+    padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; min-height: 38px; justify-content: center;
+  }
+  .workspace :global(.kitchen-checklist-toolbar-actions) .action, .workspace .cooks button {
+    background: #297025; color: white; border-color: #297025;
+  }
+  .workspace :global(.kitchen-checklist-toolbar-actions) button:hover, .cooks button:hover { filter: brightness(.94); }
+  .workspace :global(.kitchen-sheet-canvas) { padding: 0 18px 14px; }
+  .workspace .paper { display: none; }
+  .workspace[data-preview=true] .paper { display: block; max-width: 990px; margin-inline: auto; }
+  .workspace[data-preview=true] .screen { display: none; }
+  .workspace .paper article { box-shadow: none; border-radius: 0; }
+  .workspace .paper :is(td, th) { background: white; color: black; font-size: .8rem; }
+  .workspace .paper :global(.kitchen-category-heading) th { background: #eee; }
+  .workspace .paper table { width: 100%; min-width: 0; }
+  .workspace[data-focus=true] :global(.kitchen-checklist-toolbar) { padding-block: 8px; }
+  .workspace[data-focus=true] :global(.kitchen-event-collapse-identity) > strong { font-size: 1.25rem; }
+}
+.screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.screen h3 { font-size: .95rem; margin: 0; }
+.review, .issue, .serving { border: 1px solid var(--line); border-radius: 9px; background: white; padding: 0 14px; font-size: .82rem; overflow-wrap: anywhere; }
+.review[data-warning=true], .issue { background: #fff5e4; border-color: #f3ce8b; color: #834008; }
+.issue, .serving { margin: 0; padding-block: 7px; }
+.review summary { min-height: 38px; padding: 7px 0; }
+.review summary strong { white-space: nowrap; }
+.review summary b { white-space: nowrap; margin-left: auto; font-size: .76rem; }
+.review ul { padding-left: 20px; margin: 0 0 8px; }
+.review p, .serving p { margin: 3px 0 8px; }
+.nav { justify-content: space-between; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--line); }
+.nav button, .nav summary, .row button { background: none; border: none; font: inherit; color: inherit; }
+.nav button, .nav summary { padding: 8px 6px; gap: 7px; color: var(--muted); font-weight: 650; font-size: .825rem; min-height: 39px; }
+.nav button[aria-pressed=true] { color: #297025; box-shadow: 0 2.5px #297025; }
+.nav details[open] { width: 100%; }
+.nav details div { display: flex; gap: 4px 20px; flex-wrap: wrap; font-size: .8rem; padding: 3px 6px 10px; overflow-wrap: anywhere; }
+.surface { border: 1px solid var(--line); border-radius: 11px; background: white; box-shadow: 0 2px 4px rgb(24 51 47 / 4%); display: flex; flex-direction: column; }
+.team { padding: 16px; }
+.team p { margin: 6px 0 14px; }
+.roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 10px; }
+.roles details summary strong { white-space: normal; overflow-wrap: anywhere; }
+.roles details summary { list-style: none; padding-right: 28px; position: relative; }
+.roles details summary::after { content: "⌄"; position: absolute; right: 10px; top: 8px; }
+.roles details[open] summary::after { transform: rotate(180deg); }
+.roles details fieldset { position: static; width: 100%; box-sizing: border-box; box-shadow: none; margin-top: 4px; }
+.cooks { padding: 10px 15px; flex-wrap: wrap; gap: 6px 15px; font-size: .8rem; color: var(--muted); }
+.cooks label { min-width: 0; }
+.cooks select { min-height: 32px; padding: 5px 7px; min-width: 0; max-width: 195px; }
+.cooks :global(.kitchen-bwa-status) { margin: 0; }
+.progress { order: -1; justify-content: space-between; padding: 11px 15px 0; flex-wrap: wrap; gap: 6px 15px; }
+.progress > div { flex: 1 0 200px; white-space: nowrap; gap: 12px; }
+.progress strong { font-size: .96rem; }
+.progress progress { max-width: 225px; min-width: 42px; flex: 1; height: 7px; border: 0; border-radius: 10px; appearance: none; accent-color: #297025; background: var(--line); overflow: hidden; }
+.progress progress::-webkit-progress-bar { background: var(--line); }
+.progress progress::-webkit-progress-value { background: #297025; border-radius: 10px; }
+.progress b { color: #297025; font-size: .83rem; }
+.progress label { font-size: .8rem; font-weight: 650; cursor: pointer; }
+.progress input { appearance: none; display: block; background: #768c81; width: 34px; height: 20px; border-radius: 12px; margin: 0; }
+.progress input::before { content: ""; display: block; margin: 3px; width: 14px; height: 14px; background: white; border-radius: 50%; }
+.progress input:checked { background: #297025; }
+.progress input:checked::before { transform: translateX(14px); }
+.empty { padding: 20px; text-align: center; margin: 0; }
+.table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: .93rem; }
+.table th, .table td { border-top: 1px solid var(--line); text-align: left; padding: 0 15px; overflow-wrap: anywhere; }
+.table thead th { background: #f2f6f4; color: var(--muted); font-size: .79rem; padding-block: 7px; font-weight: 650; }
+.table thead th:first-child { width: 30%; }
+.table thead th:nth-child(2) { width: 20%; }
+.table thead th:nth-child(3) { width: 15%; }
+.table tr > :nth-child(n+4) { text-align: center; padding: 0; }
+.group th { padding-block: 5px; background: #deede6; color: #235c4a; }
+.table :is([data-category=platters], [data-category=dessert]) .group th { background: #e8ecd9; color: #515f2e; }
+.table [data-category=sauces] .group th { background: #f4ebdf; color: #794c22; }
+.group span { display: flex; align-items: center; gap: 7px; font-size: .72rem; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
+.group span::before { content: ""; background: currentColor; width: 4px; height: 12px; border-radius: 3px; }
+.group small { margin-left: auto; text-transform: none; font-size: .74rem; letter-spacing: normal; font-weight: 600; }
+.row button { font-weight: 670; text-align: left; padding: 6px 0; overflow-wrap: anywhere; }
+.row button:hover { text-decoration: underline; }
+.row small { display: block; color: var(--muted); font-size: .74rem; padding-bottom: 5px; font-weight: 500; }
+.row td:nth-child(2) { font-weight: 700; font-size: .98rem; }
+.row td:nth-child(3) { color: var(--muted); font-size: .83rem; }
+.row label { min-height: 43px; cursor: pointer; justify-content: center; }
+.row label span { display: none; }
+.row input { margin: 0; width: 20px; height: 20px; accent-color: #297025; }
+.row[data-ready=true] { background: var(--pale); color: #256420; }
+.detail td { background: #f5f8f5; font-size: .85rem; padding: 9px 15px; white-space: pre-line; }
+@media screen and (max-width: 980px) {
+  .workspace :global(.kitchen-checklist-toolbar) { flex-wrap: wrap; gap: 6px; }
+  .workspace :global(.kitchen-checklist-toolbar) h2 { flex-basis: 100%; }
+  .workspace :global(.kitchen-checklist-toolbar-actions) { flex-shrink: 1; }
+  .workspace .facts { font-size: .76rem; }
+  .workspace :global(.kitchen-sheet-canvas) { padding-inline: 10px; }
+  .table th, .table td { padding-inline: 9px; }
+}
+@media screen and (max-width: 720px) {
+  .workspace .brand { padding: 3px 12px; }
+  .brand img { width: 60px; }
+  .workspace :global(.kitchen-checklist-toolbar) { padding: 8px 10px; flex-direction: row; }
+  .workspace :global(.kitchen-checklist-toolbar-actions) { flex-direction: row; gap: 5px; }
+  .workspace :global(.kitchen-checklist-toolbar-actions) button { width: auto; flex: 1 1 auto; padding: 6px; font-size: .77rem; }
+  .workspace :global(.kitchen-checklist-toolbar-actions) :global(.kitchen-fit-toggle) { display: none; }
+  .workspace :global(.kitchen-event-collapse-identity) > strong { font-size: 1.22rem; }
+  .workspace :global(.kitchen-event-collapse-action) { font-size: 0; gap: 0; }
+  .review summary { flex-wrap: wrap; gap: 5px; }
+  .review summary b { display: none; }
+  .review summary span { order: 1; width: 100%; }
+  .review summary > svg:last-child { margin-left: auto; }
+  .nav nav { width: 100%; justify-content: space-between; gap: 2px; }
+  .nav button, .nav summary { font-size: .74rem; gap: 4px; padding-inline: 2px; }
+  .cooks, .progress { padding-inline: 10px; gap: 7px; }
+  .cooks select { max-width: 100%; flex: 1; width: 0; }
+  .cooks label { flex: 1 0 160px; }
+  .screen .table thead { display: none; }
+  .screen .table, .screen .table tbody, .screen .group, .screen .group th, .screen .detail, .screen .detail td { display: block; width: 100%; }
+  .screen .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); padding: 6px 8px 2px; }
+  .screen .row th, .screen .row td { border: none; padding: 0; }
+  .screen .row th { grid-column: span 2; }
+  .screen .row td:nth-child(2) { text-align: right; align-self: center; font-size: .85rem; }
+  .screen .row td:nth-child(3) { grid-column: 1/-1; }
+  .screen .row label { gap: 4px; }
+  .screen .row label span { display: inline; font-weight: 650; font-size: .7rem; }
+  .screen .row input { width: 17px; height: 17px; }
+  .workspace .paper .table thead th { font-size: .65rem; }
+  .workspace .paper .table tr > :nth-child(n+4) { writing-mode: vertical-rl; }
+  .workspace .paper .table .box { writing-mode: horizontal-tb; }
+}
+@media (pointer: coarse) {
+  .workspace :is(button, select, summary, .row label, .progress label) { min-height: 44px; }
+}
+.paperRoles { display: grid; font-size: .8rem; overflow-wrap: anywhere; }
+.signatures { padding: 6px 10px; font-weight: 600; margin: 0; font-size: .83rem; }
+.paper .table tr { break-inside: avoid; }
+.paper .table :is(th,td) { background: white; color: black; font-size: 9pt; border: 1px solid #888; padding: 4px; }
+.paper .table .group th { background: #eee; }
+.paper .table tr > :nth-child(n+4) { text-align: center; padding-inline: 1px; }
+.box { display: inline-block; vertical-align: middle; width: 14px; height: 14px; border: 1px solid black; line-height: 12px; }
+.paper .table .row small { color: black; }
+.paper :global(.kitchen-review-area) { display: block; }
+.paper :global(.kitchen-safety-details) { margin-top: 4px; }
+.paper :global(.kitchen-safety-details) summary { display: none; }
+.paper :global(.kitchen-safety-details) ul { margin: 0; }
+.paper :global(.kitchen-review-panel) { background: white; color: black; }
+@media print {
+  .workspace .top, .workspace .screen, :global(.kitchen-dashboard-main):has(+ .workspace) { display: none !important; }
+  .workspace .paper { display: block; }
+  .paper :global(.kitchen-safety-details) > * { display: block; }
+}

@@ -1,6 +1,11 @@
 "use client";
 
 import Image from "next/image";
+import { CalendarDays, ChevronDown, Clock3, CookingPot, History, ListChecks, Maximize2, Minimize2, Monitor, Printer, TriangleAlert, Users } from "lucide-react";
+import { KitchenTimeline } from "./KitchenTimeline";
+import { KitchenTickets } from "./KitchenTickets";
+import { KitchenPrepTable } from "./KitchenPrepTable";
+import sheet from "./KitchenSheet.module.css";
 import { EventSelectionBridge, useEventContext } from "@/app/_components/EventContext";
 import { operationalKitchenEventId } from "@/lib/vip-prep/identity";
 import { kitchenProgress } from "@/lib/kitchen/production";
@@ -463,6 +468,7 @@ export default function KitchenDashboard() {
     KitchenLiveAddOnAlert[]
   >([]);
   const [liveRefreshHealthy, setLiveRefreshHealthy] = useState(true);
+  const [signOffFailure, setSignOffFailure] = useState<{ key: string; message: string } | null>(null);
   const [lastLiveRefreshAt, setLastLiveRefreshAt] = useState<string | null>(
     null,
   );
@@ -1167,11 +1173,10 @@ export default function KitchenDashboard() {
           payload?.error || "Unable to save item readiness.",
         );
       }
+      setSignOffFailure(current => current?.key === requestKey ? null : current);
     } catch {
       updateLocalState(wasReady);
-      setError(
-        `Could not save the Ready checkbox for ${checklist.event.name}. Try again.`,
-      );
+      setSignOffFailure({ key: requestKey, message: `Could not save the Ready checkbox for ${checklist.event.name}. Try again.` });
     } finally {
       setReadinessPending((current) => {
         const next = new Set(current);
@@ -1241,11 +1246,10 @@ export default function KitchenDashboard() {
           payload?.error || "Unable to save item completion.",
         );
       }
+      setSignOffFailure(current => current?.key === requestKey ? null : current);
     } catch {
       updateLocalState(wasCompleted);
-      setError(
-        `Could not save the Verified checkbox for ${checklist.event.name}. Try again.`,
-      );
+      setSignOffFailure({ key: requestKey, message: `Could not save the Verified checkbox for ${checklist.event.name}. Try again.` });
     } finally {
       setCompletionPending((current) => {
         const next = new Set(current);
@@ -1341,11 +1345,10 @@ export default function KitchenDashboard() {
             }
           : undefined,
       );
+      setSignOffFailure(current => current?.key === requestKey ? null : current);
     } catch {
       updateLocalState(wasPrepped, previousDetail);
-      setError(
-        `Could not save the Prepped checkbox for ${checklist.event.name}. Try again.`,
-      );
+      setSignOffFailure({ key: requestKey, message: `Could not save the Prepped checkbox for ${checklist.event.name}. Try again.` });
     } finally {
       setPreppedPending((current) => {
         const next = new Set(current);
@@ -1638,7 +1641,7 @@ export default function KitchenDashboard() {
         {loadState === "ready" && operationsView === "expo" ? <KitchenExpoPanel events={visibleKitchenEvents} /> : null}
         {loadState === "ready" && sortedEvents.length > 0 && operationsView === "events" ? (
           <div className="kitchen-party-controls" aria-label="Party sheet controls">
-            <p>Select a party to automatically fit its entire kitchen sheet to the screen. Click the event heading to collapse it and choose another party.</p>
+            <p>Open a party for its prep sheet, kitchen tickets and team. Select the event heading to return to this list.</p>
           </div>
         ) : null}
         {loadState === "ready" && sortedEvents.length && operationsView === "events" ? (
@@ -1728,6 +1731,10 @@ export default function KitchenDashboard() {
           bwaOptions={day?.bwaOptions ?? []}
           bwaSaveState={staffConflicts.includes(String(selectedChecklist.event.eventId)) ? "conflict" : bwaSaveStates[String(selectedChecklist.event.eventId)] ?? "idle"}
           checklist={selectedChecklist}
+          day={day}
+          refreshHealthy={liveRefreshHealthy}
+          error={signOffFailure?.key.startsWith(`${selectedChecklist.event.eventId}::`) ? signOffFailure.message : undefined}
+          onReloadStaff={reloadStaffConflicts}
           completionPending={completionPending}
           onStaffChange={(value) => {
             updateStaffDraft(selectedChecklist, value);
@@ -1804,6 +1811,10 @@ function StateCard({
 }
 
 export function ChecklistPanel({
+  day,
+  error,
+  refreshHealthy = true,
+  onReloadStaff,
   staffDraft,
   bwaOptions,
   bwaSaveState,
@@ -1820,6 +1831,10 @@ export function ChecklistPanel({
   readinessPending,
   preppedPending,
 }: {
+  day?: Pick<KitchenDayResponse, "lastSyncedAt" | "syncError" | "foodDelivery" | "foodDeliveryError" | "vipBookingSync"> | null;
+  error?: string;
+  refreshHealthy?: boolean;
+  onReloadStaff?: () => void;
   staffDraft: StaffAssignmentDraft;
   bwaOptions: readonly string[];
   bwaSaveState: BwaSaveState;
@@ -1842,11 +1857,22 @@ export function ChecklistPanel({
 }) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const [fitSheet, setFitSheet] = useState(true);
+  const [focus, setFocus] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [view, setView] = useState<"prep" | "tickets" | "team">("prep");
+  const { event } = checklist;
+  const setup = servingChafingSetup(checklist);
+  const dishes = setup ? setup.chafingDishes : checklist.chafingDishes.total;
+  const activeView = focus ? "prep" : view;
+  const isVip = event.vipBooking || String(event.eventId).startsWith("vip-");
+  const syncTime = isVip ? day?.vipBookingSync?.lastSuccessfulRefreshAt : day?.lastSyncedAt;
+  const syncError = isVip ? day?.vipBookingSync?.error : day?.syncError;
+  const printButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !document.querySelector(".kitchen-modal-backdrop")) {
         onClose();
       }
     };
@@ -1861,10 +1887,17 @@ export function ChecklistPanel({
     <section
       aria-labelledby="kitchen-focus-view-title"
       aria-modal="true"
-      className="kitchen-checklist-wrap"
+      className={`kitchen-checklist-wrap ${sheet.workspace}`}
+      data-focus={focus}
+      data-preview={preview}
       id="kitchen-selected-checklist"
       role="dialog"
     >
+      <div className={sheet.top}>
+      {!focus && <div className={sheet.brand}>
+        <Image src="/brand/on-par-logo-white-transparent.png" alt="On Par Entertainment" width={78} height={42} />
+        <span>Event Host</span><span aria-hidden>›</span><strong>Kitchen</strong>
+      </div>}
       <div className="kitchen-checklist-toolbar">
         <h2>
           <button
@@ -1876,13 +1909,23 @@ export function ChecklistPanel({
             type="button"
           >
             <span className="kitchen-event-collapse-identity">
-              <strong id="kitchen-focus-view-title">{checklist.event.name}</strong>
-              <span>{formatTime(checklist.timing.startTime ?? checklist.event.startTime)}{checklist.event.endTime ? `–${formatTime(checklist.event.endTime)}` : ""} · {checklist.event.room || "Area not listed"}</span>
+              <strong id="kitchen-focus-view-title">{event.name}</strong>
+              <span className={sheet.facts}>
+                <span><CalendarDays size={15} />{dateLabel(event.localDate)}</span>
+                <span><Clock3 size={15} />{formatTime(checklist.timing.startTime ?? event.startTime)}{event.endTime ? `–${formatTime(event.endTime)}` : ""} · {event.room || "Area not listed"}</span>
+                <span><Users size={15} />{formatCount(event.guestCount, "guest")}</span>
+                <span><CookingPot size={15} />{dishes === null ? "Chafing dishes: review" : formatCount(dishes, "chafing dish", "chafing dishes")}</span>
+              </span>
             </span>
             <span className="kitchen-event-collapse-action">Collapse <span aria-hidden="true">⌃</span></span>
           </button>
         </h2>
         <div className="kitchen-checklist-toolbar-actions">
+          {preview ? <>
+            <button type="button" onClick={() => { setPreview(false); requestAnimationFrame(() => printButton.current?.focus()); }}>Back to kitchen</button>
+            <button type="button" className={sheet.action} onClick={onPrint}><Printer size={16} />Print this event</button>
+          </> : <>
+          {activeView === "prep" &&
           <button
             aria-pressed={fitSheet}
             className="kitchen-secondary-button kitchen-fit-toggle"
@@ -1890,15 +1933,43 @@ export function ChecklistPanel({
             type="button"
           >
             {fitSheet ? "Fit entire sheet ✓" : "Fit entire sheet"}
+          </button>}
+          <button ref={printButton} aria-label="Print this event · Preview" onClick={() => setPreview(true)} type="button">
+            <Printer size={16} />Print preview
           </button>
-          <button className="kitchen-primary-button" onClick={onPrint} type="button">
-            Print this event
+          <button className={sheet.action} aria-pressed={focus} onClick={() => setFocus(!focus)} type="button">
+            {focus ? <><Minimize2 size={16} />Exit kitchen mode</> : <><Maximize2 size={16} />Kitchen mode</>}
           </button>
+          </>}
         </div>
       </div>
+      {error && <p className={sheet.issue} role="alert">{error}</p>}
+      {!refreshHealthy && <p className={sheet.issue} role="alert">Live updates paused. This sheet may be out of date. Retrying…</p>}
+      {syncError && <p className={sheet.issue} role="alert">Latest sync failed. Verify the saved sheet before prep.</p>}
+      </div>
 
-      <KitchenSheetViewport fit={fitSheet}>
+      <KitchenSheetViewport fit={!preview && activeView === "prep" && fitSheet}>
       <KitchenChecklistSheet
+        workspace={{
+          activeView, focus, onReloadStaff,
+          navigation: <>
+            <div className={sheet.nav}>
+              <nav aria-label="Event kitchen">
+                <button type="button" aria-pressed={view === "prep"} onClick={() => setView("prep")}><ListChecks size={16} />Prep sheet</button>
+                <button type="button" aria-pressed={view === "tickets"} onClick={() => setView("tickets")}><Monitor size={16} />KDS tickets</button>
+                <button type="button" aria-pressed={view === "team"} onClick={() => setView("team")}><Users size={16} />Team</button>
+              </nav>
+              <details>
+                <summary><History size={15} />Sync details <ChevronDown size={14} /></summary>
+                <div>{isVip ? "On Par Bookings" : "Tripleseat"} · Last sync: {formatTimestamp(syncTime ?? null)}
+                  {event.sourceUpdatedAt && <span>Source updated: {formatTimestamp(event.sourceUpdatedAt)}</span>}
+                  <span>Rule version: {checklist.ruleVersion}</span>
+                </div>
+              </details>
+            </div>
+          </>,
+          tickets: <KitchenTickets eventId={String(event.eventId)} items={day?.foodDelivery} error={day?.foodDeliveryError} />,
+        }}
         staffDraft={staffDraft}
         bwaOptions={bwaOptions}
         bwaSaveState={bwaSaveState}
@@ -2010,6 +2081,7 @@ function StaffMultiSelect({
 }
 
 export function KitchenChecklistSheet({
+  workspace,
   staffDraft = { setup: [], foodRunners: [], pocs: [], preppedBy: "", verifiedBy: "" },
   bwaDraft: _legacyBwaDraft,
   bwaOptions = [],
@@ -2032,6 +2104,13 @@ export function KitchenChecklistSheet({
   readinessPending = EMPTY_READINESS_KEYS,
   preppedPending = EMPTY_READINESS_KEYS,
 }: {
+  workspace?: {
+    activeView: "prep" | "tickets" | "team";
+    focus: boolean;
+    navigation: ReactNode;
+    tickets: ReactNode;
+    onReloadStaff?: () => void;
+  };
   staffDraft?: StaffAssignmentDraft;
   bwaDraft?: string;
   bwaOptions?: readonly string[];
@@ -2101,7 +2180,58 @@ export function KitchenChecklistSheet({
   const isPreppedPending = (itemKey: string) =>
     preppedPending.has(readinessRequestKey(eventId, itemKey));
 
-  return (
+  const roles = <>
+    <StaffMultiSelect
+      className="kitchen-staff-select kitchen-setup-select"
+      label="Set Up"
+      onChange={(setup) => onStaffChange({ ...staffDraft, setup })}
+      options={availableBwaOptions}
+      selected={staffDraft.setup}
+    />
+    <StaffMultiSelect
+      defaultLabel={foodRunnerPrefill}
+      label="Food Runner"
+      onChange={(foodRunners) =>
+        onStaffChange({ ...staffDraft, foodRunners, foodRunnerEdited: true })
+      }
+      options={availableBwaOptions}
+      selected={staffDraft.foodRunners}
+    />
+    <StaffMultiSelect
+      label="POC"
+      onChange={(pocs) => onStaffChange({ ...staffDraft, pocs })}
+      options={availableBwaOptions}
+      selected={staffDraft.pocs}
+    />
+  </>;
+  const saveStaff = (
+    <button
+      className="kitchen-primary-button kitchen-bwa-save"
+      disabled={!bwaChanged || bwaSaveState === "saving" || bwaSaveState === "conflict"}
+      onClick={onSaveStaff}
+      type="button"
+    >
+      {bwaSaveState === "saving" ? "Saving…" : bwaSaveState === "conflict" ? "Reload required" : "Save"}
+    </button>
+  );
+  const status = (
+    <span className="kitchen-bwa-status" role="status">
+      {bwaSaveState === "saved"
+        ? "Staff assignments saved separately from Tripleseat."
+        : bwaSaveState === "conflict"
+          ? "Draft kept. Reload and review the newer staff assignments before saving."
+          : bwaSaveState === "error"
+          ? "Save failed. Try again."
+          : bwaChanged
+            ? "Unsaved staff changes"
+            : ""}
+    </span>
+  );
+  const tableProps = {
+    sections: visibleSections, labels: categoryLabels, checklist, formatQuantity, formatTimestamp: formatPreppedTimestamp,
+    pending: (key: string) => isPreppedPending(key) || isCompletionPending(key) || isReadinessPending(key),
+  };
+  const paper = (
     <article
       aria-label={`${checklist.event.name} kitchen checklist`}
       className={`kitchen-checklist${inline ? " kitchen-checklist-inline" : ""}`}
@@ -2113,7 +2243,7 @@ export function KitchenChecklistSheet({
       >
         {!hideEventIdentity ? (
           <div className="kitchen-checklist-event-name">
-            <span>Event name</span>
+            <span>{workspace ? dateLabel(checklist.event.localDate) : "Event name"}</span>
             <div className="kitchen-event-name-line">
               <h2>{checklist.event.name}</h2>
               {checklist.needsReview ? (
@@ -2176,51 +2306,14 @@ export function KitchenChecklistSheet({
       {kitchenAssignedEventStaff(checklist) ? <div className="kitchen-assigned-event-staff" style={{ padding: "0.4rem 0.75rem", borderBottom: "1px solid #969E74", color: "#18332F" }}><strong>Assigned event staff: </strong>{kitchenAssignedEventStaff(checklist)}</div> : null}
 
       <div className="kitchen-checklist-schedule">
-        <div className="kitchen-checklist-bwa">
-          <div className="kitchen-bwa-field">
-            <StaffMultiSelect
-              className="kitchen-staff-select kitchen-setup-select"
-              label="Set Up"
-              onChange={(setup) => onStaffChange({ ...staffDraft, setup })}
-              options={availableBwaOptions}
-              selected={staffDraft.setup}
-            />
-            <StaffMultiSelect
-              defaultLabel={foodRunnerPrefill}
-              label="Food Runner"
-              onChange={(foodRunners) =>
-                onStaffChange({ ...staffDraft, foodRunners, foodRunnerEdited: true })
-              }
-              options={availableBwaOptions}
-              selected={staffDraft.foodRunners}
-            />
-            <StaffMultiSelect
-              label="POC"
-              onChange={(pocs) => onStaffChange({ ...staffDraft, pocs })}
-              options={availableBwaOptions}
-              selected={staffDraft.pocs}
-            />
-            <button
-              className="kitchen-primary-button kitchen-bwa-save"
-              disabled={!bwaChanged || bwaSaveState === "saving" || bwaSaveState === "conflict"}
-              onClick={onSaveStaff}
-              type="button"
-            >
-              {bwaSaveState === "saving" ? "Saving…" : bwaSaveState === "conflict" ? "Reload required" : "Save"}
-            </button>
-          </div>
-          <span className="kitchen-bwa-status" role="status">
-            {bwaSaveState === "saved"
-              ? "Staff assignments saved separately from Tripleseat."
-              : bwaSaveState === "conflict"
-                ? "Draft kept. Reload and review the newer staff assignments before saving."
-                : bwaSaveState === "error"
-                ? "Save failed. Try again."
-                : bwaChanged
-                  ? "Unsaved staff changes"
-                  : ""}
-          </span>
-        </div>
+        {workspace ? <div className={sheet.paperRoles}>
+          <span>Set up: {staffDraft.setup.join(", ") || "________"}</span>
+          <span>Runner: {staffDraft.foodRunners.join(", ") || foodRunnerPrefill || "________"}</span>
+          <span>POC: {staffDraft.pocs.join(", ") || "________"}</span>
+        </div> : <div className="kitchen-checklist-bwa">
+          <div className="kitchen-bwa-field">{roles}{saveStaff}</div>
+          {status}
+        </div>}
         <ChecklistFact
           label="Start time"
           tone="start"
@@ -2267,7 +2360,10 @@ export function KitchenChecklistSheet({
         </section>
       ) : null}
 
-      <div className="kitchen-table-scroll">
+      {workspace ? <>
+        <KitchenPrepTable {...tableProps} print />
+        <p className={sheet.signatures}>Prepped by: {staffDraft.preppedBy || "____________"} · Verified by: {staffDraft.verifiedBy || "____________"}</p>
+      </> : <div className="kitchen-table-scroll">
         <table className="kitchen-checklist-table">
           <thead>
             <tr>
@@ -2345,13 +2441,13 @@ export function KitchenChecklistSheet({
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
 
       <div className="kitchen-review-area" data-kitchen-review-area>
         <section className="kitchen-review-panel kitchen-addon-panel kitchen-addon-panel-hidden" aria-hidden="true">
           <span>Live food add-ons are sent directly to GoTab KDS.</span>
         </section>
-        {true ? (
+        {!workspace ? (
           <div className="kitchen-addon-panel-hidden">
               {checklist.liveFoodAddOns.map((item) => {
                 const readinessKey = quantityAwareReadinessKey({
@@ -2475,7 +2571,7 @@ export function KitchenChecklistSheet({
         </section>
         <details
           className={`kitchen-review-panel kitchen-safety-details${reviewMessages.length > 0 && checklist.needsReview ? " kitchen-review-panel-warning" : ""}`}
-          open={!inline && !fitToScreen && checklist.needsReview}
+          open={Boolean(workspace) || (!inline && !fitToScreen && checklist.needsReview)}
         >
           <summary>
             {reviewMessages.length
@@ -2499,6 +2595,76 @@ export function KitchenChecklistSheet({
       </div>
     </article>
   );
+  if (!workspace) return paper;
+
+  const { activeView, navigation, tickets, focus, onReloadStaff } = workspace;
+  const notes = checklist.event.foodNotes ?? [];
+  const needsReview = checklist.needsReview || dropReminder?.source === "needs-review";
+  const firstWarning = checklist.warnings.find(warning => warning.requiresReview)?.message;
+  const reviewSummary = dropReminder?.source === "needs-review" ? "Appetizer drop time needs review."
+    : firstWarning || checklist.warnings[0]?.message || "Check the contract before prep.";
+  const assigned = kitchenAssignedEventStaff(checklist);
+  const cookPicker = (field: "preppedBy" | "verifiedBy", label: string) => (
+    <label>{label}
+      <select
+        aria-label={field === "preppedBy" ? "Employee responsible for prep" : "Employee responsible for verification"}
+        value={staffDraft[field]}
+        onChange={(e) => onStaffChange({ ...staffDraft, [field]: e.target.value })}
+      >
+        <option value="">Select employee</option>
+        {availableBwaOptions.map(name => <option key={name}>{name}</option>)}
+      </select>
+    </label>
+  );
+
+  return <>
+    <div className={sheet.screen}>
+      <VipKitchenPreorder checklist={checklist} />
+      <details className={sheet.review} data-warning={Boolean(needsReview)}>
+        <summary>
+          {needsReview && <TriangleAlert size={16} />}
+          <strong>{needsReview ? "Needs review" : "Food notes"}</strong>
+          <span>{needsReview ? reviewSummary : notes[0]?.text || "No special food instructions."}</span>
+          <b>Review notes</b><ChevronDown size={15} />
+        </summary>
+        {reviewMessages.length > 0 && <ul>{reviewMessages.map(message => <li key={message}>{message}</li>)}</ul>}
+        <h3>Food contract notes</h3>
+        {notes.length ? notes.map((note, i) => <p key={i}><strong>{foodNoteSourceLabels[note.source]}:</strong> {note.text}</p>)
+          : <p>No food notes found in the contract Special Instructions section.</p>}
+        {dropReminder && <p><strong>{dropReminder.scheduledAt ? `Drop appetizers at ${formatTime(dropReminder.scheduledAt)}` : "Appetizer drop time needs review"}:</strong> {dropReminder.itemNames.join(", ")}
+          {dropReminder.source === "needs-review" && " · No automatic drop alert is scheduled."}</p>}
+        {dropReminder?.sourceNotes.map(note => <p key={note}>{note}</p>)}
+      </details>
+      {servingSetup && <div className={sheet.serving}><strong>Serving setup — extra pans are refills</strong>
+        {servingSetup.instructions.map(line => <p key={line}>{line}</p>)}</div>}
+      <KitchenTimeline checklist={checklist} />
+      {!focus && navigation}
+      {activeView === "tickets" ? tickets : <div className={sheet.surface}>
+        {activeView === "team" && <section className={sheet.team}>
+          <h3>Event team</h3>
+          <p>Assigned event staff: {assigned || "Not confirmed"}</p>
+          <div className={sheet.roles}>{roles}</div>
+        </section>}
+        <div className={sheet.cooks}>
+          <Users size={16} aria-hidden />
+          {cookPicker("preppedBy", "Prep")}
+          {cookPicker("verifiedBy", "Verify")}
+          <span>Verify with a different person</span>
+          {(bwaChanged || bwaSaveState !== "idle" || activeView === "team") && <>{saveStaff}{status}</>}
+          {bwaSaveState === "conflict" && <button type="button" onClick={onReloadStaff}>Reload latest assignments</button>}
+        </div>
+        {activeView === "prep" && <KitchenPrepTable
+          {...tableProps}
+          prep={staffDraft.preppedBy}
+          verifier={staffDraft.verifiedBy}
+          onPrep={onPreppedChange}
+          onVerify={onCompletedChange}
+          onReady={onReadyChange}
+        />}
+      </div>}
+    </div>
+    <div className={sheet.paper}>{paper}</div>
+  </>;
 }
 
 function ChecklistFact({

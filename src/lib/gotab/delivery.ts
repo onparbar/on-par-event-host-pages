@@ -1,6 +1,9 @@
+import type { EventFoodSourceType } from "./event-food";
+
 export type EventFoodDelivery = {
   requestId: string;
   eventId: string;
+  sourceType?: EventFoodSourceType;
   sourceKey: string;
   foodName: string;
   quantity: number;
