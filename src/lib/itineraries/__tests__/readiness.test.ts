@@ -97,6 +97,14 @@ describe("itinerary readiness and revision evidence", () => {
     expect(revision({ pdf: "/training.pdf", pdfFingerprint: original.fingerprint, plan: { ...plan, guest_count: 21 } }).savedPdfStatus).toBe("outdated");
   });
 
+  it("invalidates a previous print revision when the guest greeting changes", () => {
+    const original = revision({ contactFirstName: "Pat" });
+    const updated = revision({ contactFirstName: "Casey", pdf: "/training.pdf", pdfFingerprint: original.fingerprint });
+    expect(changedItinerarySections(original, updated)).toEqual(["Event details"]);
+    expect(updated.savedPdfStatus).toBe("outdated");
+    expect(revision({ contactFirstName: null }).fingerprint).toBe(revision().fingerprint);
+  });
+
   it("is stable across read refreshes but changes with food quantities or source revision", () => {
     const original = revision();
     expect(revision({ now: new Date("2026-10-21T16:05:00Z") }).fingerprint).toBe(original.fingerprint);

@@ -10,6 +10,7 @@ import { buildItineraryRevision } from "./readiness";
 
 export function buildItineraryAsset(input: {
   plan: EventPlan;
+  contactFirstName?: string | null;
   candidates: readonly EventPlan[];
   day: EntertainmentDayPayload | null;
   floorPlan: FloorPlanDocument | null;
@@ -29,6 +30,7 @@ export function buildItineraryAsset(input: {
     pdf_fingerprint: input.savedPdf?.pdf_fingerprint,
     revision: buildItineraryRevision({
       plan: current,
+      contactFirstName: input.contactFirstName,
       sourcePlan: input.plan,
       candidatePlans: input.candidates,
       sourceSync: input.sourceSync,

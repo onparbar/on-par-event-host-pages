@@ -2,13 +2,16 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { ArrowLeft, ChevronDown, CircleCheck, Clock3, CupSoda, Gamepad2, NotebookText, Printer, RefreshCw, TriangleAlert, Utensils } from "lucide-react";
+import { useEventWorkspace } from "@/app/_components/EventWorkspace";
+import { itinerarySchedule } from "@/lib/itineraries/schedule";
+import "./itinerary.css";
 import { EventSelectionBridge, useEventContext } from "@/app/_components/EventContext";
 import { operationalEventFromPlan } from "@/lib/operations/event-context";
 import {
   PortalPageHeader,
   PortalShell,
-  PortalStatusBadge,
 } from "@/app/_components/PortalShell";
 import { formatEventDate } from "@/lib/event-format";
 import { ENTERTAINMENT_UPDATE_CHANNEL } from "@/lib/entertainment/live-updates";
@@ -76,126 +79,93 @@ function operationalNoteProvenance(note: EventPlanOperationalNote) {
   return details.join(" · ");
 }
 
-export function ItineraryDashboard({ event, online }: { event: ItineraryAsset; online: boolean }) {
-  const entertainmentItems = itineraryEntertainmentGroups(event);
-  const drinkItems = itineraryDrinkLines(event);
+function EventTimeline({ event }: { event: ItineraryAsset }) {
+  const { moments } = useMemo(() => itinerarySchedule(event), [event]);
+  const workspace = useEventWorkspace();
+  const [previewAt, setPreviewAt] = useState("");
+  const selected = moments.find(item => item.at === previewAt);
+  const now = selected ? Date.parse(selected.at) : workspace?.now.getTime() ?? 0;
+  const current = moments.filter(item => Date.parse(item.at) <= now).length - 1;
+  if (!moments.length) return null;
+  return <section className="trip-timeline trip-card" aria-label="Event timeline">
+    <div className="trip-row">
+      <h3><Clock3 aria-hidden /> Event timeline</h3>
+      <label>Preview time
+        <select value={selected?.at ?? ""} onChange={e => setPreviewAt(e.target.value)}>
+          <option value="">Live · Eastern</option>
+          {moments.map(item => <option key={item.at} value={item.at}>{item.time}</option>)}
+        </select>
+      </label>
+    </div>
+    <ol>
+      {moments.map(({ at, time, lines }, index) => {
+        const status = index < current ? "Past" : index === current
+          ? selected ? "Preview" : index === moments.length - 1 ? "Ended" : "Now"
+          : index === current + 1 ? "Up next" : "";
+        return <li key={at} data-stage={index === current ? "current" : index === current + 1 ? "next" : ""}>
+          <button type="button" onClick={() => setPreviewAt(at === selected?.at ? "" : at)} aria-pressed={at === selected?.at}>
+            <span><time dateTime={at}>{time}</time>{status && <small>{status}</small>}</span>
+            {lines.map(({ label, detail }, i) => <span key={i}><strong>{label}</strong>{detail && <span>{detail}</span>}</span>)}
+          </button>
+        </li>;
+      })}
+    </ol>
+  </section>;
+}
 
-  return (
-    <article className="itinerary-dashboard-card">
-      <header className="itinerary-dashboard-hero">
-        <div className="itinerary-hero-brand">
-          <Image
-            alt="On Par Entertainment"
-            height={73}
-            src="/brand/on-par-logo-white-transparent.png"
-            width={142}
-          />
-          <span aria-hidden="true" />
-          <div>
-            <small>Event Host Itinerary</small>
-            <strong>Guest Experience Plan</strong>
-          </div>
-        </div>
-        <div className="itinerary-hero-title">
-          <span>{formatEventDate(event.date)}</span>
-          <h2>{event.name}</h2>
-          <p>{event.time}</p>
-        </div>
-      </header>
+function guestCount(event: ItineraryAsset) {
+  return event.guest_count > 0 ? event.guest_count + (event.guest_count === 1 ? " guest" : " guests") : "Guest count pending";
+}
 
-      <div className="itinerary-revision-stamp" data-ready={event.revision?.ready === true && online}>
-        <span title={event.revision?.fingerprint}>{event.revision?.label ?? "Revision not verified"}</span>
-        {event.revision ? <small>Snapshot {formatSourceNoteTimestamp(event.revision.generatedAt)} · Floor plan {event.revision.floorPlanVersion ? `v${event.revision.floorPlanVersion}` : "not verified"}</small> : null}
-      </div>
+function greeting(firstName?: string | null) {
+  return firstName?.trim() ? "Welcome, " + firstName.trim() + "!" : "Welcome!";
+}
 
-      <div className="itinerary-fact-grid">
-        <div>
-          <span>Event Date</span>
-          <strong>{formatEventDate(event.date)}</strong>
-          <small>Confirmed event date</small>
-        </div>
-        <div>
-          <span>Event Time</span>
-          <strong>{compactTimeRange(event.time)}</strong>
-          <small>Local venue time</small>
-        </div>
-        <div>
-          <span>Guest Count</span>
-          <strong>{event.guest_count}</strong>
-          <small>Expected guests</small>
-        </div>
-        <div>
-          <span>Reserved Rooms</span>
-          <strong>{event.rooms.length}</strong>
-          <small>{event.rooms.join(", ") || "No room listed"}</small>
-        </div>
-      </div>
+function Lines({ lines }: { lines: string[] }) {
+  return <ul>{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>;
+}
 
-      <div className="itinerary-detail-grid">
-        <section className="itinerary-detail-card itinerary-food-card">
-          <header>
-            <span className="itinerary-section-number">01</span>
-            <div>
-              <small>Service Plan</small>
-              <h3>Food</h3>
-            </div>
-          </header>
-          {event.food.length ? (
-            <ul>
-              {event.food.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          ) : (
-            <p>No food selections are listed.</p>
-          )}
-        </section>
-
-        <section className="itinerary-detail-card itinerary-entertainment-card">
-          <header>
-            <span className="itinerary-section-number">02</span>
-            <div>
-              <small>Reserved Activities</small>
-              <h3>Entertainment</h3>
-            </div>
-          </header>
-          <div className="itinerary-activity-list">
-            {entertainmentItems.map((item) => (
-              <div key={`${item.title}-${item.detail}`}>
-                <strong>{item.title}</strong>
-                <span>{item.detail}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="itinerary-detail-card itinerary-drinks-card">
-          <header>
-            <span className="itinerary-section-number">03</span>
-            <div>
-              <small>Beverage Service</small>
-              <h3>Drinks</h3>
-            </div>
-          </header>
-          <ul>
-            {drinkItems.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </section>
-      </div>
-      {event.itinerary_edit?.fields.special_instructions?.length ? <section className="itinerary-admin-instructions"><h3>Event Instructions</h3><ul>{event.itinerary_edit.fields.special_instructions.map((item, index) => <li key={index}>{item}</li>)}</ul></section> : null}
-    </article>
-  );
+export function ItineraryDashboard({ event, online, contactFirstName }: {
+  event: ItineraryAsset; online: boolean; contactFirstName?: string | null;
+}) {
+  const { moments, untimed } = itinerarySchedule(event);
+  const instructions = event.itinerary_edit?.fields.special_instructions;
+  const drinks = itineraryDrinkLines(event);
+  const ready = online && event.revision?.ready === true;
+  return <article className="trip-paper" aria-label="Guest print preview">
+    <header>
+      <Image unoptimized loading="eager" alt="On Par Entertainment" width={100} height={51} src="/brand/on-par-logo-white-transparent.png" />
+      <strong>{greeting(contactFirstName)}</strong>
+    </header>
+    {!ready && <div className="trip-proof">Review copy · Not for distribution</div>}
+    <div className="trip-body">
+      <time dateTime={event.date}>{formatEventDate(event.date)}</time>
+      <h2>{event.name}</h2>
+      <div className="trip-facts"><b>{compactTimeRange(event.time)}</b>{event.rooms.length > 0 && <b>{event.rooms.join(", ")}</b>}<b>{guestCount(event)}</b></div>
+      {moments.length > 0 && <>
+        <h3>Event schedule</h3>
+        {moments.map(({ at, time, lines }) => lines.map(({ label, detail }, i) =>
+          <p className="trip-when" key={at + i}><time dateTime={at}>{time}</time><span>{label}{detail && " · " + detail}</span></p>
+        ))}
+      </>}
+      {untimed.length > 0 && <><h3>Activities</h3>{untimed.map(({ label, detail }, i) => <p key={i}>{label}{detail && " · " + detail}</p>)}</>}
+      {event.food.length > 0 && <><h3>Food</h3><Lines lines={event.food} /></>}
+      {drinks.length > 0 && <><h3>Drinks</h3><Lines lines={drinks} /></>}
+      {instructions?.length ? <section className="itinerary-admin-instructions"><h3>Event Instructions</h3><Lines lines={instructions} /></section> : null}
+    </div>
+    <footer>On Par Entertainment{event.revision && " · " + event.revision.label}</footer>
+  </article>;
 }
 
 export default function ItinerariesClient({
   items,
   selectedItinerary,
+  contactFirstName,
   sourceWarning = "",
 }: {
   items: ItineraryChoice[];
   selectedItinerary: ItineraryAsset | null;
+  contactFirstName?: string | null;
   sourceWarning?: string;
 }) {
   const router = useRouter();
@@ -205,6 +175,7 @@ export default function ItinerariesClient({
     "idle" | "refreshing" | "error"
   >("idle");
   const [isOnline, setIsOnline] = useState(true);
+  const [preview, setPreview] = useState(false);
   const [changedSections, setChangedSections] = useState<Record<number, string[]>>({});
   const previousRevisions = useRef(new Map<number, NonNullable<ItineraryAsset["revision"]>>());
   const choice = preferredEventId
@@ -221,6 +192,7 @@ export default function ItinerariesClient({
   }, [eventContextReady, rememberedChoice, selectEvent]);
 
   function openItinerary(item: ItineraryChoice) {
+    setPreview(false);
     startNavigation(() => selectEvent(operationalEventFromPlan(item)));
   }
 
@@ -301,163 +273,90 @@ export default function ItinerariesClient({
   const reviewReasons = activeEvent.review_reasons ?? [];
   const needsReview =
     activeEvent.needs_review === true || reviewReasons.length > 0;
-  const hasEventHostDetails =
-    uniqueSpecialInstructions.length > 0 ||
-    operationalNotes.length > 0;
+  const ready = Boolean(isOnline && activeEvent.revision?.ready);
+  const drinks = itineraryDrinkLines(activeEvent);
+  const activities = itineraryEntertainmentGroups(activeEvent);
+  const revision = activeEvent.revision;
+  const printLabel = ready ? "Print itinerary" : "Print review copy";
 
   return (
-    <PortalShell
-      mainClassName="page itinerary-page"
-      sectionSubtitle="Event details"
-      sectionTitle="Itineraries"
-    >
+    <PortalShell mainClassName="page itinerary-page trip" sectionSubtitle="Event details" sectionTitle="Itineraries">
       <EventSelectionBridge event={operationalEventFromPlan(activeEvent)} />
-      <PortalPageHeader
-        aside={
-          <div className="portal-status-row">
-            <PortalStatusBadge tone="success">
-              {items.length} active itineraries
-            </PortalStatusBadge>
-            <button
-              className="button-link itinerary-open-link"
-              disabled={refreshState === "refreshing"}
-              onClick={() => void refreshEventPlans()}
-              type="button"
-            >
-              {refreshState === "refreshing"
-                ? "Refreshing…"
-                : "Refresh Tripleseat plans"}
-            </button>
-            {refreshState === "error" ? (
-              <PortalStatusBadge>Refresh failed</PortalStatusBadge>
-            ) : null}
-          </div>
-        }
-        description="Review current event, shared entertainment, and saved floor-plan information. Readiness checks and revision stamps distinguish staff-ready copies from review copies."
-        eyebrow="Event Host workspace"
-        title="Itineraries"
-      />
-
-      {sourceWarning ? <p className="itinerary-source-alert" role="status">{sourceWarning}</p> : null}
-      <section className="event-tab-strip" aria-label="Itinerary event tabs">
-        {items.map((event) => {
-          const isActive = event.id === activeEvent.id;
-          return (
-            <button
-              className={`event-switcher${isActive ? " active" : ""}`}
-              key={event.id}
-              onClick={() => openItinerary(event)}
-              type="button"
-            >
-              <span>{event.name}</span>
-              <small>
-                {formatEventDate(event.date)} · {event.time}
-              </small>
-            </button>
-          );
-        })}
-      </section>
-
-      <section className="itinerary-panel">
-        {!isOnline ? <p className="itinerary-source-alert" role="alert">Offline — this is the last loaded copy. Reconnect and refresh before issuing it to staff.</p> : null}
+      <div className="trip-screen">
+        {sourceWarning && <p className="itinerary-source-alert" role="status">{sourceWarning}</p>}
+        {!isOnline && <p className="itinerary-source-alert" role="alert">Offline — this is the last loaded copy. Reconnect and refresh before printing.</p>}
         {changedSections[activeEvent.id]?.length ? <p className="itinerary-source-alert" role="status">Updated since this page was opened: {changedSections[activeEvent.id].join(", ")}. Review the new revision before printing.</p> : null}
-        <div className="itinerary-toolbar">
+        <div className="trip-row trip-actions">
+          {preview ? <button type="button" onClick={() => setPreview(false)}><ArrowLeft />Back to itinerary</button> :
+            <label>Itinerary
+              <select value={activeEvent.id} aria-label="Choose itinerary" onChange={e => {
+                const item = items.find(event => event.id === Number(e.target.value));
+                if (item) openItinerary(item);
+              }}>
+                {items.map(item => <option key={item.id} value={item.id}>{item.name} · {formatEventDate(item.date)} · {item.time}</option>)}
+              </select>
+            </label>}
           <div>
-            <span className="eyebrow">{activeEvent.revision?.ready ? "Verified saved snapshot" : "Itinerary review copy"}</span>
-            <strong>{activeEvent.name}</strong>
-            <span className="meta">
-              {activeEvent.guest_count} guests · {activeEvent.rooms.join(", ")}
-            </span>
-          </div>
-          <div className="itinerary-toolbar-actions">
-            {activeEvent.pdf ? (
-              <a
-                className="button-link itinerary-open-link"
-                href={activeEvent.pdf}
-                rel="noreferrer"
-                target="_blank"
-              >
-                {activeEvent.revision?.savedPdfStatus === "matching" ? "Open matching saved PDF" : activeEvent.revision?.savedPdfStatus === "outdated" ? "Open outdated saved PDF" : "Open saved PDF (unverified)"}
-              </a>
-            ) : (
-              <PortalStatusBadge>
-                {activeEvent.revision?.ready ? "Readiness checks passed" : "Review required"}
-              </PortalStatusBadge>
-            )}
-            <button
-              aria-label={`Print ${activeEvent.name} ${activeEvent.revision?.ready && isOnline ? "staff itinerary" : "review copy"} at 4 by 9 inches`}
-              className="button-link itinerary-print-button"
-              onClick={() => window.print()}
-              type="button"
-            >
-              {activeEvent.revision?.ready && isOnline ? "Print staff itinerary" : "Print review copy"} · 4″ × 9″
+            {!preview && <button type="button" disabled={refreshState === "refreshing" || !isOnline} onClick={() => void refreshEventPlans()}>
+              <RefreshCw />{refreshState === "refreshing" ? "Refreshing…" : "Refresh Tripleseat"}
+            </button>}
+            <button className="trip-primary" type="button" onClick={() => preview ? window.print() : setPreview(true)}>
+              <Printer />{preview ? printLabel + " · 4″ × 9″" : "Print preview"}
             </button>
           </div>
         </div>
-
-        <div className="itinerary-workspace">
-          <ItineraryDashboard event={activeEvent} online={isOnline} />
-
-          <aside className="itinerary-operations-card">
-            {activeEvent.itinerary_edit ? <p className="itinerary-source-alert">Admin-edited itinerary · {formatSourceNoteTimestamp(activeEvent.itinerary_edit.updatedAt)}. These display edits do not change the contract, reservations, kitchen prep, or KDS orders.</p> : null}
-            <div className="itinerary-verification">
-              <span>Readiness · {activeEvent.revision?.label ?? "Unverified revision"}</span>
-              <strong>{activeEvent.revision?.ready ? "Verified source and approved floor plan" : "Review required before staff use"}</strong>
-              {activeEvent.revision?.reasons.length ? <ul className="itinerary-support-list">{activeEvent.revision.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
-              <p className="meta">Source sync: {activeEvent.revision?.lastSourceSyncAt ? formatSourceNoteTimestamp(activeEvent.revision.lastSourceSyncAt) : "Not verified"}<br />Entertainment sync: {activeEvent.revision?.lastEntertainmentSyncAt ? formatSourceNoteTimestamp(activeEvent.revision.lastEntertainmentSyncAt) : "Not verified"}<br />Floor plan: {activeEvent.revision?.floorPlanStatus ?? "Not verified"}</p>
-              {activeEvent.pdf && activeEvent.revision?.savedPdfStatus !== "matching" ? <p className="meta">The saved PDF has no matching current-revision evidence. It remains available for reference but is not presented as approved or current.</p> : null}
+        {refreshState === "error" && <p role="alert" className="itinerary-source-alert">Refresh failed. Check the connection and try again.</p>}
+        {!preview && <>
+          <details className="trip-status" data-ready={ready}>
+            <summary>
+              {ready ? <CircleCheck /> : <TriangleAlert />}
+              <strong>{ready ? "Ready to print" : "Manager review needed"}</strong>
+              {!ready && revision?.floorPlanStatus !== "Approved" && <span>Floor plan not verified.</span>}
+              <span>View details <ChevronDown /></span>
+            </summary>
+            <div className="itinerary-revision-stamp" data-ready={ready}>
+              <strong>{revision?.label ?? "Revision not verified"}</strong>
+              {revision && <span>Snapshot {formatSourceNoteTimestamp(revision.generatedAt)} · Floor plan {revision.floorPlanVersion ? "v" + revision.floorPlanVersion : "not verified"} · {revision.floorPlanStatus ?? "Not verified"}</span>}
+              <span>Tripleseat sync: {revision?.lastSourceSyncAt ? formatSourceNoteTimestamp(revision.lastSourceSyncAt) : "Not verified"}</span>
+              <span>Entertainment sync: {revision?.lastEntertainmentSyncAt ? formatSourceNoteTimestamp(revision.lastEntertainmentSyncAt) : "Not verified"}</span>
+              <span>{activeEvent.verification_status}</span>
+              {needsReview && <Lines lines={reviewReasons.length ? reviewReasons : ["Event details need review."]} />}
+              {activeEvent.pdf && <a href={activeEvent.pdf} target="_blank" rel="noreferrer">
+                {revision?.savedPdfStatus === "matching" ? "Open matching saved PDF" : revision?.savedPdfStatus === "outdated" ? "Open outdated saved PDF" : "Open saved PDF (unverified)"}
+              </a>}
             </div>
-            <span className="eyebrow">Operational Notes</span>
-            <h3>Event Host Details</h3>
-            {hasEventHostDetails ? (
-              <ul className="itinerary-support-list">
-                {uniqueSpecialInstructions.map((item, index) => (
-                  <li key={`instruction-${operationalNoteKey(item)}-${index}`}>
-                    {item}
-                  </li>
-                ))}
-                {operationalNotes.map((note, index) => (
-                  <li
-                    key={`event-note-${note.sourceId ?? index}-${index}`}
-                  >
-                    <span>{note.text}</span>
-                    <br />
-                    <small className="meta">
-                      {operationalNoteProvenance(note)}
-                    </small>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="meta">
-                No additional instructions are listed on the current event data.
-              </p>
-            )}
-            {activeEvent.needs_review !== undefined ||
-            reviewReasons.length > 0 ? (
-              <div className="itinerary-verification">
-                <span>Plan status</span>
-                <strong>
-                  {needsReview
-                    ? "Needs review"
-                    : "No unresolved review items"}
-                </strong>
-                {reviewReasons.length ? (
-                  <ul className="itinerary-support-list">
-                    {reviewReasons.map((reason, index) => (
-                      <li key={`review-${reason}-${index}`}>{reason}</li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="itinerary-verification">
-              <span>Verification status</span>
-              <strong>{activeEvent.verification_status}</strong>
-            </div>
-          </aside>
-        </div>
-      </section>
+          </details>
+          {activeEvent.itinerary_edit && <small>Admin-edited itinerary · {formatSourceNoteTimestamp(activeEvent.itinerary_edit.updatedAt)}. Display edits do not change reservations, contracts or kitchen orders.</small>}
+          <div className="trip-row trip-welcome">
+            <strong>{greeting(contactFirstName)}</strong>
+            <span>{formatEventDate(activeEvent.date)} · {activeEvent.time} · {guestCount(activeEvent)}{activeEvent.rooms.length ? " · " + activeEvent.rooms.join(", ") : ""}</span>
+          </div>
+          <EventTimeline key={activeEvent.id} event={activeEvent} />
+          <div className="trip-grid">
+            <details open className="trip-card">
+              <summary><Utensils />Food<ChevronDown /></summary>
+              {activeEvent.food.length ? <Lines lines={activeEvent.food} /> : <p>No food selections listed.</p>}
+            </details>
+            <details open className="trip-card">
+              <summary><Gamepad2 />Entertainment<ChevronDown /></summary>
+              <ul>{activities.map(({ title, detail }, i) => <li key={i}><b>{title}</b>{detail && <span>{detail}</span>}</li>)}</ul>
+            </details>
+            <details open className="trip-card">
+              <summary><CupSoda />Drinks<ChevronDown /></summary>
+              {drinks.length ? <Lines lines={drinks} /> : <p>Removed in Admin.</p>}
+            </details>
+            <details open className="trip-card">
+              <summary><NotebookText />Special instructions<ChevronDown /></summary>
+              {uniqueSpecialInstructions.length > 0 && <Lines lines={uniqueSpecialInstructions} />}
+              {operationalNotes.map((note, index) => <p key={index}>{note.text}<small>{operationalNoteProvenance(note)}</small></p>)}
+              {!uniqueSpecialInstructions.length && !operationalNotes.length && <p>No additional instructions listed.</p>}
+            </details>
+          </div>
+        </>}
+      </div>
+      <div className="trip-copy" data-preview={preview}>
+        <ItineraryDashboard event={activeEvent} online={isOnline} contactFirstName={contactFirstName} />
+      </div>
     </PortalShell>
   );
 }

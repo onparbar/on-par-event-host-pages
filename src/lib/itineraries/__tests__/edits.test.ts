@@ -75,12 +75,13 @@ describe("Admin itinerary display edits", () => {
     expect(itineraryDrinkLines(applyItineraryEdit(plan, { ...edit, fields: { drinkLines: [] } }))).toEqual([]);
   });
 
-  it("does not pin automatically derived drink cards when the displayed guest count changes", () => {
-    const fullCourse = { ...plan, food: ["The Full Course"], entertainment: [] };
-    const fields = { ...fullFields(), food: fullCourse.food, entertainment: [], guest_count: 30, drinkLines: ["Free soda and juice for all guests", "$20 prepaid drink cards for 30 guests"] };
+  it("does not pin or recalculate contract drinks when the displayed guest count changes", () => {
+    const fullCourse = { ...plan, food: ["The Full Course"], drink_options: ["20 prepaid drink cards"], entertainment: [] };
+    const fields = { ...fullFields(), food: fullCourse.food, entertainment: [], guest_count: 30, drinkLines: ["20 prepaid drink cards"] };
     const edit = buildItineraryEdit(fullCourse, fields, now)!;
     expect(edit.fields).toEqual({ guest_count: 30 });
-    expect(itineraryDrinkLines(applyItineraryEdit(fullCourse, edit))).toContain("$20 prepaid drink cards for 30 guests");
+    expect(itineraryDrinkLines(applyItineraryEdit(fullCourse, edit))).toEqual(["20 prepaid drink cards"]);
+    expect(itineraryDrinkLines(applyItineraryEdit({ ...fullCourse, drink_options: ["Water station"] }, edit))).toEqual(["Water station"]);
     const manual = buildItineraryEdit(fullCourse, { ...fields, drinkLines: ["Water station only"] }, now)!;
     expect(manual.fields.drinkLines).toEqual(["Water station only"]);
   });

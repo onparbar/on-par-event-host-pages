@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ItineraryAsset } from "@/lib/event-plans/types";
 import { operationalEventFromPlan } from "@/lib/operations/event-context";
 import { applyItineraryEdit } from "@/lib/itineraries/edits";
+import { itinerarySchedule } from "@/lib/itineraries/schedule";
 import ItinerariesClient, { ItineraryDashboard } from "../ItinerariesClient";
 
 const event: ItineraryAsset = { id: 123, name: "Training event", date: "2026-10-21", day: "Wednesday", time: "6:00 PM - 8:00 PM", guest_count: 20, rooms: ["VIP 1"], color: "#297025", food: ["Dessert Platter: 1"], drink_options: [], entertainment: [], verification_status: "Needs review" };
@@ -21,12 +22,18 @@ vi.mock("@/app/_components/EventWorkspace", () => ({
   EventWorkspaceReminders: () => createElement("section", { "aria-label": "Event reminders" }),
 }));
 
-it("keeps the printable itinerary and staff reminders without the operating timeline card", () => {
-  const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event, anotherEvent], selectedItinerary: event }));
-  expect(html).toContain("Guest Experience Plan");
+it("shows the contract greeting, count and drinks on screen and guest copy, retaining staff reminders", () => {
+  const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event, anotherEvent], selectedItinerary: { ...event, drink_options: ["Lemonade", "Iced tea"] }, contactFirstName: "Taylor" }));
+  expect(html.match(/Welcome, Taylor!/g)).toHaveLength(2);
+  expect(html.match(/Lemonade/g)).toHaveLength(2);
+  expect(html.match(/Iced tea/g)).toHaveLength(2);
+  expect(html).not.toContain("Free soda");
+  expect(html).toContain("20 guests");
   expect(html).toContain("Dessert Platter: 1");
   expect(html).toContain(anotherEvent.name);
-  expect(html).toContain("Print review copy");
+  expect(html).toContain("Print preview");
+  expect(html).toContain("Review copy · Not for distribution");
+  expect(html).toContain('aria-label="Event timeline"');
   expect(html).toContain('aria-label="Event reminders"');
   expect(html).not.toContain('aria-label="Event operating itinerary"');
 });
@@ -47,8 +54,8 @@ it("shows a loading state for a remembered event until its own details load, wit
     const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event, anotherEvent], selectedItinerary: event }));
     expect(html).toContain("Loading your selected itinerary…");
     expect(html).toContain(anotherEvent.name);
-    expect(html).not.toContain("Guest Experience Plan");
-    expect(html).not.toContain("Print review copy");
+    expect(html).not.toContain("Guest print preview");
+    expect(html).not.toContain("Print preview");
   } finally {
     context.requestedEventId = "123";
     context.preferredEventId = "123";
@@ -59,8 +66,8 @@ it("renders the explicit loaded itinerary before browser session preferences res
   context.ready = false;
   try {
     const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event, anotherEvent], selectedItinerary: event }));
-    expect(html).toContain("Guest Experience Plan");
-    expect(html).toContain("Print review copy");
+    expect(html).toContain("Welcome!");
+    expect(html).toContain("Print preview");
     expect(html).not.toContain("Loading your selected itinerary…");
   } finally {
     context.ready = true;
@@ -68,6 +75,27 @@ it("renders the explicit loaded itinerary before browser session preferences res
 });
 
 describe("printable itinerary card", () => {
+  it("uses only the exact default without a beverage selection and leaves staff notes out", () => {
+    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, special_instructions: ["Internal note"] }, online: true }));
+    expect(html).toContain("<li>Free soda and juice for all guests</li>");
+    expect(html).toContain("Welcome!");
+    expect(html).toContain("20 guests");
+    expect(html).not.toContain("Internal note");
+  });
+
+  it("groups simultaneous starts, skips redundant room entries, and orders midnight correctly", () => {
+    const evening = { ...event, time: "10:00 PM - 1:00 AM", entertainment: [
+      { name: "VIP 1", quantity: "1 room", time: "10:00 PM - 1:00 AM", duration: "3 hours" },
+      { name: "Duckpin Bowling", quantity: "Lanes 1–5", time: "10:00 PM - 12:00 AM", duration: "2 hours" },
+      { name: "Mini Golf", quantity: "20 guests", time: "10:00 PM - 11:00 PM", duration: "" },
+      { name: "Darts", quantity: "2 lanes", time: "Time not listed on BEO", duration: "1 hour" },
+    ] };
+    const { moments, untimed } = itinerarySchedule(evening);
+    expect(moments.map(item => item.time)).toEqual(["10:00 PM", "12:00 AM", "1:00 AM"]);
+    expect(moments[0].lines.map(item => item.label)).toEqual(["Event begins", "Duckpin Bowling"]);
+    expect(untimed.map(item => item.label)).toEqual(["Mini Golf", "Darts"]);
+  });
+
   it("prints the saved Mini Golf quantity override without timing or changing the source", () => {
     const source = { ...event, entertainment: [{ name: "Mini Golf", quantity: "20 contract guests", time: "4 PM", duration: "2 hours" }] };
     const current = applyItineraryEdit(source, { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: {}, miniGolfQuantityOverrides: [{ index: 0, name: "Mini Golf", quantity: "35 itinerary guests" }], miniGolfSourceSignature: JSON.stringify([{ name: "Mini Golf", quantity: "20 contract guests" }]) });
@@ -97,15 +125,14 @@ describe("printable itinerary card", () => {
     expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event, online: true }))).not.toContain("itinerary-admin-instructions");
   });
 
-  it("keeps neutral revision evidence without a readiness banner or changing unverified status", () => {
+  it("retains the revision label and marks offline or unverified printouts for review", () => {
     const revision: NonNullable<ItineraryAsset["revision"]> = { fingerprint: "training-fingerprint", label: "IT-TRAINING", generatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, lastSourceSyncAt: null, lastEntertainmentSyncAt: null, floorPlanVersion: 4, floorPlanStatus: "Draft", ready: false, reasons: ["Source needs review"], sections: { event: "event", food: "food", entertainment: "entertainment", seating: "seating", notes: "notes" }, savedPdfStatus: "none" };
     const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, revision }, online: true }));
-    expect(html).toContain('class="itinerary-revision-stamp" data-ready="false"');
     expect(html).toContain("IT-TRAINING");
-    expect(html).toContain("Snapshot");
-    expect(html).toContain("Floor plan v4");
-    expect(html).not.toContain("REVIEW COPY");
-    expect(html).not.toContain("Readiness checks passed");
+    expect(html).toContain("Review copy · Not for distribution");
+    const approved = { ...event, revision: { ...revision, ready: true, reasons: [] } };
+    expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event: approved, online: true }))).not.toContain("Not for distribution");
+    expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event: approved, online: false }))).toContain("Not for distribution");
     expect(revision.ready).toBe(false);
     expect(revision.reasons).toEqual(["Source needs review"]);
   });

@@ -10,6 +10,7 @@ import {
   findEventPlanById,
 } from "@/lib/event-plans/sync";
 import { buildItineraryAsset } from "@/lib/itineraries/asset";
+import { loadItineraryGuestDetails } from "@/lib/itineraries/guest-details";
 import { applyItineraryEdit } from "@/lib/itineraries/edits";
 import { getFloorPlanStorage } from "@/lib/floor-plans/storage";
 import type { EventPlan, ItineraryAsset } from "@/lib/event-plans/types";
@@ -71,14 +72,17 @@ export default async function ItinerariesPage({
     : visiblePlans[0];
   const plan = choice && sourceItineraries.find((item) => item.id === choice.id && item.date === choice.date);
   let selectedItinerary: ItineraryAsset | null = null;
+  let contactFirstName: string | null = null;
   if (plan) {
     const floorPlanStorage = getFloorPlanStorage();
-    const [floorPlan, day] = await Promise.all([
+    const [floorPlan, day, guest] = await Promise.all([
       floorPlanStorage.get(plan.date).catch(() => null),
       readSavedEntertainmentDay(plan.date).catch(() => null),
+      loadItineraryGuestDetails(plan),
     ]);
+    contactFirstName = guest.contactFirstName;
     const savedPdf = itineraries.find((item) => item.id === plan.id && item.pdf);
-    selectedItinerary = buildItineraryAsset({ plan, candidates: sourceItineraries, day, floorPlan, floorPlanPersisted: floorPlanStorage.persistence === "database", sourceSync: eventPlanWindow.sync, savedPdf, edit: editFor(plan), now });
+    selectedItinerary = buildItineraryAsset({ ...guest, candidates: sourceItineraries, day, floorPlan, floorPlanPersisted: floorPlanStorage.persistence === "database", sourceSync: eventPlanWindow.sync, savedPdf, edit: editFor(plan), now });
     // Readiness still considers the full evidence. Only the protected editor receives the diagnostic reasons.
     if (selectedItinerary.revision) selectedItinerary = {
       ...selectedItinerary,
@@ -94,6 +98,7 @@ export default async function ItinerariesPage({
     <ItinerariesClient
       items={items}
       selectedItinerary={selectedItinerary}
+      contactFirstName={contactFirstName}
       sourceWarning={eventPlanWindow.sourceWarning}
     />
   );

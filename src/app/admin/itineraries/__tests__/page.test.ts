@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const hasAdminSession = vi.fn();
 const loadAdminStateSnapshot = vi.fn();
+const loadItineraryGuestDetails = vi.fn();
+vi.mock("@/lib/itineraries/guest-details", () => ({ loadItineraryGuestDetails }));
 vi.mock("next/headers", () => ({ cookies: vi.fn(async () => ({})) }));
 vi.mock("@/lib/admin-auth", () => ({ hasAdminSession }));
 vi.mock("@/lib/admin-state", () => ({ loadAdminStateSnapshot }));
@@ -20,5 +22,6 @@ describe("Admin itinerary editor access", () => {
     const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ eventId: "123" }) }));
     expect(html).toContain("Admin session required");
     expect(loadAdminStateSnapshot).not.toHaveBeenCalled();
+    expect(loadItineraryGuestDetails).not.toHaveBeenCalled();
   });
 });

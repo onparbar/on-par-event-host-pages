@@ -19,6 +19,7 @@ const MAX_SYNC_AGE_MS = ITINERARY_SYNC_FRESHNESS_HOURS * 60 * 60 * 1_000;
 
 type RevisionInput = {
   plan: ItineraryAsset;
+  contactFirstName?: string | null;
   sourcePlan?: EventPlan;
   candidatePlans?: readonly EventPlan[];
   sourceSync: EventPlanSyncState | null;
@@ -168,7 +169,7 @@ export function buildItineraryRevision(input: RevisionInput): NonNullable<Itiner
   }
 
   const sections = {
-    event: fingerprint({ id: plan.id, bookingId: plan.tripleseat_booking_id, name: plan.name, date: plan.date, time: plan.time, guests: plan.guest_count, rooms: plan.rooms }),
+    event: fingerprint({ id: plan.id, bookingId: plan.tripleseat_booking_id, name: plan.name, date: plan.date, time: plan.time, guests: plan.guest_count, rooms: plan.rooms, contactFirstName: input.contactFirstName ?? undefined }),
     food: fingerprint({ food: plan.food, drinks: itineraryDrinkLines(plan) }),
     entertainment: fingerprint({ displayed: plan.entertainment, reservations: reservations.map(reservationRevisionValue), sourceRevisions: snapshots.map((item) => [item.eventId, item.sourceUpdatedAt]).sort() }),
     seating: fingerprint({ planId: floorPlan?.id, version: floorPlan?.version, updatedAt: floorPlan?.updatedAt, status: floorPlan?.status, approvedAt: floorPlan?.approvedAt, event: floorEvent, reservations: floorReservations }),
