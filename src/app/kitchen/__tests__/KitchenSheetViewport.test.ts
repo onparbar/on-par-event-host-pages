@@ -25,6 +25,13 @@ describe("kitchen whole-sheet fit", () => {
     expect(html).not.toContain("display:none");
   });
 
+  it("uses the available screen width even when fitting a tall prep list", () => {
+    const css = readFileSync(new URL("../../globals.css", import.meta.url), "utf8");
+    const workspace = readFileSync(new URL("../KitchenSheet.module.css", import.meta.url), "utf8");
+    expect(workspace).not.toMatch(/(?:kitchen-sheet-canvas|kitchen-checklist-toolbar)[^{]*\{[^}]*max-width:\s*\d+px/);
+    expect(css).toMatch(/\.kitchen-sheet-viewport\[data-fit="true"\] \.kitchen-sheet-canvas \{[^}]*width: calc\(100% \/ var\(--kitchen-sheet-scale, 1\)\);[^}]*transform-origin: top left/);
+  });
+
   it("fills spare screen height without stretching print or natural-size sheets", () => {
     const css = readFileSync(new URL("../../globals.css", import.meta.url), "utf8");
     const screenFit = css.slice(css.indexOf('@media screen and (min-width: 721px) {\n  .kitchen-sheet-viewport'));

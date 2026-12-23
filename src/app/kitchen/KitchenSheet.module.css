@@ -54,13 +54,11 @@
   .eventCard[aria-current] strong { color: white; }
   .eventCard[aria-current] :is(.eventTime, b) { color: #cce4b9; }
   .eventCard[aria-current] progress { background: #ffffff36; color: #b6df97; }
-  .top, .workspace :global(.kitchen-sheet-canvas) { max-width: 1640px; margin-inline: auto; width: 100%; }
-  .top { max-width: none; }
   .brand { background: #18332f; color: white; padding: 6px 18px; gap: 14px; font-weight: 600; }
   .brand img { width: 70px; height: auto; }
   .brand span:first-of-type { padding-left: 14px; border-left: 1px solid #75908b; }
   .brand span + span { color: #bfcfc6; font-size: 20px; }
-  .workspace :global(.kitchen-checklist-toolbar) { margin: auto; max-width: 1640px; padding: 14px 18px; }
+  .workspace :global(.kitchen-checklist-toolbar) { margin: 0; padding: 14px 18px; }
   .workspace :global(.kitchen-checklist-toolbar) h2 { font-family: inherit; }
   .workspace :global(.kitchen-event-collapse-toggle) { background: none; padding: 0; border: 0; gap: 8px; min-height: 0; }
   .workspace :global(.kitchen-event-collapse-identity) > strong { font-size: 1.65rem; line-height: 1.15; letter-spacing: -.035em; }

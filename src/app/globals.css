@@ -6842,10 +6842,7 @@ a {
 }
 
 .kitchen-dashboard-main {
-  width: min(
-    var(--kitchen-dashboard-zoom-width, 100%),
-    var(--kitchen-dashboard-zoom-max-width, 1920px)
-  );
+  width: var(--kitchen-dashboard-zoom-width, 100%);
   margin: 0;
   padding: 24px clamp(12px, 2vw, 30px) 50px;
   transform: scale(var(--kitchen-dashboard-zoom, 1));
@@ -9451,7 +9448,7 @@ a {
 
 /* Keep an opened kitchen event together, using measured space rather than a scrolling food table. */
 .kitchen-sheet-viewport { min-width: 0; min-height: 0; overflow: auto; }
-.kitchen-sheet-canvas { width: 100%; transform-origin: top center; }
+.kitchen-sheet-canvas { width: 100%; }
 .kitchen-fit-toggle[aria-pressed="true"] { background: var(--ope-forest); color: white; }
 
 @media screen {
@@ -9486,13 +9483,17 @@ a {
 }
 
 @media screen and (min-width: 721px) {
-  .kitchen-sheet-viewport[data-fit="true"] { overflow: hidden; }
+  .kitchen-sheet-viewport[data-fit="true"] { overflow: clip; }
   .kitchen-sheet-viewport[data-fit="true"] .kitchen-sheet-canvas { display: flex; min-height: calc(100% - 2px); flex-direction: column; }
   .kitchen-sheet-viewport[data-fit="true"] .kitchen-sheet-canvas > .kitchen-checklist { display: flex; flex: 1 0 auto; flex-direction: column; }
   .kitchen-sheet-viewport[data-fit="true"] .kitchen-checklist > * { flex-shrink: 0; }
   .kitchen-sheet-viewport[data-fit="true"] .kitchen-table-scroll { display: flex; flex: 1 0 auto; }
   .kitchen-sheet-viewport[data-fit="true"] .kitchen-category-heading { height: 1px; }
-  .kitchen-sheet-viewport[data-fit="true"] .kitchen-sheet-canvas { transform: scale(var(--kitchen-sheet-scale, 1)); }
+  .kitchen-sheet-viewport[data-fit="true"] .kitchen-sheet-canvas {
+    width: calc(100% / var(--kitchen-sheet-scale, 1));
+    transform-origin: top left;
+    transform: scale(var(--kitchen-sheet-scale, 1));
+  }
   .kitchen-sheet-canvas .kitchen-bwa-field { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 5px; }
   .kitchen-sheet-canvas .kitchen-staff-select summary { min-height: 40px; padding-block: 4px; }
   .kitchen-sheet-canvas .kitchen-bwa-save { min-width: 64px; min-height: 40px; padding: 6px 10px; }

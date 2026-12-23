@@ -1444,7 +1444,6 @@ export default function KitchenDashboard() {
           {
             "--kitchen-dashboard-zoom": dashboardZoom / 100,
             "--kitchen-dashboard-zoom-height": `calc(${10000 / dashboardZoom}dvh - ${8200 / dashboardZoom}px)`,
-            "--kitchen-dashboard-zoom-max-width": `${192000 / dashboardZoom}px`,
             "--kitchen-dashboard-zoom-width": `${10000 / dashboardZoom}%`,
           } as CSSProperties
         }

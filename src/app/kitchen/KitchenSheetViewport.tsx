@@ -21,9 +21,15 @@ export function KitchenSheetViewport({ children, fit }: { children: ReactNode; f
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         // Small screens keep natural-size text and scrolling instead of tiny controls.
-        const next = fit && window.innerWidth >= 721
-          ? kitchenSheetScale(viewport!.clientWidth, Math.max(0, viewport!.clientHeight - 2), canvas!.offsetWidth, canvas!.offsetHeight)
-          : 1;
+        if (!fit || window.innerWidth < 721) {
+          setScale(1);
+          return;
+        }
+        // Measure before width compensation so wrapping and the previous scale
+        // cannot lock a resized sheet at its old size.
+        canvas!.style.width = "100%";
+        const next = kitchenSheetScale(viewport!.clientWidth, Math.max(0, viewport!.clientHeight - 2), canvas!.offsetWidth, canvas!.offsetHeight);
+        canvas!.style.removeProperty("width");
         setScale(next);
       });
     }
