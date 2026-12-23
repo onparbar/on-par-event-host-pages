@@ -7,8 +7,9 @@ import type { KitchenChecklist } from "@/lib/kitchen/types";
 import { ChecklistPanel } from "../KitchenDashboard";
 
 const noop = () => {};
-function render(checklist: KitchenChecklist) {
+function render(checklist: KitchenChecklist, events: KitchenChecklist[] = [checklist]) {
   const html = renderToStaticMarkup(<ChecklistPanel
+    eventList={{ events, select: noop }}
     checklist={checklist} bwaOptions={[]} bwaSaveState="idle"
     staffDraft={{ setup: [], foodRunners: [], pocs: [], preppedBy: "", verifiedBy: "" }}
     onStaffChange={noop} onSaveStaff={noop} onClose={noop} onPrint={noop}
@@ -20,6 +21,41 @@ function render(checklist: KitchenChecklist) {
 }
 
 describe("Kitchen workspace", () => {
+  it("distinguishes simultaneous parties by ID and lists current prep progress only on screen", () => {
+    const first = generateKitchenChecklist(REDACTED_KBR_APPETIZER_EVENT);
+    const second = structuredClone(first);
+    second.event.eventId = "vip-second";
+    second.event.name = "VIP second";
+    second.event.room = "VIP 2";
+    second.timing.foodReadyBy = "17:45";
+    const rows = second.sections.flatMap(section => section.rows);
+    second.completedItemKeys = rows.map(row => quantityAwareReadinessKey({
+      ...row, itemKey: row.key, ruleVersion: second.ruleVersion,
+    }));
+    const { screen, print } = render(second, [first, second]);
+    const nav = screen.split('aria-label="Choose a kitchen event">')[1].split("</nav>")[0];
+    expect(nav.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(nav).toContain(`0/${rows.length} ready`);
+    expect(nav.split('aria-current="true"')[1]).toContain("VIP second");
+    expect(nav).toContain("VIP 2");
+    expect(nav).toContain("By 5:45 PM");
+    expect(nav).toContain(`✓ ${rows.length}/${rows.length} ready`);
+    expect(print).not.toContain("Choose a kitchen event");
+    expect(print).not.toContain(first.event.name);
+    rows[0].quantity = (rows[0].quantity ?? 0) + 1;
+    expect(render(first, [first, second]).screen).toContain(`${rows.length - 1}/${rows.length} ready`);
+  });
+
+  it("does not mark a party with no items or a missing deadline ready", () => {
+    const checklist = generateKitchenChecklist(REDACTED_KBR_APPETIZER_EVENT);
+    checklist.sections = [];
+    checklist.timing.foodReadyBy = null;
+    const { screen } = render(checklist);
+    expect(screen).toContain("Time needs review");
+    expect(screen).toContain("No prep items");
+    expect(screen).not.toContain("✓ 0/0");
+  });
+
   it("renders the redacted 331-guest contract, its warnings and every quantity in both formats", () => {
     const checklist = generateKitchenChecklist(REDACTED_KBR_APPETIZER_EVENT);
     const before = structuredClone(checklist);

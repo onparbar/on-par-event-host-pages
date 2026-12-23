@@ -50,6 +50,8 @@ describe("kitchen dashboard time display", () => {
       "7:05 PM",
     );
     expect(formatTime("2026-07-29T16:05:00")).toBe("4:05 PM");
+    expect(timeSortValue("2026-07-29T16:05:00Z")).toBe(timeSortValue("12:05 PM"));
+    expect(timeSortValue("2026-12-01T17:05:00Z")).toBeLessThan(timeSortValue("13:00"));
     expect(formatPreppedTimestamp("2026-08-14T16:05:00.000Z")).toBe(
       "Aug 14, 12:05 PM",
     );

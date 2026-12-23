@@ -17,6 +17,16 @@ function scheduledMinute(value: string | null, eventDate: string) {
   return kitchenEventInterval({ localDate, startTime: value, endTime: null }).startAt;
 }
 
+function displayTime(at: number | null, eventDate: string) {
+  if (at === null) return "Needs review";
+  const otherDay = !kitchenLocalMinute(at).startsWith(eventDate);
+  return (otherDay ? date.format(at) + " · " : "") + clock.format(at);
+}
+
+export function kitchenReadyByLabel({ timing, event }: KitchenChecklist) {
+  return displayTime(scheduledMinute(timing.foodReadyBy, event.localDate), event.localDate);
+}
+
 function countdown(minutes: number, at: number) {
   if (minutes >= 1440) return date.format(at);
   if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
@@ -33,18 +43,13 @@ export function kitchenTimelineState(checklist: KitchenChecklist, now: Date) {
     { label: "Ready by", icon: CookingPot, at: scheduledMinute(timing.foodReadyBy, event.localDate) },
     { label: "Event starts", icon: Flag, at: startAt },
   ];
-  const displayTime = (at: number | null) => {
-    if (at === null) return "Needs review";
-    const otherDay = !kitchenLocalMinute(at).startsWith(event.localDate);
-    return (otherDay ? date.format(at) + " · " : "") + clock.format(at);
-  };
   const result = (value: string, label: string, next: number | null = null) => ({
-    value, label, steps: steps.map(step => ({ ...step, time: displayTime(step.at), current: step.at !== null && step.at === next })),
+    value, label, steps: steps.map(step => ({ ...step, time: displayTime(step.at, event.localDate), current: step.at !== null && step.at === next })),
   });
   if (startAt === null || checklist.warnings.some(w => w.code === "INVALID_EVENT_DATE")) {
     return result("Needs review", "Event timing");
   }
-  if (endAt !== null && endAt > startAt && now.getTime() >= endAt) return result("Ended", displayTime(endAt));
+  if (endAt !== null && endAt > startAt && now.getTime() >= endAt) return result("Ended", displayTime(endAt, event.localDate));
   // Contract drop overrides can follow the start time. Pick the next actual minute.
   const upcoming = steps.flatMap(({ label, at }) => {
     const minutes = minutesUntil(at, now);
@@ -56,7 +61,7 @@ export function kitchenTimelineState(checklist: KitchenChecklist, now: Date) {
     return result(countdown(next.minutes, next.at), tasks.join(" · "), next.at);
   }
   if (endAt === null || endAt <= startAt) return result("Started", "End needs review");
-  return result("In progress", "Ends at " + displayTime(endAt));
+  return result("In progress", "Ends at " + displayTime(endAt, event.localDate));
 }
 
 export function KitchenTimeline({ checklist }: { checklist: KitchenChecklist }) {

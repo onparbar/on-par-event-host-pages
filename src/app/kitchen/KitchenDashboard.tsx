@@ -1,8 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { CalendarDays, ChevronDown, Clock3, CookingPot, History, ListChecks, Maximize2, Minimize2, Monitor, Printer, TriangleAlert, Users } from "lucide-react";
-import { KitchenTimeline } from "./KitchenTimeline";
+import { CalendarDays, ChevronDown, ChevronRight, Clock3, CookingPot, History, ListChecks, Maximize2, Minimize2, Monitor, PanelLeftClose, PanelLeftOpen, Printer, TriangleAlert, Users } from "lucide-react";
+import { kitchenReadyByLabel, KitchenTimeline } from "./KitchenTimeline";
 import { KitchenTickets } from "./KitchenTickets";
 import { KitchenPrepTable } from "./KitchenPrepTable";
 import sheet from "./KitchenSheet.module.css";
@@ -310,12 +310,9 @@ export function timeSortValue(value: string | null) {
   if (!value) {
     return Number.POSITIVE_INFINITY;
   }
-  const clock = clockParts(value);
-  if (clock) {
-    return clock.hours * 60 + clock.minutes;
-  }
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? Number.POSITIVE_INFINITY : parsed.getTime();
+  // Compare zoned timestamps and local clock strings in the same venue minutes.
+  const clock = clockParts(value) ?? clockParts(formatTime(value));
+  return clock ? clock.hours * 60 + clock.minutes : Number.POSITIVE_INFINITY;
 }
 
 function sameEventId(left: string | number | null, right: string | number) {
@@ -1718,7 +1715,7 @@ export default function KitchenDashboard() {
 
       {selectedChecklist && !activeAlert ? (
         <ChecklistPanel
-          key={String(selectedChecklist.event.eventId)}
+          eventList={{ events: sortedEvents, select: setSelectedEventId }}
           staffDraft={
             staffDrafts[String(selectedChecklist.event.eventId)] ?? {
               setup: [],
@@ -1812,6 +1809,7 @@ function StateCard({
 
 export function ChecklistPanel({
   day,
+  eventList,
   error,
   refreshHealthy = true,
   onReloadStaff,
@@ -1832,6 +1830,7 @@ export function ChecklistPanel({
   preppedPending,
 }: {
   day?: Pick<KitchenDayResponse, "lastSyncedAt" | "syncError" | "foodDelivery" | "foodDeliveryError" | "vipBookingSync"> | null;
+  eventList?: { events: readonly KitchenSheetChecklist[]; select: (id: string | number) => void };
   error?: string;
   refreshHealthy?: boolean;
   onReloadStaff?: () => void;
@@ -1859,6 +1858,8 @@ export function ChecklistPanel({
   const [fitSheet, setFitSheet] = useState(true);
   const [focus, setFocus] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [listHidden, setListHidden] = useState(false);
+  const showEventsRef = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<"prep" | "tickets" | "team">("prep");
   const { event } = checklist;
   const setup = servingChafingSetup(checklist);
@@ -1889,6 +1890,7 @@ export function ChecklistPanel({
       aria-modal="true"
       className={`kitchen-checklist-wrap ${sheet.workspace}`}
       data-focus={focus}
+      data-sidebar={Boolean(eventList && !preview && !listHidden)}
       data-preview={preview}
       id="kitchen-selected-checklist"
       role="dialog"
@@ -1909,7 +1911,7 @@ export function ChecklistPanel({
             type="button"
           >
             <span className="kitchen-event-collapse-identity">
-              <strong id="kitchen-focus-view-title">{event.name}</strong>
+              <strong aria-live="polite" id="kitchen-focus-view-title">{event.name}</strong>
               <span className={sheet.facts}>
                 <span><CalendarDays size={15} />{dateLabel(event.localDate)}</span>
                 <span><Clock3 size={15} />{formatTime(checklist.timing.startTime ?? event.startTime)}{event.endTime ? `–${formatTime(event.endTime)}` : ""} · {event.room || "Area not listed"}</span>
@@ -1925,6 +1927,12 @@ export function ChecklistPanel({
             <button type="button" onClick={() => { setPreview(false); requestAnimationFrame(() => printButton.current?.focus()); }}>Back to kitchen</button>
             <button type="button" className={sheet.action} onClick={onPrint}><Printer size={16} />Print this event</button>
           </> : <>
+          {eventList && listHidden && <button type="button" ref={showEventsRef} onClick={() => {
+            setListHidden(false);
+            requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#kitchen-day-events [aria-current]")?.focus({ preventScroll: true }));
+          }}>
+            <PanelLeftOpen size={17} aria-hidden />Show events ({eventList.events.length})
+          </button>}
           {activeView === "prep" &&
           <button
             aria-pressed={fitSheet}
@@ -1948,7 +1956,19 @@ export function ChecklistPanel({
       {syncError && <p className={sheet.issue} role="alert">Latest sync failed. Verify the saved sheet before prep.</p>}
       </div>
 
-      <KitchenSheetViewport fit={!preview && activeView === "prep" && fitSheet}>
+      {eventList && !listHidden && !preview && <KitchenDaySidebar
+        events={eventList.events}
+        selectedId={event.eventId}
+        onHide={() => {
+          setListHidden(true);
+          requestAnimationFrame(() => showEventsRef.current?.focus());
+        }}
+        onChoose={id => {
+          setView("prep");
+          eventList.select(id);
+        }}
+      />}
+      <KitchenSheetViewport key={String(event.eventId)} fit={!preview && activeView === "prep" && fitSheet}>
       <KitchenChecklistSheet
         workspace={{
           activeView, focus, onReloadStaff,
@@ -1990,6 +2010,56 @@ export function ChecklistPanel({
   );
 }
 
+function eventTimeRange({ event, timing }: KitchenChecklist) {
+  const start = formatTime(timing.startTime ?? event.startTime);
+  return event.endTime ? `${start}–${formatTime(event.endTime)}` : start;
+}
+
+function KitchenDaySidebar({ events, selectedId, onChoose, onHide }: {
+  events: readonly KitchenSheetChecklist[];
+  selectedId: string | number;
+  onChoose: (id: string | number) => void;
+  onHide: () => void;
+}) {
+  const current = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const selectedIndex = events.findIndex(item => sameEventId(selectedId, item.event.eventId));
+  useEffect(() => {
+    if (!list.current) return;
+    // Keep the active party visible when the list moves above the sheet on narrow screens.
+    const observer = new ResizeObserver(() => current.current?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    observer.observe(list.current);
+    return () => observer.disconnect();
+  }, [selectedId, selectedIndex]);
+
+  return <aside className={sheet.sidebar} aria-label="Day’s events">
+    <div className={sheet.listHeader}>
+      <h3>Day’s events <span>{events.length}</span></h3>
+      <button type="button" onClick={onHide} aria-label="Hide event list"><PanelLeftClose size={20} aria-hidden /></button>
+    </div>
+    <nav ref={list} id="kitchen-day-events" aria-label="Choose a kitchen event">
+      {events.map((item, index) => {
+        const { event } = item;
+        const selected = index === selectedIndex;
+        const { ready, total } = kitchenProgress(item);
+        const deadline = kitchenReadyByLabel(item);
+        return <button type="button" key={event.eventId} className={sheet.eventCard}
+          ref={selected ? current : null} aria-current={selected || undefined}
+          onClick={() => onChoose(event.eventId)}>
+          <span className={sheet.eventTime}>{eventTimeRange(item)}<ChevronRight size={16} aria-hidden /></span>
+          <strong>{event.name}</strong>
+          <span>{event.room || "Area not listed"} · {formatCount(event.guestCount, "guest")}</span>
+          <span className={sheet.eventCounts}>
+            <span>{deadline === "Needs review" ? "Time needs review" : `By ${deadline}`}</span>
+            <b>{total ? `${ready === total ? "✓ " : ""}${ready}/${total} ready` : "No prep items"}</b>
+          </span>
+          {total > 0 && <progress aria-hidden="true" value={ready} max={total} />}
+        </button>;
+      })}
+    </nav>
+  </aside>;
+}
+
 export function KitchenEventAccordion({
   checklist,
   children,
@@ -2000,12 +2070,7 @@ export function KitchenEventAccordion({
   onOpen?: (trigger: HTMLElement) => void;
 }) {
   const progress = kitchenProgress(checklist);
-  const startTime = formatTime(
-    checklist.timing.startTime ?? checklist.event.startTime,
-  );
-  const eventTime = checklist.event.endTime
-    ? `${startTime}–${formatTime(checklist.event.endTime)}`
-    : startTime;
+  const eventTime = eventTimeRange(checklist);
 
   return (
     <details
