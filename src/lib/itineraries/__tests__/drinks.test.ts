@@ -80,6 +80,15 @@ describe("automatic itinerary drinks", () => {
     expect(itineraryContractDrinks(event, { ...contract, originalDocument: updated })).toEqual(["Soft drinks included."]);
   });
 
+  it("keeps the Back Nine count and actual denomination after re-reading a split contract row", () => {
+    const html = EVENT_ORDER_MENU_HTML.replace('class="qty">150', 'class="qty">26')
+      .replace("The Full Course | Taco Bar - Food + Beverage", "The Back Nine - Beverage Only")
+      .replace("Includes a $15 preloaded drink card for each guest.", "Preloaded $25 RFID Card for each guest Soft drinks included");
+    const originalDocument = parseContractDocument(html, EVENT_ORDER_MENU_EXPECTED)!;
+    const drink_options = itineraryContractDrinks(plan, { ...contract, originalDocument });
+    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(["26 prepaid drink cards · $25 each", "Soft drinks included."]);
+  });
+
   it("does not treat a negative beverage row as a card order", () => {
     const originalDocument = { ...document, drinkCards: [], sections: [{ title: "Beverages" as const, items: [{ quantity: "1", description: ["No drink cards"] }] }] };
     expect(itineraryContractDrinks(plan, { ...contract, originalDocument })).toEqual([]);

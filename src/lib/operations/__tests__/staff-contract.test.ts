@@ -39,6 +39,15 @@ describe("read-only staff-safe contract projection", () => {
     expect(JSON.stringify(guest)).not.toContain("42.99");
   });
 
+  it.each([[26, 30], [100, 200]])("reads %i Back Nine RFID cards from the imported line, not the %i guests", async (quantity, guests) => {
+    const row = stored();
+    row.plan.guest_count = guests;
+    const name = "The Back Nine - Beverage OnlyGuaranteed seating accommodations for 2 hours. Preloaded $20 RFID Card for each guest Soft drinks included";
+    row.sourceSnapshot.documentItems = [{ name, quantity, description: name + " Beverage" }];
+    const guest = await loadStaffContract("77", row.eventDate, { ...dependencies(row), itinerary: true });
+    expect(guest?.drinkCards).toEqual([{ quantity, valueCents: 2000 }]);
+  });
+
   it("uses saved document descriptions ahead of duplicate selections without reading prices, totals or notes", async () => {
     const row = stored();
     row.sourceSnapshot.documentItems = [

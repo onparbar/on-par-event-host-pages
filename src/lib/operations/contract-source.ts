@@ -95,7 +95,7 @@ async function readHtml(response: Response, signal: AbortSignal) {
 export async function readOriginalContractSource(source: OriginalContractSource, options: { fetchImpl?: typeof fetch; now?: Date; cached?: unknown } = {}): Promise<OriginalContractSnapshot> {
   const now = options.now && Number.isFinite(options.now.getTime()) ? options.now : new Date();
   const view = selectView(source.documents);
-  const sourceRevision = hash(JSON.stringify([source.eventId, source.date, source.eventName, source.sourceUpdatedAt, view?.documentId ?? null, view ? hash(view.url) : null]));
+  const sourceRevision = hash(JSON.stringify(["drink-cards-v2", source.eventId, source.date, source.eventName, source.sourceUpdatedAt, view?.documentId ?? null, view ? hash(view.url) : null]));
   const unavailable: OriginalContractSnapshot = { checkedAt: now.toISOString(), documentId: view?.documentId ?? null, viewId: view?.viewId ?? null, sourceRevision, sha256: null, content: null };
   if (!validIdentity(source) || typeof source.eventName !== "string" || !source.eventName.trim() || source.eventName.length > 250 || !view) return unavailable;
   const cached = validateOriginalContractSnapshot(options.cached, { eventId: source.eventId, date: source.date, now });

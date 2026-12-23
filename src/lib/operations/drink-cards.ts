@@ -12,7 +12,8 @@ export function drinkCard(text: string, quantity?: unknown, guests?: unknown): D
   const line = text.normalize("NFKC").replace(/\s+/g, " ").trim()
     .replace(/\b(?:prepaid|preloaded) (\$\d{1,4}(?:\.\d{2})?) (?:drink|RFID) cards?\b/gi, "$1 prepaid drink card");
   if (/\b(?:no|not|without|excluded|optional|instead|deposit|invoice|payment|balance)\b/i.test(line)) return null;
-  const inclusion = /(?:\bincludes (?:a|one|1) |^|[.,] )(\$\d{1,4}(?:\.\d{2})? (?:prepaid |preloaded )?drink card)(?: for alcoholic beverages)?( for each guest| per (?:guest|person))(?=[.,]|$)/i.exec(line);
+  // Tripleseat can join the Back Nine RFID sentence directly to the soft drink inclusion.
+  const inclusion = /(?:\bincludes (?:a|one|1) |^|[.,] )(\$\d{1,4}(?:\.\d{2})? (?:prepaid |preloaded )?drink card)(?: for alcoholic beverages)?( for each guest| per (?:guest|person))(?=[.,]| soft drinks (?:included|free of charge)\b|$)/i.exec(line);
   const label = inclusion?.[1] ?? line.replace(/^The Full Course[^$]*?Food \+ (?=\$)|^Includes (?:a|one|1) /i, "");
   const match = /^(?:(\d{1,6})(?:\s*[×x]\s*|\s+))?(?:\$(\d{1,4}(?:\.\d{2})?) )?(?:prepaid |preloaded )?drink cards?(?:(?: [·–—-] |: | @ | )\$(\d{1,4}(?:\.\d{2})?)(?: each)?)?\.?$/i.exec(label);
   if (!match || (match[2] && match[3])) return null;
