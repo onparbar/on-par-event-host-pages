@@ -31,10 +31,10 @@
   .workspace :global(.kitchen-event-collapse-toggle) { background: none; padding: 0; border: 0; gap: 8px; min-height: 0; }
   .workspace :global(.kitchen-event-collapse-identity) > strong { font-size: 1.65rem; line-height: 1.15; letter-spacing: -.035em; }
   .workspace :global(.kitchen-event-collapse-action) { font-size: .75rem; color: var(--muted); }
-  .workspace .facts { font-size: .8rem; color: var(--muted); flex-wrap: wrap; gap: 4px 14px; font-weight: 500; letter-spacing: normal; }
+  .workspace .facts { font-size: .925rem; color: var(--muted); flex-wrap: wrap; gap: 4px 14px; font-weight: 500; letter-spacing: normal; }
   .facts > span { gap: 5px; }
   .workspace :global(.kitchen-checklist-toolbar-actions) button, .cooks select, .cooks button {
-    color: #18332f; background: white; font-family: inherit; font-size: .8rem; font-weight: 650;
+    color: #18332f; background: white; font-family: inherit; font-size: .925rem; font-weight: 650;
     padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; min-height: 38px; justify-content: center;
   }
   .workspace :global(.kitchen-checklist-toolbar-actions) .action, .workspace .cooks button {
@@ -54,12 +54,12 @@
 }
 .screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .screen h3 { font-size: .95rem; margin: 0; }
-.review, .issue, .serving { border: 1px solid var(--line); border-radius: 9px; background: white; padding: 0 14px; font-size: .82rem; overflow-wrap: anywhere; }
+.review, .issue, .serving { border: 1px solid var(--line); border-radius: 9px; background: white; padding: 0 14px; font-size: .95rem; overflow-wrap: anywhere; }
 .review[data-warning=true], .issue { background: #fff5e4; border-color: #f3ce8b; color: #834008; }
 .issue, .serving { margin: 0; padding-block: 7px; }
 .review summary { min-height: 38px; padding: 7px 0; }
 .review summary strong { white-space: nowrap; }
-.review summary b { white-space: nowrap; margin-left: auto; font-size: .76rem; }
+.review summary b { white-space: nowrap; margin-left: auto; font-size: .875rem; }
 .review ul { padding-left: 20px; margin: 0 0 8px; }
 .review p, .serving p { margin: 3px 0 8px; }
 .nav { justify-content: space-between; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--line); }
@@ -77,18 +77,18 @@
 .roles details summary::after { content: "⌄"; position: absolute; right: 10px; top: 8px; }
 .roles details[open] summary::after { transform: rotate(180deg); }
 .roles details fieldset { position: static; width: 100%; box-sizing: border-box; box-shadow: none; margin-top: 4px; }
-.cooks { padding: 10px 15px; flex-wrap: wrap; gap: 6px 15px; font-size: .8rem; color: var(--muted); }
+.cooks { padding: 10px 15px; flex-wrap: wrap; gap: 6px 15px; font-size: .925rem; color: var(--muted); }
 .cooks label { min-width: 0; }
 .cooks select { min-height: 32px; padding: 5px 7px; min-width: 0; max-width: 195px; }
 .cooks :global(.kitchen-bwa-status) { margin: 0; }
 .progress { order: -1; justify-content: space-between; padding: 11px 15px 0; flex-wrap: wrap; gap: 6px 15px; }
 .progress > div { flex: 1 0 200px; white-space: nowrap; gap: 12px; }
-.progress strong { font-size: .96rem; }
+.progress strong { font-size: 1.15rem; }
 .progress progress { max-width: 225px; min-width: 42px; flex: 1; height: 7px; border: 0; border-radius: 10px; appearance: none; accent-color: #297025; background: var(--line); overflow: hidden; }
 .progress progress::-webkit-progress-bar { background: var(--line); }
 .progress progress::-webkit-progress-value { background: #297025; border-radius: 10px; }
-.progress b { color: #297025; font-size: .83rem; }
-.progress label { font-size: .8rem; font-weight: 650; cursor: pointer; }
+.progress b { color: #297025; font-size: 1rem; }
+.progress label { font-size: .925rem; font-weight: 650; cursor: pointer; }
 .progress input { appearance: none; display: block; background: #768c81; width: 34px; height: 20px; border-radius: 12px; margin: 0; }
 .progress input::before { content: ""; display: block; margin: 3px; width: 14px; height: 14px; background: white; border-radius: 50%; }
 .progress input:checked { background: #297025; }
@@ -116,12 +116,18 @@
 .row label span { display: none; }
 .row input { margin: 0; width: 20px; height: 20px; accent-color: #297025; }
 .row[data-ready=true] { background: var(--pale); color: #256420; }
-.detail td { background: #f5f8f5; font-size: .85rem; padding: 9px 15px; white-space: pre-line; }
+.detail td { background: #f5f8f5; font-size: 1rem; padding: 9px 15px; white-space: pre-line; }
+.screen .table { font-size: 1.25rem; line-height: 1.25; }
+.screen .table thead th { font-size: .95rem; padding-block: 6px; }
+.screen .group span { font-size: .9rem; }
+.screen .group small, .screen .row small { font-size: .875rem; }
+.screen .row td:nth-child(2) { font-size: 1.25rem; }
+.screen .row td:nth-child(3) { font-size: 1.05rem; }
 @media screen and (max-width: 980px) {
   .workspace :global(.kitchen-checklist-toolbar) { flex-wrap: wrap; gap: 6px; }
   .workspace :global(.kitchen-checklist-toolbar) h2 { flex-basis: 100%; }
   .workspace :global(.kitchen-checklist-toolbar-actions) { flex-shrink: 1; }
-  .workspace .facts { font-size: .76rem; }
+  .workspace .facts { font-size: .875rem; }
   .workspace :global(.kitchen-sheet-canvas) { padding-inline: 10px; }
   .table th, .table td { padding-inline: 9px; }
 }
@@ -148,7 +154,8 @@
   .screen .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); padding: 6px 8px 2px; }
   .screen .row th, .screen .row td { border: none; padding: 0; }
   .screen .row th { grid-column: span 2; }
-  .screen .row td:nth-child(2) { text-align: right; align-self: center; font-size: .85rem; }
+  .screen .table { font-size: 1.1rem; }
+  .screen .row td:nth-child(2) { text-align: right; align-self: center; font-size: 1rem; }
   .screen .row td:nth-child(3) { grid-column: 1/-1; }
   .screen .row label { gap: 4px; }
   .screen .row label span { display: inline; font-weight: 650; font-size: .7rem; }
