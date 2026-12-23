@@ -21,7 +21,10 @@ import type { ChecklistEvent } from "@/lib/checklist-events";
 import { easternDateValue } from "@/lib/event-lifecycle";
 import { checklistReadiness, checklistTaskCompleted, nextChecklistTask } from "@/lib/checklist-readiness";
 import { EventSelectionBridge, useEventContext } from "@/app/_components/EventContext";
-import { EventWorkspaceRequests, useEventWorkspace, workspaceClock } from "@/app/_components/EventWorkspace";
+import { useEventWorkspace, workspaceClock } from "@/app/_components/EventWorkspace";
+import AddOnBoard from "./AddOnBoard";
+import { addOnRequests } from "./addOnRequests";
+import { useAddOnHistory } from "./useAddOnHistory";
 import type { StaffFloorReadiness } from "@/lib/operations/staff-floor-readiness";
 import { workspaceTimeline, workspaceTimelinePosition } from "@/lib/operations/workspace-timeline";
 import styles from "./ChecklistWorkspace.module.css";
@@ -613,6 +616,11 @@ export default function ChecklistsClient({
     });
   }, [activeEvent?.id, activeWarningActor, activeWarningFingerprint]);
   const pollingEventId = activeEvent?.id;
+  const matchingPayload = activeEvent && workspacePayload?.event.date === activeEvent.date &&
+    (workspacePayload.event.source_event_id ?? String(workspacePayload.event.id)) === (activeEvent.source_event_id ?? String(activeEvent.id))
+    ? workspacePayload : null;
+  const kitchenId = isAddOnWorkspace ? matchingPayload?.kitchenEventId : undefined;
+  const history = useAddOnHistory(pollingEventId, kitchenId);
   useEffect(() => {
     if (!pollingEventId || loadState !== "ready") return;
     let cancelled = false;
@@ -701,7 +709,8 @@ export default function ChecklistsClient({
   const isEditable = loadState === "ready" && !isSubmitted && activeSaveState !== "submitting";
   const assignedNames = namesForEvent(activeEvent) ?? [];
   const foodSaveBusy = activeKitchenSyncState === "syncing" || activeSaveState === "saving";
-  const canSendFood = isEditable && !conflictByEvent[activeEvent.id] && !foodSaveBusy;
+  const canSendFood = isEditable && !matchingPayload?.cancelled && !conflictByEvent[activeEvent.id] && !foodSaveBusy;
+  const requests = addOnRequests(kitchenId ?? "", history.deliveries, deliveryByEvent[activeEvent.id], matchingPayload?.record?.taskEvidence);
   const readiness = activeReadiness!;
   const setup = contractSetup(activeEvent);
   const warningActor = completionActor(activeEvent, activeChecklist);
@@ -715,8 +724,6 @@ export default function ChecklistsClient({
   const floorSummary = floor && (floor.status === "approved" || floor.status === "draft") && floor.coveredSeats !== null
     ? `${floor.coveredSeats} seats · ${floor.status === "approved" ? "Approved" : "Draft"}`
     : floor?.message || "Check floor plan";
-  const matchingPayload = workspacePayload?.event.date === selection.date &&
-    (workspacePayload.event.source_event_id ?? String(workspacePayload.event.id)) === selection.eventId ? workspacePayload : null;
   const next = nextChecklistTask(readiness, activeChecklist);
   const nextSection = checklistSections.find((section) => section.items.some((item) => item.key === next?.key));
   const expandedPhase = phase?.eventId === activeEvent.id ? phase.key : nextSection?.key ?? "";
@@ -1012,26 +1019,32 @@ export default function ChecklistsClient({
           <section aria-label="Add-on ordering" className={styles.stack}>
             <div className="op-ui"><h2>Add-ons &amp; refills</h2></div>
             {savedRecordsError}
-            <AddOnQuickOrder
-              key={`${activeEvent.id}:${activeEvent.date}`}
-              eventName={activeEvent.name}
-              eventDate={activeEvent.date}
-              errorMessage={kitchenSyncErrorByEvent[activeEvent.id]}
-              existingEntertainment={activeChecklist.entertainment}
-              getItemResult={(key) => {
-                const state = foodSubmitByItem[`${activeEvent.id}:${key}`];
-                return state === "sent" ? "accepted" : state === "pending" || state === "error" || state === "uncertain" ? state : null;
-              }}
-              disabled={!canSendFood}
-              isItemLocked={(key) => foodSubmissionLocked(foodSubmitByItem[`${activeEvent.id}:${key}`])}
-              onSubmit={(order) => submitQuickOrder(activeEvent.id, order)}
-            />
-            {activeKitchenSyncState === "pending" || activeKitchenSyncState === "error" ? <div className="checklist-meta-card" role={activeKitchenSyncState === "error" ? "alert" : "status"}>
-              <strong>{activeKitchenSyncState === "pending" ? "Saved · Waiting for GoTab acceptance" : "Order needs attention"}</strong>
-              <span>{kitchenSyncErrorByEvent[activeEvent.id] || "Check the saved order before submitting again."}</span>
-              {deliveryByEvent[activeEvent.id]?.filter((item) => !eventFoodDeliveryState(item).accepted).map((item) => <small key={item.requestId}>{item.quantity} × {item.foodName} · {eventFoodDeliveryState(item).label} · Order: {item.orderReference ?? "Not yet available"}</small>)}
-            </div> : null}
-            <EventWorkspaceRequests key={selection.date + ":" + selection.eventId} />
+            <AddOnBoard key={selection.date + ":" + selection.eventId}
+              eventName={activeEvent.name} food={activeEvent.food} payload={matchingPayload}
+              checklist={activeChecklist} requests={requests}
+              error={history.error || (shared?.state === "error" ? shared.error || "Request history unavailable." : "")}>
+              <AddOnQuickOrder
+                key={`${activeEvent.id}:${activeEvent.date}`}
+                contractFood={activeEvent.food}
+                openRequests={requests.open}
+                eventName={[activeEvent.name, activeEvent.rooms.join(", "), activeEvent.guest_count ? `${activeEvent.guest_count} guests` : ""].filter(Boolean).join(" · ")}
+                eventDate={activeEvent.date}
+                errorMessage={kitchenSyncErrorByEvent[activeEvent.id]}
+                existingEntertainment={activeChecklist.entertainment}
+                getItemResult={(key) => {
+                  const state = foodSubmitByItem[`${activeEvent.id}:${key}`];
+                  return state === "sent" ? "accepted" : state === "pending" || state === "error" || state === "uncertain" ? state : null;
+                }}
+                disabled={!canSendFood}
+                isItemLocked={(key) => foodSubmissionLocked(foodSubmitByItem[`${activeEvent.id}:${key}`])}
+                onSubmit={(order) => submitQuickOrder(activeEvent.id, order)}
+              />
+              {activeKitchenSyncState === "pending" || activeKitchenSyncState === "error" ? <div className="checklist-meta-card" role={activeKitchenSyncState === "error" ? "alert" : "status"}>
+                <strong>{activeKitchenSyncState === "pending" ? "Saved · Waiting for GoTab acceptance" : "Order needs attention"}</strong>
+                <span>{kitchenSyncErrorByEvent[activeEvent.id] || "Check the saved order before submitting again."}</span>
+                {deliveryByEvent[activeEvent.id]?.filter((item) => !eventFoodDeliveryState(item).accepted).map((item) => <small key={item.requestId}>{item.quantity} × {item.foodName} · {eventFoodDeliveryState(item).label} · Order: {item.orderReference ?? "Not yet available"}</small>)}
+              </div> : null}
+            </AddOnBoard>
           </section>
         ) : null}
     </PortalShell>

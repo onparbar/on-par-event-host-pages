@@ -1,0 +1,89 @@
+.footer, .dialog {
+  background: #fff;
+  border: 1px solid #d6e2db;
+  border-radius: 13px;
+  color: #18332f;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+  padding: 13px 16px;
+  margin-top: 15px;
+}
+
+.heading, .line, .action, .close, .icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.heading { margin-right: auto; }
+.icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 9px;
+  background: #18332f;
+  color: white;
+}
+
+.footer small, .amount {
+  display: block;
+  font-size: 12px;
+  color: #526d52;
+  line-height: 1.5;
+}
+
+.footer .warning { color: #8a4709; }
+.amount strong { display: block; color: #18332f; font-size: 15px; }
+.total {
+  border-left: 1px solid #d6e2db;
+  padding-left: 20px;
+  font-size: 24px;
+  letter-spacing: -.65px;
+}
+
+.action, .close {
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.action { background: #297025; color: white; min-height: 44px; padding: 8px 14px; }
+.action:hover { background: #18332f; }
+.close { float: right; width: 36px; height: 36px; color: #18332f; background: #f1f5f2; }
+.close:hover { background: #d6e2db; }
+.dialog {
+  padding: 18px;
+  margin: auto;
+  border-radius: 17px;
+  width: min(430px, calc(100% - 20px));
+  max-height: 90dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  box-shadow: 0 18px 72px #071b1944;
+}
+
+.dialog::backdrop { background: rgb(5 23 20 / 52%); backdrop-filter: blur(2px); }
+.dialog h2 { font-size: 21px; margin: 5px 0; }
+.dialog h3 { font-size: 14px; margin: 0 0 8px; }
+.dialog section { margin: 18px 0; }
+.dialog .action { width: 100%; }
+.line { justify-content: space-between; border-top: 1px solid #d6e2db; padding: 11px 0; }
+.line strong { flex: none; }
+.line:last-of-type { font-size: 16px; }
+
+@media (max-width: 720px) {
+  .footer { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .heading { grid-column: 1 / -1; }
+  .total { padding: 0; border: 0; font-size: 21px; }
+  .action { padding-inline: 8px; gap: 4px; }
+}

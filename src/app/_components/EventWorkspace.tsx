@@ -181,12 +181,13 @@ export function EventWorkspaceTimeline() {
   </section>;
 }
 
-export function FoodRequestsDisclosure({ foodCount, deliveries, error = "", children }: { foodCount: number; deliveries: readonly EventFoodDelivery[] | null; error?: string; children: ReactNode }) {
+export function FoodRequestsDisclosure({ foodCount, foodLabels, deliveries, error = "", children }: { foodCount: number; foodLabels?: readonly string[]; deliveries: readonly EventFoodDelivery[] | null; error?: string; children: ReactNode }) {
   const pending = deliveries?.filter((delivery) => eventFoodDeliveryState(delivery).tone === "pending").length ?? 0;
   const attention = deliveries?.filter((delivery) => delivery.status !== "CANCELLED" && (eventFoodDeliveryState(delivery).tone === "warning" || delivery.error)).length ?? 0;
   return <details className="event-workspace-panel workspace-food-disclosure" aria-label="Food inclusions and request history">
     <summary>
-      <h2>Contract food — already included</h2>
+      <h2>{foodLabels ? "Original event food · Included" : "Contract food — already included"}</h2>
+      {foodLabels?.length ? <span className="workspace-food-disclosure-counts">{foodLabels.join(" · ")}</span> : null}
       <span className="workspace-food-disclosure-counts">{foodCount} contract food item{foodCount === 1 ? "" : "s"} · {deliveries === null ? "Loading saved requests…" : `${deliveries.length} saved request${deliveries.length === 1 ? "" : "s"}`}</span>
       <span className="workspace-food-disclosure-statuses">
         {pending ? <span className="workspace-food-disclosure-badge" role="status">{pending} pending</span> : null}
@@ -196,68 +197,4 @@ export function FoodRequestsDisclosure({ foodCount, deliveries, error = "", chil
     </summary>
     <div className="workspace-food-disclosure-content">{children}</div>
   </details>;
-}
-
-export function EventWorkspaceRequests() {
-  const workspace = useEventWorkspace();
-  const [history, setHistory] = useState<{ eventId: number; deliveries: EventFoodDelivery[] } | null>(null);
-  const [error, setError] = useState("");
-  const historySequence = useRef(0);
-  const id = workspace?.payload?.event.id;
-  const kitchenId = workspace?.payload?.kitchenEventId;
-  useEffect(() => {
-    if (!id || !kitchenId) return;
-    let active = true;
-    let controller: AbortController | null = null;
-    setError("");
-    const load = async () => {
-      if (!active || controller || !navigator.onLine || document.visibilityState !== "visible") return;
-      const requestController = new AbortController(); controller = requestController;
-      const sequence = ++historySequence.current; try {
-      const response = await fetch(`/api/kitchen/events/${encodeURIComponent(kitchenId)}/food-delivery`, { cache: "no-store", signal: requestController.signal });
-      const body = await response.json(); if (!active || requestController.signal.aborted || sequence !== historySequence.current) return;
-      if (!response.ok) throw new Error(body.error || "Request history unavailable.");
-      setHistory({ eventId: id, deliveries: body.deliveries }); setError("");
-    } catch (cause) { if (active && !requestController.signal.aborted && sequence === historySequence.current) setError(cause instanceof Error ? cause.message : "Request history unavailable."); }
-    finally { if (controller === requestController) controller = null; } };
-    void load(); const timer = window.setInterval(() => void load(), 15_000);
-    window.addEventListener("focus", load); window.addEventListener("online", load); document.addEventListener("visibilitychange", load);
-    return () => { active = false; controller?.abort(); window.clearInterval(timer); window.removeEventListener("focus", load); window.removeEventListener("online", load); document.removeEventListener("visibilitychange", load); };
-  }, [id, kitchenId]);
-  if (!workspace?.payload) return null;
-  const { payload } = workspace;
-  const requests = history?.eventId === id ? history?.deliveries : null;
-  const recent = requests?.slice().sort((a, b) =>
-    Date.parse(b.requestedAt || b.updatedAt) - Date.parse(a.requestedAt || a.updatedAt));
-  return <>
-    <section className="event-workspace-panel workspace-recent" aria-label="Recent requests">
-      <h3>Recent requests</h3>
-      {error && <p role="alert">{error}</p>}
-      {!error && !recent && <p role="status">Loading saved requests…</p>}
-      {!error && recent?.length === 0 && <p>No requests yet.</p>}
-      {recent?.map((delivery) => {
-        const fulfilled = payload.record?.taskEvidence?.[`workspace:request:${delivery.requestId}:fulfilled`];
-        const result = eventFoodDeliveryState(delivery);
-        return <article key={delivery.requestId}>
-          <div>
-            <strong>{delivery.quantity} × {delivery.foodName} {delivery.panSize}</strong>
-            <small>{delivery.requesterName || "Requester not recorded"} · {delivery.requestedAt ? workspaceClock(delivery.requestedAt, true) : "Request time not recorded"}</small>
-            <span>{result.label}{delivery.orderReference && ` · Order: ${delivery.orderReference}`}</span>
-            {delivery.notes && <p>{delivery.notes}</p>}
-            {delivery.error && <p role="alert">{delivery.error}</p>}
-          </div>
-          {fulfilled ? <small>Fulfilled by {fulfilled.employeeName} · {workspaceClock(fulfilled.completedAt, true)}</small>
-            : result.accepted && <button type="button"
-                disabled={!!error || workspace.state !== "saved" || !workspaceAssignedStaff(payload) || payload.cancelled || payload.record?.status === "submitted"}
-                onClick={() => void workspace.act({ action: "FULFILL_REQUEST", requestId: delivery.requestId })}>
-                Mark Fulfilled
-              </button>}
-        </article>;
-      })}
-    </section>
-    <FoodRequestsDisclosure foodCount={payload.event.food.length} deliveries={requests ?? null} error={error}>
-      <ul>{payload.event.food.map((item, index) => <li key={index}>{item}</li>)}</ul>
-      <p>Opening this tab does not order the included food. VIP booked food awaits explicit customer arrival confirmation.</p>
-    </FoodRequestsDisclosure>
-  </>;
 }

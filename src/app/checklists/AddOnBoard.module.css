@@ -1,0 +1,94 @@
+.board {
+  container: add-ons / inline-size;
+  align-content: start;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  color: #18332f;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.83fr) minmax(310px, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.catalog { display: grid; gap: 14px; min-width: 0; }
+.catalog > details, .tracker {
+  min-width: 0;
+  padding: 16px;
+  margin: 0;
+  background: white;
+  border: 1px solid #d1e1d8;
+  border-radius: 14px;
+  box-shadow: 0 2px 6px #18332f08;
+  overflow-wrap: anywhere;
+}
+.catalog > details > summary h2 { font-size: 1rem; }
+.catalog > details > summary span, .entry small, .tracker p { color: #526d60; font-size: .85rem; }
+.tracker h2 { font-size: 1.18rem; margin: 0; letter-spacing: -.03em; }
+.tracker > .row { padding-bottom: 14px; }
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.entry {
+  display: grid;
+  gap: 8px;
+  padding-block: 14px;
+  border-top: 1px solid #d1e1d8;
+  font-size: .96rem;
+}
+.entry:last-child { padding-bottom: 0; }
+.entry p { margin: 0; font-size: .9rem; color: #18332f; }
+.entry details { font-size: .8rem; color: #526d52; }
+.entry summary { cursor: pointer; width: fit-content; }
+.entry small { display: block; }
+.kind {
+  color: #297025;
+  font-size: .73rem;
+  font-weight: 750;
+  letter-spacing: .075em;
+  text-transform: uppercase;
+}
+.kind[data-refill=true] { color: #1357ba; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: .8rem;
+  font-weight: 650;
+  padding: 5px 9px;
+  border-radius: 7px;
+  color: #1357ba;
+  background: #e9f0f8;
+}
+.badge svg { height: 15px; width: 15px; }
+.badge[data-tone=fulfilled] { color: #297025; background: #edf4ea; }
+.badge[data-tone=warning], .board p[role=alert] { color: #93400b; background: #fff3df; }
+.badge[data-entertainment] { background: #f2edfa; }
+.entry [data-entertainment] { color: #6a3bb6; }
+.tracker button, .entry button {
+  min-height: 38px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid #cadbcf;
+  background: white;
+  color: #297025;
+  font: inherit;
+  font-size: .86rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.tracker button:hover:enabled, .entry button:hover:enabled { background: #edf4ea; border-color: #526d52; }
+.entry button:disabled { opacity: .6; cursor: not-allowed; }
+.tracker > button { width: 100%; }
+@container add-ons (max-width: 800px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+  .entry { break-inside: avoid; }
+  .board button { display: none; }
+}

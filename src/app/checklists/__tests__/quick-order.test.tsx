@@ -6,21 +6,34 @@ import AddOnQuickOrder, { addQuickOrderQuantity, isValidQuickOrder, quickOrderKe
 const base: QuickOrderInput = { category: "food", key: "wings", quantity: "1", panSize: "", notes: "", selectedRateKey: "sun-thu", manualPrice: "" };
 
 describe("quick add-on ordering", () => {
-  it("shows only the three dropdown categories with every existing catalog option", () => {
+  it("shows the three order categories and starts on paid food when no contracted bar is known", () => {
     const html = renderToStaticMarkup(createElement(AddOnQuickOrder, { eventName: "Redacted party", eventDate: "2026-11-03", disabled: false, isItemLocked: () => false, onSubmit: async () => "accepted" as const }));
-    expect(html.match(/<select /g)).toHaveLength(3);
-    expect(html).toContain('aria-label="Food Add-Ons"');
-    expect(html).toContain('aria-label="Bar Refills"');
-    expect(html).toContain('aria-label="Entertainment Add-Ons"');
-    expect(html).toContain('label="Appetizer Bar"');
-    expect(html).toContain('label="Wing Bar"');
-    expect(html).toContain('label="Taco Bar"');
-    expect(html).toContain("Dessert Platter · $120.00");
-    expect(html).toContain("Mini Golf");
-    expect(html).toContain("BBQ Sauce");
+    expect(html.match(/data-kind="[^"]+" aria-pressed=/g)).toHaveLength(3);
+    expect(html).toContain('data-kind="food" aria-pressed="true"');
+    expect(html).toContain("Food add-ons");
+    expect(html).toContain("Bar refills");
+    expect(html).toContain("Entertainment");
+    expect(html).toContain("Dessert Platter</b><small>$120 / platter");
+    expect(html).toContain("Veggie Tray</b><small>$75 / tray");
+    expect(html).toContain("Fry Platters</b><small>$75 / platter");
+    expect(html).toContain("BBQ Sauce</b><small>$5 / bowl");
     expect(html).not.toContain("Contract food");
     expect(html).not.toContain("Submit Event Record");
     expect(html).not.toContain("Staff POC");
+  });
+  it.each([
+    ["The Full Course + Appetizer Bar", "Appetizer Bar", "Chicken Tenders", "Marinara"],
+    ["WING BAR", "Wing Bar", "Wings", "Fries"],
+    ["2 × Taco Bar", "Taco Bar", "Beef", "Lettuce Wraps"],
+  ])("prioritizes %s while offering each other bar", (contract, bar, first, another) => {
+    const html = renderToStaticMarkup(createElement(AddOnQuickOrder, { eventName: "Redacted party", eventDate: "2026-11-03", disabled: false, contractFood: [contract], isItemLocked: () => false, onSubmit: async () => "accepted" as const }));
+    expect(html).toContain('data-kind="refills" aria-pressed="true"');
+    expect(html).toContain(`value="${bar}" selected=""`);
+    expect(html.match(/<option /g)).toHaveLength(3);
+    expect(html).toContain("Included bar · Kitchen + KDS · No added charge");
+    expect(html).toContain(`<b>${first}</b>`);
+    expect(html).toContain(`<b>${another}</b>`);
+    expect(html).not.toContain(" / platter");
   });
   it.each(["", "0", "-1", "1e1", "Infinity", "1.2", "9007199254740992"])("rejects unsafe food quantity %s", (quantity) => {
     expect(quickOrderQuantityError({ ...base, quantity })).not.toBe("");
@@ -70,10 +83,11 @@ describe("quick add-on ordering", () => {
     expect(isValidQuickOrder({ ...base, category: "refills", key: "wings" })).toBe(false);
     expect(isValidQuickOrder(base)).toBe(true);
   });
-  it("disables a locked entertainment option while leaving other options available", () => {
-    const html = renderToStaticMarkup(createElement(AddOnQuickOrder, { eventName: "Redacted party", eventDate: "2026-11-03", disabled: false, isItemLocked: (key) => key === "bowling", onSubmit: async () => "accepted" as const }));
-    expect(html).toContain('<option value="bowling" disabled="">Bowling</option>');
-    expect(html).toContain('<option value="mini-golf">Mini Golf</option>');
+  it("keeps only the locked tile unavailable", () => {
+    const html = renderToStaticMarkup(createElement(AddOnQuickOrder, { eventName: "Redacted party", eventDate: "2026-11-03", disabled: false, isItemLocked: (key) => key === "wings", onSubmit: async () => "accepted" as const }));
+    const tiles = html.split("</button>");
+    expect(tiles.find((button) => button.includes("<b>Wings</b>"))).toContain('disabled=""');
+    expect(tiles.find((button) => button.includes("<b>Fry Platters</b>"))).not.toContain('disabled=""');
   });
   it.each([
     ["0.1", "0.2", "0.3"],

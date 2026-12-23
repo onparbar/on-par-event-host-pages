@@ -35,7 +35,8 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
 vi.mock("next/navigation", () => ({ usePathname: () => hooks.pathname }));
 vi.mock("../EventContext", () => ({ useEventContext: () => ({ selectedEvent: hooks.event, requestedEventId: hooks.event?.eventId, ready: true, staffName: "Test Staff" }) }));
 
-import { EventWorkspaceProvider, EventWorkspaceRequests } from "../EventWorkspace";
+import { EventWorkspaceProvider } from "../EventWorkspace";
+import { useAddOnHistory } from "../../checklists/useAddOnHistory";
 
 const fetchMock = vi.fn<typeof fetch>();
 let browser: EventTarget & { setInterval: typeof setInterval; clearInterval: typeof clearInterval };
@@ -47,7 +48,7 @@ function payload(id = 77, revision = "2026-12-04T18:00:00Z") {
 }
 function resetIndices() { hooks.stateIndex = 0; hooks.refIndex = 0; hooks.memoIndex = 0; hooks.effectIndex = 0; }
 function provider() { resetIndices(); return (EventWorkspaceProvider({ children: null }) as ReactElement<any>).props.value; }
-function history() { resetIndices(); return EventWorkspaceRequests(); }
+function history() { resetIndices(); return useAddOnHistory(hooks.workspace.payload.event.id, hooks.workspace.payload.kitchenEventId); }
 function effects() { for (const effect of hooks.pending.splice(0)) effect(); }
 function unmount() { for (const effect of hooks.effects) effect.cleanup?.(); hooks.effects = []; }
 async function settle() { for (let i = 0; i < 10; i++) await Promise.resolve(); }
@@ -294,7 +295,7 @@ describe("food request history polling", () => {
     const slow = deferred(); fetchMock.mockReturnValueOnce(slow.promise); history(); effects(); burst();
     await vi.advanceTimersByTimeAsync(45_000); expect(fetchMock).toHaveBeenCalledOnce();
     slow.resolve(Response.json({ deliveries: [] })); await settle(); await vi.advanceTimersByTimeAsync(15_000);
-    expect(fetchMock).toHaveBeenCalledTimes(2); expect(hooks.states[0]).toEqual({ eventId: 77, deliveries: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(2); expect(hooks.states[0]).toEqual({ eventId: 77, kitchenId: "77", deliveries: [] });
   });
   it("skips hidden and offline tabs, then refreshes immediately when visible and online", async () => {
     page.visibilityState = "hidden"; history(); effects(); burst(); await vi.advanceTimersByTimeAsync(30_000);
@@ -307,7 +308,7 @@ describe("food request history polling", () => {
     history(); effects(); const signal = fetchMock.mock.calls[0][1]!.signal!;
     hooks.workspace = { ...hooks.workspace, payload: payload(88) }; history(); effects(); expect(signal.aborted).toBe(true);
     next.resolve(Response.json({ deliveries: [] })); await settle(); old.resolve(Response.json({ deliveries: [{ requestId: "old" }] })); await settle();
-    expect(hooks.states[0]).toEqual({ eventId: 88, deliveries: [] });
+    expect(hooks.states[0]).toEqual({ eventId: 88, kitchenId: "88", deliveries: [] });
   });
   it("aborts on unmount and removes event listeners and timers", async () => {
     const slow = deferred(); fetchMock.mockReturnValueOnce(slow.promise); history(); effects();
