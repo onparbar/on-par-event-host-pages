@@ -25,7 +25,7 @@ describe("automatic itinerary drinks", () => {
   });
 
   it("uses only explicit beverage rows in the exact contract ahead of older plan drinks", () => {
-    const originalDocument = { ...document, sections: [{ title: "Beverages" as const, items: [
+    const originalDocument = { ...document, drinkCards: undefined, sections: [{ title: "Beverages" as const, items: [
       { quantity: "40", description: ["Drink tickets"] }, { quantity: null, description: ["Iced tea"] },
     ] }] };
     const event = { ...plan, drink_options: ["Older selection"] };
@@ -39,11 +39,11 @@ describe("automatic itinerary drinks", () => {
 
   it("reads the separated beverage lines on a newer event order without leaking food, notes, prices or POC", () => {
     const drink_options = itineraryContractDrinks({ ...plan, drink_options: ["Food + Beverage package"] }, contract);
-    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(["Food + Beverage package", "Soft drinks included."]);
+    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(["150 prepaid drink cards · $15 each", "Food + Beverage package", "Soft drinks included."]);
   });
 
   it("uses the newer menu's drink group only, including its actual quantities, instead of older plan drinks", () => {
-    const originalDocument = { ...document, sections: [{ title: "Menu selections" as const, items: [
+    const originalDocument = { ...document, drinkCards: undefined, sections: [{ title: "Menu selections" as const, items: [
       { quantity: null, description: ["Beverages"] },
       { quantity: "20", description: ["Lemonade"] },
       { quantity: "15", description: ["Iced tea"] },
@@ -54,8 +54,39 @@ describe("automatic itinerary drinks", () => {
     expect(itineraryContractDrinks(event, { ...contract, originalDocument })).toEqual(["20 × Lemonade", "15 × Iced tea"]);
   });
 
-  it("excludes billing and contact fields, preserving an explicitly listed drink card without the price", () => {
+  it("keeps a known face value without inventing a quantity or leaking billing or contact fields", () => {
     const drink_options = ["$20 Drink Cards", "Deposit 100", "Credit card ending 1234", "contact@example.test", "Tax 1.75", "Terms and conditions"];
-    expect(itineraryContractDrinks({ ...plan, drink_options })).toEqual(["Drink Cards"]);
+    expect(itineraryContractDrinks({ ...plan, drink_options })).toEqual(["Prepaid drink cards · $20 each"]);
+  });
+
+  it("keeps separate card denominations and actual quantities even when they differ from the guest count", () => {
+    const drink_options = itineraryContractDrinks({ ...plan, drink_options: ["12 × $20.00 Drink Cards", "1 x Prepaid Drink Card - $12.50", "Invoice $400", "Deposit $25 Drink Cards"] });
+    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(["12 prepaid drink cards · $20 each", "1 prepaid drink card · $12.50 each"]);
+  });
+
+  it("keeps a package entitlement alongside separate beverage rows and ignores an older plan amount", () => {
+    const originalDocument = { ...document, sections: [{ title: "Beverages" as const, items: [{ quantity: "4", description: ["Iced tea"] }] }] };
+    expect(itineraryContractDrinks({ ...plan, drink_options: ["$20 Drink Cards"] }, { ...contract, originalDocument }))
+      .toEqual(["150 prepaid drink cards · $15 each", "4 × Iced tea"]);
+  });
+
+  it("uses the package quantity, not attendance, and does not restore cards removed by a later contract", () => {
+    const html = EVENT_ORDER_MENU_HTML.replace('class="qty">150', 'class="qty">92');
+    const originalDocument = parseContractDocument(html, EVENT_ORDER_MENU_EXPECTED)!;
+    const event = { ...plan, drink_options: ["$30 Drink Cards"] };
+    expect(itineraryContractDrinks(event, { ...contract, originalDocument }))
+      .toEqual(["92 prepaid drink cards · $15 each", "Soft drinks included."]);
+    const updated = parseContractDocument(html.replace("Includes a $15 preloaded drink card for each guest.", "No drink cards"), EVENT_ORDER_MENU_EXPECTED)!;
+    expect(itineraryContractDrinks(event, { ...contract, originalDocument: updated })).toEqual(["Soft drinks included."]);
+  });
+
+  it("does not treat a negative beverage row as a card order", () => {
+    const originalDocument = { ...document, drinkCards: [], sections: [{ title: "Beverages" as const, items: [{ quantity: "1", description: ["No drink cards"] }] }] };
+    expect(itineraryContractDrinks(plan, { ...contract, originalDocument })).toEqual([]);
+  });
+
+  it("does not use card details from a different event or date", () => {
+    expect(itineraryContractDrinks({ ...plan, id: 99 }, contract)).toEqual([]);
+    expect(itineraryContractDrinks({ ...plan, date: "2026-12-11" }, contract)).toEqual([]);
   });
 });

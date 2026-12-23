@@ -39,6 +39,13 @@ it("shows the contract greeting, count and drinks on screen and guest copy, reta
   expect(html).not.toContain('aria-label="Event operating itinerary"');
 });
 
+it("shows the card count and face value in both the staff view and guest printout", () => {
+  const selectedItinerary = { ...event, drink_options: ["12 × $25 Drink Cards", "Invoice $300"] };
+  const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event], selectedItinerary }));
+  expect(html.match(/12 prepaid drink cards · \$25 each/g)).toHaveLength(2);
+  expect(html).not.toMatch(/Invoice|\$300|Free soda/);
+});
+
 it("makes an incomplete VIP source visible with or without an open itinerary", () => {
   const sourceWarning = "VIP bookings could not be refreshed.";
   for (const selectedItinerary of [event, null]) {

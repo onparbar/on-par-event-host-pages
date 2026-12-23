@@ -14,8 +14,21 @@ describe("verified newer EVENT ORDER menu structure", () => {
       { quantity: null, description: ["Additional items"] }, { quantity: "4", description: ["Assorted Desserts"] }, { quantity: null, description: ["Eight assorted treats."] },
     ] }]);
     expect(result.needsReview).toBe(true);
+    expect(result.drinkCards).toEqual([{ quantity: 150, valueCents: 1500 }]);
     expect(JSON.stringify(result)).not.toMatch(/CANARY|\$15|937-555-0199|sales@|https?:|mailto:|<table/);
     expect(validateStoredContractDocument(result, expected)).toEqual(result);
+  });
+
+  it("takes card values only from visible descriptions and revalidates the stored numeric fields", () => {
+    const input = html.replace("Includes a $15 preloaded drink card for each guest.", '<span hidden>$50 drink cards</span>')
+      .replace("BILLING_PRICE_CANARY $25.00", "$25 Drink Cards");
+    const result = parseContractDocument(input, expected)!;
+    expect(result.drinkCards).toEqual([]);
+    const card = { quantity: 4, valueCents: 750, extra: "PRIVATE" };
+    expect(validateStoredContractDocument({ ...result, drinkCards: [card] }, expected)?.drinkCards).toEqual([{ quantity: 4, valueCents: 750 }]);
+    for (const invalid of [{ quantity: -1 }, { quantity: 1.1 }, { valueCents: "$50" }, { valueCents: 0 }]) {
+      expect(validateStoredContractDocument({ ...result, drinkCards: [{ ...card, ...invalid }] }, expected)).toBeNull();
+    }
   });
 
   it("does not enable class-only menu rows on an old contract or an unknown component/header", () => {

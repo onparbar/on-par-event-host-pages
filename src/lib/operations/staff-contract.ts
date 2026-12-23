@@ -4,6 +4,7 @@ import { getEventPlanStorage, type EventPlanStorage } from "@/lib/event-plans/st
 import { getKitchenStorage, type KitchenStorage } from "@/lib/kitchen/storage";
 import { validateOriginalContractSnapshot } from "./contract-source";
 import type { StaffContractDocument } from "./contract-document";
+import { drinkCard, type DrinkCard } from "./drink-cards";
 import { isPrivateContractText } from "./staff-contract-text";
 
 export type StaffContract = {
@@ -11,6 +12,7 @@ export type StaffContract = {
   food: Array<{ name: string; quantity: number | null }>;
   foodPackages: string[];
   beverages: string[];
+  drinkCards?: DrinkCard[];
   entertainment: Array<{ name: string; quantity: string | null; time: string | null; duration: string | null }>;
   sourceUpdatedAt: string | null;
   syncedAt: string | null;
@@ -36,7 +38,7 @@ function timestamp(value: unknown) {
 }
 
 /** Exact stored source only: opening this view never syncs a provider or saves. */
-export async function loadStaffContract(eventId: string, date: string, options: { storage?: Pick<EventPlanStorage, "findById">; kitchen?: Pick<KitchenStorage, "getContractSnapshot"> } = {}): Promise<StaffContract | null> {
+export async function loadStaffContract(eventId: string, date: string, options: { storage?: Pick<EventPlanStorage, "findById">; kitchen?: Pick<KitchenStorage, "getContractSnapshot">; itinerary?: boolean } = {}): Promise<StaffContract | null> {
   if (!/^[1-9]\d{0,15}$/.test(eventId) || !Number.isSafeInteger(Number(eventId)) || !isValidEntertainmentDate(date)) return null;
   const row = await (options.storage ?? getEventPlanStorage()).findById(eventId);
   if (!row?.active || row.eventId !== eventId || row.eventDate !== date) return null;
@@ -88,12 +90,33 @@ export async function loadStaffContract(eventId: string, date: string, options: 
   if (!planOriginal && kitchenOriginal && Date.parse(kitchenOriginal.checkedAt) < Date.parse(row.syncedAt)) kitchenOriginal = null;
   const original = [planOriginal, kitchenOriginal].filter((value) => value !== null)
     .sort((left, right) => Date.parse(right.checkedAt) - Date.parse(left.checkedAt))[0];
+  // Previously saved contract views omitted all currency. Read only the matching
+  // event's structured items, not notes or price fields, to recover those cards.
+  function cardsFrom(items: unknown) {
+    if (!Array.isArray(items)) return [];
+    return items.flatMap(item => {
+      const row = object(item);
+      if (!row || typeof row.name !== "string") return [];
+      const named = drinkCard(row.name, row.quantity, guestCount);
+      const described = typeof row.description === "string" ? drinkCard(row.description, row.quantity, guestCount) : null;
+      const card = named?.valueCents ? named : described ?? named;
+      return card ? [card] : [];
+    });
+  }
+  const originalDocument = original?.content ? { ...original.content } : undefined;
+  if (originalDocument && !options.itinerary) delete originalDocument.drinkCards;
+  let drinkCards: DrinkCard[] = [];
+  if (options.itinerary && !originalDocument?.drinkCards) {
+    const items = cardsFrom(source.documentItems);
+    drinkCards = items.length ? items : cardsFrom(source.selections);
+  }
   return {
     event: { eventId, name: eventName, date, time, guestCount, rooms },
     food, foodPackages, beverages, entertainment,
     sourceUpdatedAt: timestamp(row.sourceUpdatedAt), syncedAt: timestamp(row.syncedAt),
     sourceLabel: source.sourceSystem === "contract-evidence" ? "Saved contract evidence" : "Saved Tripleseat details",
     detailsOmitted, needsReview: detailsOmitted || plan.needs_review === true || guestCount === null || !rooms.length || time === "Time not confirmed",
-    ...(original?.content ? { originalDocument: original.content, originalCheckedAt: original.checkedAt } : {}),
+    ...(drinkCards.length ? { drinkCards } : {}),
+    ...(originalDocument ? { originalDocument, originalCheckedAt: original.checkedAt } : {}),
   };
 }

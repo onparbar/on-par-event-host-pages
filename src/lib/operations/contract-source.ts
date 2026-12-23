@@ -99,7 +99,7 @@ export async function readOriginalContractSource(source: OriginalContractSource,
   const unavailable: OriginalContractSnapshot = { checkedAt: now.toISOString(), documentId: view?.documentId ?? null, viewId: view?.viewId ?? null, sourceRevision, sha256: null, content: null };
   if (!validIdentity(source) || typeof source.eventName !== "string" || !source.eventName.trim() || source.eventName.length > 250 || !view) return unavailable;
   const cached = validateOriginalContractSnapshot(options.cached, { eventId: source.eventId, date: source.date, now });
-  if (cached?.content && cached.sourceRevision === sourceRevision && cached.documentId === view.documentId && cached.viewId === view.viewId &&
+  if (cached?.content?.drinkCards && cached.sourceRevision === sourceRevision && cached.documentId === view.documentId && cached.viewId === view.viewId &&
     now.getTime() - Date.parse(cached.checkedAt) < CACHE_MS && cached.content.event.name === source.eventName.normalize("NFKC").replace(/\s+/g, " ").trim()) return cached;
   try {
     const signal = AbortSignal.timeout(10_000);

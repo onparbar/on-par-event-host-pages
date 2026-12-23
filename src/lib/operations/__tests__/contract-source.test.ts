@@ -153,6 +153,14 @@ describe("original contract source retrieval", () => {
     expect(result).toEqual(cached); expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("re-reads pre-card snapshots on the next normal sync", async () => {
+    const cached = await readOriginalContractSource(source(), { now, fetchImpl: async () => response() });
+    delete cached.content!.drinkCards;
+    const fetchImpl = vi.fn(async () => response());
+    await readOriginalContractSource(source(), { now, cached, fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it("refetches at 12 hours, for changed revisions, and for unavailable or future caches", async () => {
     const cached = await readOriginalContractSource(source(), { now, fetchImpl: async () => response() });
     const fetchImpl = vi.fn<typeof fetch>(async () => response());

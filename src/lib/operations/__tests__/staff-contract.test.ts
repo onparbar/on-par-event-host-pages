@@ -24,6 +24,33 @@ function dependencies(row: StoredEventPlan | null = stored()) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("read-only staff-safe contract projection", () => {
+  it.each([
+    "The Full Course - Food + $20 Drink Cards",
+    "The Full Course | TACO BAR - Food + BeverageGuaranteed seating accommodations for 2 hours. Includes a $20 preloaded drink card for alcoholic beverages for each guest. Soft drinks included",
+    "The Back Nine - Beverage Only. Preloaded $20 RFID card for each guest, soft drinks included.",
+  ])("recovers the package count and face value for itineraries only: %s", async name => {
+    const row = stored();
+    row.sourceSnapshot.selections = [{ name, quantity: 18, price: 42.99 }];
+    const deps = dependencies(row);
+    const original = await loadStaffContract("77", row.eventDate, deps);
+    expect(original).not.toHaveProperty("drinkCards");
+    const guest = await loadStaffContract("77", row.eventDate, { ...deps, itinerary: true });
+    expect(guest?.drinkCards).toEqual([{ quantity: 18, valueCents: 2000 }]);
+    expect(JSON.stringify(guest)).not.toContain("42.99");
+  });
+
+  it("uses saved document descriptions ahead of duplicate selections without reading prices, totals or notes", async () => {
+    const row = stored();
+    row.sourceSnapshot.documentItems = [
+      { name: "The Full Course", description: "Includes a $25 preloaded drink card for each guest.", quantity: 16, price: 42.99, total: 687.84 },
+      { name: "Lemonade", price: 17, quantity: 4 },
+    ];
+    row.sourceSnapshot.selections = [{ name: "$20 Drink Cards", quantity: 15 }];
+    row.sourceSnapshot.operationalNotes = [{ text: "14 × $10 Drink Cards" }];
+    const guest = await loadStaffContract("77", row.eventDate, { ...dependencies(row), itinerary: true });
+    expect(guest?.drinkCards).toEqual([{ quantity: 16, valueCents: 2500 }]);
+  });
+
   it("returns only allowed operational fields from the exact saved corporate source", async () => {
     const row = stored(), before = structuredClone(row), deps = dependencies(row);
     const fetch = vi.fn(() => { throw new Error("Unexpected provider or database call"); }); vi.stubGlobal("fetch", fetch);

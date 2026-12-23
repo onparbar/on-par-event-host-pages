@@ -54,7 +54,7 @@ describe("Itineraries selected-date detail loading", () => {
   it("reads the selected contract once and sends only the first name and drinks, not the document", async () => {
     vi.mocked(loadStaffContract).mockResolvedValue(contractForLater("Dr. Zoë-Anne Surname"));
     const page = await ItinerariesPage({ searchParams: Promise.resolve({ eventId: String(later.id), date: later.date }) });
-    expect(loadStaffContract).toHaveBeenCalledExactlyOnceWith(String(later.id), later.date);
+    expect(loadStaffContract).toHaveBeenCalledExactlyOnceWith(String(later.id), later.date, { itinerary: true });
     expect(page.props.contactFirstName).toBe("Zoë-Anne");
     expect(page.props.selectedItinerary.drink_options).toContain("Iced tea");
     expect(JSON.stringify(page.props.items)).not.toContain("Zoë-Anne");

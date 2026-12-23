@@ -1,4 +1,5 @@
 import { parse } from "parse5";
+import { drinkCard, type DrinkCard } from "./drink-cards";
 
 export const CONTRACT_DOCUMENT_VERSION = "tripleseat-staff-contract-v1" as const;
 export type ContractDocumentIdentity = { eventId: string; date: string; eventName: string };
@@ -8,6 +9,7 @@ export type StaffContractDocument = {
   poc: { name: string | null; email: string | null; phone: string | null } | null;
   sections: Array<{ title: "Food" | "Beverages" | "Activities" | "Menu selections"; items: Array<{ quantity: string | null; description: string[] }> }>;
   notes: string[];
+  drinkCards?: DrinkCard[];
   detailsOmitted: boolean;
   needsReview: boolean;
 };
@@ -146,6 +148,15 @@ export function parseContractDocument(html: string, expected: ContractDocumentId
   const time = summary("event_time"), guestCount = summary("event_guests"), area = summary("event_areas");
   if (guestCount !== null && !QUANTITY.test(guestCount)) return null;
   const sections: StaffContractDocument["sections"] = [], notes: string[] = [];
+  const drinkCards: DrinkCard[] = [];
+  // Capture numeric card entitlements before safe() drops currency-bearing text.
+  // Only verified, visible menu descriptions are eligible, never price cells or notes.
+  function readCards(node: Node, quantity: string | null) {
+    for (const line of visible(node).split(/\n+/)) {
+      const card = drinkCard(line, quantity, guestCount);
+      if (card) drinkCards.push(card);
+    }
+  }
   const contactTables = components.filter((node) => attr(node, "data-doc-component-type") === "rich_text_box")
     .flatMap((node) => all(node, (child) => child.tagName === "table"))
     .filter((table) => all(table, (node) => node.tagName === "tr").some((row) => /^CONTACT\s*:/i.test(compact(visible(childCells(row)[0] ?? { nodeName: "empty" })))));
@@ -176,19 +187,24 @@ export function parseContractDocument(html: string, expected: ContractDocumentId
       itemCount += headerNodes.flatMap((node) => all(node, (child) => child.tagName === "tr" && !hidden(child))).length;
       if (++lineCount > MAX_LINES || itemCount > MAX_ITEMS) return null;
       const items: StaffContractDocument["sections"][number]["items"] = [];
+      let packageQuantity: string | null = null;
       for (const row of (bodies[0].childNodes ?? []).filter((node) => node.tagName === "tr" && !hidden(node))) {
         if (++itemCount > MAX_ITEMS) return null;
         const cells = childCells(row), quantities = cells.filter((node) => hasClass(node, "qty")), descriptions = cells.filter((node) => hasClass(node, "description"));
         if (quantities.length === 1 && descriptions.length === 1) {
           const quantity = compact(visible(quantities[0]));
-          if (quantity && !QUANTITY.test(quantity)) { omit(true); continue; }
+          if (quantity && !QUANTITY.test(quantity)) { packageQuantity = null; omit(true); continue; }
+          const text = compact(visible(descriptions[0]));
+          if (quantity) packageQuantity = /\b(?:full course|back nine|food \+ beverage|beverage package)\b/i.test(text) ? quantity : null;
+          readCards(descriptions[0], quantity || (/\b(?:for each guest|per guest|per person)\b/i.test(text) ? packageQuantity : null));
           const description = safe(descriptions[0]);
           if (description.length) items.push({ quantity: quantity || null, description }); else omit(true);
         } else if (quantities.length === 0 && descriptions.length === 0 && cells.length === 4 && !compact(visible(cells[0])) &&
           all(cells[1], (node) => node.tagName === "strong" && !hidden(node)).length === 1) {
+          packageQuantity = null;
           const description = safe(cells[1]);
           if (description.length) items.push({ quantity: null, description }); else omit(true);
-        } else { omit(true); }
+        } else { packageQuantity = null; omit(true); }
         // Price columns are never read, including on continuation/group rows.
         if (cells.some((node) => hasClass(node, "price") || hasClass(node, "grand_total") || hasClass(node, "total"))) omit();
       }
@@ -205,6 +221,7 @@ export function parseContractDocument(html: string, expected: ContractDocumentId
         if (quantities.length !== 1 || descriptions.length !== 1) { omit(true); continue; }
         const rawQuantity = compact(visible(quantities[0]));
         if (rawQuantity && !QUANTITY.test(rawQuantity)) { omit(true); continue; }
+        if (title !== "Activities") readCards(descriptions[0], rawQuantity || null);
         const description = safe(descriptions[0]);
         if (description.length) items.push({ quantity: rawQuantity || null, description }); else omit(true);
         if (childCells(row).some((node) => hasClass(node, "price") || hasClass(node, "grand_total") || hasClass(node, "total"))) omit();
@@ -215,8 +232,10 @@ export function parseContractDocument(html: string, expected: ContractDocumentId
       for (const body of bodies) notes.push(...safe(body));
     } else if (compact(visible(component))) omit(true);
   }
+  if (!sections.length && drinkCards.length) sections.push({ title: "Beverages", items: [{ quantity: null, description: ["Prepaid drink cards"] }] });
   if (!sections.length || lineCount > MAX_LINES) return null;
   return { version: CONTRACT_DOCUMENT_VERSION, event: { eventId: expected.eventId, date: expected.date, name: compact(expected.eventName), time, guestCount, areas: area ? [area] : [] },
+    drinkCards,
     poc: Object.values(poc).some(Boolean) ? poc : null, sections, notes, detailsOmitted, needsReview };
 }
 
@@ -248,7 +267,14 @@ export function validateStoredContractDocument(value: unknown, expected?: { even
       }) };
     });
     if (!Array.isArray(dto.notes) || !dto.notes.every((note) => ++lineCount <= MAX_LINES && text(note))) return null;
+    if (dto.drinkCards !== undefined && (!Array.isArray(dto.drinkCards) || dto.drinkCards.length > MAX_LINES)) return null;
+    const drinkCards = dto.drinkCards?.map(({ quantity, valueCents }) => {
+      if (quantity !== null && (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 999999) ||
+          valueCents !== null && (!Number.isSafeInteger(valueCents) || valueCents < 1 || valueCents > 999999)) throw new Error();
+      return { quantity, valueCents };
+    });
     return { version: CONTRACT_DOCUMENT_VERSION, event: { eventId: event.eventId, date: event.date, name: event.name, time: event.time, guestCount: event.guestCount, areas: [...event.areas] },
+      ...(drinkCards ? { drinkCards } : {}),
       poc, sections, notes: [...dto.notes], detailsOmitted: dto.detailsOmitted, needsReview: dto.needsReview };
   } catch { return null; }
 }
