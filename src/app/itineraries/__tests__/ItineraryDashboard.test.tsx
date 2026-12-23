@@ -32,7 +32,8 @@ it("shows the contract greeting, count and drinks on screen and guest copy, reta
   expect(html).toContain("Dessert Platter: 1");
   expect(html).toContain(anotherEvent.name);
   expect(html).toContain("Print preview");
-  expect(html).toContain("Review copy · Not for distribution");
+  expect(html).toContain("Manager review needed");
+  expect(html).not.toContain("Not for distribution");
   expect(html).toContain('aria-label="Event timeline"');
   expect(html).toContain('aria-label="Event reminders"');
   expect(html).not.toContain('aria-label="Event operating itinerary"');
@@ -76,7 +77,7 @@ it("renders the explicit loaded itinerary before browser session preferences res
 
 describe("printable itinerary card", () => {
   it("uses only the exact default without a beverage selection and leaves staff notes out", () => {
-    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, special_instructions: ["Internal note"] }, online: true }));
+    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, special_instructions: ["Internal note"] } }));
     expect(html).toContain("<li>Free soda and juice for all guests</li>");
     expect(html).toContain("Welcome!");
     expect(html).toContain("20 guests");
@@ -99,20 +100,20 @@ describe("printable itinerary card", () => {
   it("prints the saved Mini Golf quantity override without timing or changing the source", () => {
     const source = { ...event, entertainment: [{ name: "Mini Golf", quantity: "20 contract guests", time: "4 PM", duration: "2 hours" }] };
     const current = applyItineraryEdit(source, { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: {}, miniGolfQuantityOverrides: [{ index: 0, name: "Mini Golf", quantity: "35 itinerary guests" }], miniGolfSourceSignature: JSON.stringify([{ name: "Mini Golf", quantity: "20 contract guests" }]) });
-    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: current, online: true }));
+    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: current }));
     expect(html).toContain("Mini Golf");
     expect(html).toContain("35 itinerary guests");
     expect(html).not.toContain("20 contract guests");
     expect(html).not.toContain("4 PM");
     expect(html).not.toContain("2 hours");
     expect(source.entertainment[0].quantity).toBe("20 contract guests");
-    const reset = renderToStaticMarkup(createElement(ItineraryDashboard, { event: source, online: true }));
+    const reset = renderToStaticMarkup(createElement(ItineraryDashboard, { event: source }));
     expect(reset).toContain("20 contract guests");
     expect(reset).not.toContain("35 itinerary guests");
   });
 
   it("places saved Admin instructions in the printable card, retaining source-only notes separately", () => {
-    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, special_instructions: ["Source-only instruction"], itinerary_edit: { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: { special_instructions: ["Food ready at 5:45 PM", "Meet guests in VIP 1"] } } }, online: true }));
+    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, special_instructions: ["Source-only instruction"], itinerary_edit: { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: { special_instructions: ["Food ready at 5:45 PM", "Meet guests in VIP 1"] } } } }));
     expect(html).toContain("itinerary-admin-instructions");
     expect(html).toContain("Event Instructions");
     expect(html).toContain("Food ready at 5:45 PM");
@@ -122,17 +123,16 @@ describe("printable itinerary card", () => {
   });
 
   it("does not add an empty instructions section to existing itineraries", () => {
-    expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event, online: true }))).not.toContain("itinerary-admin-instructions");
+    expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event }))).not.toContain("itinerary-admin-instructions");
   });
 
-  it("retains the revision label and marks offline or unverified printouts for review", () => {
+  it("retains the revision label without staff review notices on the guest copy", () => {
     const revision: NonNullable<ItineraryAsset["revision"]> = { fingerprint: "training-fingerprint", label: "IT-TRAINING", generatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, lastSourceSyncAt: null, lastEntertainmentSyncAt: null, floorPlanVersion: 4, floorPlanStatus: "Draft", ready: false, reasons: ["Source needs review"], sections: { event: "event", food: "food", entertainment: "entertainment", seating: "seating", notes: "notes" }, savedPdfStatus: "none" };
-    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, revision }, online: true }));
+    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, revision } }));
     expect(html).toContain("IT-TRAINING");
-    expect(html).toContain("Review copy · Not for distribution");
+    expect(html).not.toMatch(/Review copy|Not for distribution|Manager review needed|Source needs review/);
     const approved = { ...event, revision: { ...revision, ready: true, reasons: [] } };
-    expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event: approved, online: true }))).not.toContain("Not for distribution");
-    expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event: approved, online: false }))).toContain("Not for distribution");
+    expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event: approved }))).not.toContain("Not for distribution");
     expect(revision.ready).toBe(false);
     expect(revision.reasons).toEqual(["Source needs review"]);
   });

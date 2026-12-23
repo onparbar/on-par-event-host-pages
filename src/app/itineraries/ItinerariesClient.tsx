@@ -125,19 +125,17 @@ function Lines({ lines }: { lines: string[] }) {
   return <ul>{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>;
 }
 
-export function ItineraryDashboard({ event, online, contactFirstName }: {
-  event: ItineraryAsset; online: boolean; contactFirstName?: string | null;
+export function ItineraryDashboard({ event, contactFirstName }: {
+  event: ItineraryAsset; contactFirstName?: string | null;
 }) {
   const { moments, untimed } = itinerarySchedule(event);
   const instructions = event.itinerary_edit?.fields.special_instructions;
   const drinks = itineraryDrinkLines(event);
-  const ready = online && event.revision?.ready === true;
   return <article className="trip-paper" aria-label="Guest print preview">
     <header>
       <Image unoptimized loading="eager" alt="On Par Entertainment" width={100} height={51} src="/brand/on-par-logo-white-transparent.png" />
       <strong>{greeting(contactFirstName)}</strong>
     </header>
-    {!ready && <div className="trip-proof">Review copy · Not for distribution</div>}
     <div className="trip-body">
       <time dateTime={event.date}>{formatEventDate(event.date)}</time>
       <h2>{event.name}</h2>
@@ -355,7 +353,7 @@ export default function ItinerariesClient({
         </>}
       </div>
       <div className="trip-copy" data-preview={preview}>
-        <ItineraryDashboard event={activeEvent} online={isOnline} contactFirstName={contactFirstName} />
+        <ItineraryDashboard event={activeEvent} contactFirstName={contactFirstName} />
       </div>
     </PortalShell>
   );

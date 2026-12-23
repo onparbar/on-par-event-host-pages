@@ -79,7 +79,6 @@
 .trip-paper header { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 17px 21px; background: var(--ope-forest); color: white; }
 .trip-paper header img { flex: none; width: 100px; height: auto; }
 .trip-paper header strong { font: bold 18pt/1.1 Georgia, serif; text-align: right; text-wrap: balance; }
-.trip-proof { font: bold 10pt/1.4 Arial, sans-serif; text-align: center; background: #fff4dd; color: #824804; padding: 8px; }
 .trip-body { padding: 20px 22px; }
 .trip-body h2 { font: bold 28pt/1.1 Georgia, serif; margin: 6px 0 12px; }
 .trip-facts { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; font-size: 10.5pt; background: #e9f3e7; padding: 10px; border-radius: 6px; }
@@ -104,5 +103,4 @@
   body:has(.trip-copy) > aside, .trip .trip-screen { display: none !important; }
   .portal-shell .portal-main.trip { display: block; margin: 0; padding: 0; }
   .trip-paper { box-shadow: none; color: black; min-height: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .trip-proof { border-bottom: 1px solid black; color: black; }
 }
