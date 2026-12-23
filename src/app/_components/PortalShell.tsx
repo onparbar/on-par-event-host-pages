@@ -34,6 +34,7 @@ const PORTAL_NAVIGATION = [
 
 type PortalHeaderProps = {
   actions?: ReactNode;
+  navigation?: ReactNode;
   allowFullscreen?: boolean;
   beforeNavigate?: () => boolean;
   blocked?: boolean;
@@ -95,6 +96,7 @@ function PortalNavigation({
 
 export function PortalHeader({
   actions,
+  navigation,
   allowFullscreen = false,
   beforeNavigate,
   blocked = false,
@@ -170,7 +172,7 @@ export function PortalHeader({
         </span>
       </Link>
 
-      <PortalNavigation beforeNavigate={beforeNavigate} />
+      {navigation ?? <PortalNavigation beforeNavigate={beforeNavigate} />}
       {staffHeader && <nav aria-label="Staff views" className="staff-views">
         <Link aria-current={pathname === "/" ? "page" : undefined}
           href={eventSelectionHref(selectedEvent?.date ?? "")}
@@ -375,6 +377,7 @@ export function PortalZoomControls({
 
 export function PortalShell({
   actions,
+  navigation,
   allowFullscreen,
   beforeNavigate,
   blocked,
@@ -393,6 +396,7 @@ export function PortalShell({
     <PortalFrame beforeNavigate={beforeNavigate} className={className}>
       <PortalHeader
         actions={actions}
+        navigation={navigation}
         allowFullscreen={allowFullscreen}
         beforeNavigate={beforeNavigate}
         blocked={blocked}

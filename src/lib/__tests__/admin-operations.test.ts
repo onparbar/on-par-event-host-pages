@@ -236,6 +236,20 @@ describe("admin operations review window", () => {
 });
 
 describe("event completeness", () => {
+  it.each([
+    { status: "assigned", names: ["Example Staff"], expected: "complete" },
+    { status: "unassigned", names: [], expected: "missing" },
+    { status: "review", names: ["Example Staff"], expected: "needs-review" },
+    { status: "unverified", names: [], expected: "needs-review" },
+  ] as const)("uses event staffing instead of manual kitchen overrides for $status", ({ status, names, expected }) => {
+    const event = evaluateEventCompleteness({
+      plan: plan(), source: source(), floorPlan: null, staffing: { status, names: [...names] },
+      kitchen: kitchen(plan(), { foodRunners: ["Runner"], pocs: ["Contact"] }),
+    });
+    expect(event.assignedStaff).toEqual(status === "unverified" ? null : names);
+    expect(event.checks.find((item) => item.key === "staff-assignments")?.status).toBe(expected);
+  });
+
   it("keeps derived service time and legacy staff fields reviewable", () => {
     const eventPlan = plan();
     const result = evaluateEventCompleteness({
@@ -250,12 +264,14 @@ describe("event completeness", () => {
     expect(result.checks.find((item) => item.key === "staff-assignments")?.status).toBe("needs-review");
     expect(result.checks.find((item) => item.key === "floor-plan")?.status).toBe("complete");
     expect(result.checks.find((item) => item.key === "contract")).toBeUndefined();
+    expect(result.contractVerified).toBe(true);
     expect(result.issueCount).toBe(2);
   });
 
   it.each([
     { needs_review: true },
     { verification_status: "Needs Review: unresolved contract item" },
+    { verification_status: "NEEDS_REVIEW" },
   ])("shows flagged contracts in Admin readiness without copying source reasons (%o)", (flags) => {
     const eventPlan = plan({ ...flags, review_reasons: ["Non-public source detail"] });
     const result = evaluateEventCompleteness({
@@ -270,6 +286,7 @@ describe("event completeness", () => {
       detail: expect.stringContaining("Contract needs review"),
     });
     expect(result.issueCount).toBe(3);
+    expect(result.contractVerified).toBe(false);
     expect(JSON.stringify(result)).not.toContain("Non-public source detail");
   });
 
@@ -342,6 +359,11 @@ describe("event completeness", () => {
     });
 
     expect(result.checks.find((item) => item.key === "entertainment-duration")?.status).toBe("needs-review");
+    expect(result.contractVerified).toBe(false);
+    expect(result.checks.find((item) => item.key === "contract")).toMatchObject({
+      status: "needs-review",
+      detail: expect.stringContaining("missing or incomplete"),
+    });
   });
 });
 

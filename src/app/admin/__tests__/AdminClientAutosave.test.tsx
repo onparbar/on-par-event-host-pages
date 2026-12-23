@@ -69,7 +69,8 @@ function defer() {
 function edit(name: string) {
   let nodes = render();
   if (!nodes.some((item) => item.type === "admin-floor-plan-assets")) {
-    nodes.find((item) => item.type === "button" && text(item.props.children) === "Asset Editor")!.props.onClick!();
+    const shell = navigation(nodes) as Props & { navigation: ReactElement<{ onSelect: (tab: string) => void }> };
+    shell.navigation.props.onSelect("assets");
     nodes = render();
   }
   const overlay: AdminAssetOverlay = { id: "note", kind: "highlight", x: 10, y: 10, width: 10, height: 10,

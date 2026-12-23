@@ -7,14 +7,17 @@ import {
   type AdminOperationsPayload,
 } from "@/lib/admin-operations";
 import { getEntertainmentStorage } from "@/lib/entertainment/storage";
-import { getEventPlanStorage, type StoredEventPlan } from "@/lib/event-plans/storage";
-import { loadEventPlanWindow } from "@/lib/event-plans/sync";
+import { getEventPlanStorage, type EventPlanWindow, type StoredEventPlan } from "@/lib/event-plans/storage";
+import { isOperationalEventStatus, loadEventPlanWindow } from "@/lib/event-plans/sync";
 import type { EventPlan, TripleseatEventPlanSource } from "@/lib/event-plans/types";
 import { getFloorPlanStorage } from "@/lib/floor-plans/storage";
 import type { FloorPlanDocument } from "@/lib/floor-plans/types";
 import { isEventOver } from "@/lib/event-lifecycle";
 import { getKitchenStorage } from "@/lib/kitchen/storage";
 import type { KitchenChecklist } from "@/lib/kitchen/types";
+import { operationalEventWindow } from "@/lib/operations/command-center";
+import { loadStaffingCards, type StaffingCard } from "@/lib/staffing/service";
+import { loadStaffingState } from "@/lib/staffing/storage";
 
 type PlanWithSource = {
   plan: EventPlan;
@@ -33,6 +36,7 @@ function isEventPlan(value: unknown): value is EventPlan {
   if (!isRecord(value)) return false;
   return (
     Number.isSafeInteger(value.id) &&
+    (value.source_event_id === undefined || typeof value.source_event_id === "string") &&
     typeof value.name === "string" &&
     typeof value.date === "string" &&
     typeof value.day === "string" &&
@@ -123,7 +127,8 @@ export function decodeStoredEventPlan(row: StoredEventPlan): PlanWithSource | nu
   if (!isEventPlan(row.plan)) return null;
   return {
     plan: structuredClone(row.plan),
-    source: isEventPlanSource(row.sourceSnapshot)
+    source: isEventPlanSource(row.sourceSnapshot) &&
+      row.sourceSnapshot.eventId === row.eventId && row.sourceSnapshot.localDate === row.plan.date
       ? structuredClone(row.sourceSnapshot)
       : null,
   };
@@ -140,8 +145,9 @@ function checklistForEvent(
 
 export async function loadAdminOperations(
   now = new Date(),
+  requestedWindow?: EventPlanWindow,
 ): Promise<AdminOperationsPayload> {
-  const window = adminOperationsWindow(now);
+  const window = requestedWindow ?? adminOperationsWindow(now);
   const eventPlanStorage = getEventPlanStorage();
   const warnings: string[] = [];
   let pairs: PlanWithSource[] = [];
@@ -154,8 +160,9 @@ export async function loadAdminOperations(
     let invalidPlanCount = 0;
     let invalidSourceCount = 0;
     for (const row of rows) {
+      if (!isOperationalEventStatus(row.sourceSnapshot?.status, row.sourceSnapshot?.fullBuyout === true)) continue;
       const pair = decodeStoredEventPlan(row);
-      if (!pair) {
+      if (!pair || pair.plan.date !== row.eventDate) {
         invalidPlanCount += 1;
         continue;
       }
@@ -175,28 +182,41 @@ export async function loadAdminOperations(
   }
 
   if (pairs.length === 0) {
-    const fallback = await loadEventPlanWindow({ now });
+    const fallback = await loadEventPlanWindow({ now, window });
     pairs = fallback.plans
       .filter(
         (plan) =>
-          plan.date >= window.startDate && plan.date <= window.endDate,
+          isEventPlan(plan) && plan.date >= window.startDate && plan.date <= window.endDate,
       )
       .map((plan) => ({ plan, source: null }));
   }
 
-  pairs = pairs
-    .filter(
-      ({ plan }) =>
-        plan.date > window.startDate || !isEventOver(plan, now),
-    )
-    .sort(
-      (left, right) =>
-        left.plan.date.localeCompare(right.plan.date) ||
-        left.plan.time.localeCompare(right.plan.time) ||
-        left.plan.name.localeCompare(right.plan.name),
-    );
+  // Explicit calendar ranges include earlier events; the rolling review is upcoming only.
+  const events = pairs
+    .filter(({ plan }) => !plan.source_event_id?.startsWith("vip-") &&
+      (requestedWindow || plan.date > window.startDate || !isEventOver(plan, now)))
+    .map(({ plan, source }) => {
+      const times = operationalEventWindow(plan);
+      return {
+        plan, source,
+        identity: { eventId: plan.source_event_id ?? String(plan.id), date: plan.date,
+          startAt: times?.startsAt ?? null, endAt: times?.endsAt ?? null },
+      };
+    })
+    .sort((a, b) => a.plan.date.localeCompare(b.plan.date) ||
+      (a.identity.startAt ?? "~").localeCompare(b.identity.startAt ?? "~") ||
+      a.plan.name.localeCompare(b.plan.name));
 
-  const dates = [...new Set(pairs.map(({ plan }) => plan.date))];
+  const staffingRequest = loadStaffingState().then(async (state) => {
+    const cards = await loadStaffingCards(events.map(({ identity }) => identity), {
+      now, allowAdminPreview: true, load: async () => state,
+    });
+    return { cards, staffingSyncedAt: state.reconciliation?.lastSuccessfulSyncAt ?? null };
+  }).catch(() => {
+    warnings.push("Event staff assignments are unavailable.");
+    return { cards: {} as Record<string, StaffingCard>, staffingSyncedAt: null };
+  });
+  const dates = [...new Set(events.map(({ plan }) => plan.date))];
   const kitchenStorage = getKitchenStorage();
   const floorPlanStorage = getFloorPlanStorage();
   const entertainmentStorage = getEntertainmentStorage();
@@ -209,8 +229,9 @@ export async function loadAdminOperations(
     }
   >();
 
-  await Promise.all(
-    dates.map(async (date) => {
+  // Each date reads three stores. Bound concurrent work for month views.
+  for (let offset = 0; offset < dates.length; offset += 4) {
+    await Promise.all(dates.slice(offset, offset + 4).map(async (date) => {
       const [kitchenResult, floorPlanResult, entertainmentResult] =
         await Promise.allSettled([
           kitchenStorage.getDay(date),
@@ -240,14 +261,16 @@ export async function loadAdminOperations(
             ? entertainmentResult.value.reservations
             : [],
       });
-    }),
-  );
+    }));
+  }
 
-  const completeness = pairs.map(({ plan, source }) => {
+  const { cards, staffingSyncedAt } = await staffingRequest;
+  const completeness = events.map(({ plan, source, identity }) => {
     const data = dateData.get(plan.date);
     return evaluateEventCompleteness({
       plan,
       source,
+      staffing: cards[`${plan.date}:${identity.eventId}`] ?? null,
       kitchen: checklistForEvent(data?.kitchen ?? [], plan.id),
       floorPlan: data?.floorPlan ?? null,
     });
@@ -256,7 +279,7 @@ export async function loadAdminOperations(
     const data = dateData.get(date);
     return buildAdminConflictCenter({
       date,
-      plans: pairs.filter(({ plan }) => plan.date === date),
+      plans: events.filter(({ plan }) => plan.date === date),
       floorPlan: data?.floorPlan ?? null,
       entertainmentReservations: data?.entertainment ?? [],
     });
@@ -264,6 +287,7 @@ export async function loadAdminOperations(
 
   return {
     generatedAt: now.toISOString(),
+    staffingSyncedAt,
     windowStart: window.startDate,
     windowEnd: window.endDate,
     completeness,

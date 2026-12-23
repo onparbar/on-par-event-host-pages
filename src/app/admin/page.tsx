@@ -13,6 +13,10 @@ import {
 } from "@/lib/events";
 import { loadAdminOperations } from "@/lib/admin-operations-loader";
 import { loadHistoricalEventPlans } from "@/lib/event-plans/sync";
+import { getEventPlanStorage } from "@/lib/event-plans/storage";
+import { addCalendarDays, startOfWeek } from "@/lib/entertainment/time";
+import { VipPrepClient } from "@/lib/vip-prep/client";
+import { releaseStatus } from "@/lib/operations/release-status";
 
 export const metadata = {
   title: "Admin | On Par Event Host",
@@ -54,11 +58,13 @@ export default async function AdminPage() {
   }
 
   const today = easternToday();
-  const [initialSnapshot, records, operations, historicalEventPlans] = await Promise.all([
+  const startDate = startOfWeek(today);
+  const [initialSnapshot, records, operations, historicalEventPlans, sync] = await Promise.all([
     loadLocalPreviewFallback(loadAdminStateSnapshot, { state: emptyAdminState(), updatedAt: null }),
     loadLocalPreviewFallback(loadChecklistRecords, []),
-    loadAdminOperations(),
+    loadAdminOperations(new Date(), { startDate, endDate: addCalendarDays(startDate, 6) }),
     loadHistoricalEventPlans(today),
+    getEventPlanStorage().getSyncState().catch(() => null),
   ]);
   const staticItinerariesById = new Map(
     itineraries.map((item) => [item.id, item]),
@@ -72,11 +78,24 @@ export default async function AdminPage() {
         : {}),
     }))
     .sort((left, right) => right.date.localeCompare(left.date));
-  const checklistEventSummaries = checklistEvents.map(
-    ({ id, name, date, time, poc }) => ({ id, name, date, time, poc }),
-  );
+  const checklistEventSummaries = checklistEvents.map(({ id, name, date, time, guest_count, rooms, poc }) =>
+    ({ id, name, date, time, guest_count, rooms, poc }));
+  const status = releaseStatus();
+  const lastSync = (value?: string | null) => value && Number.isFinite(Date.parse(value))
+    ? "Last sync " + new Date(value).toLocaleString("en-US", {
+        month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York",
+      }) + " ET"
+    : "No sync recorded";
+  const connections = [
+    { name: "Tripleseat", detail: "Events & contracts", status: sync?.status === "error" ? "Sync failed" : lastSync(sync?.lastSuccessfulSyncAt) },
+    { name: "7shifts", detail: "Published schedule", status: lastSync(operations.staffingSyncedAt) },
+    { name: "Google Sheets", detail: "Weekly assignments", status: "Sync status unavailable" },
+    { name: "On Par Bookings", detail: "VIP reservations", status: new VipPrepClient().configured ? "Configured" : "Not configured" },
+    { name: "GoTab KDS", detail: "Kitchen tickets", status: "Mode: " + status.gotab.mode },
+  ];
   return (
     <AdminClient
+      connections={connections}
       checklistEventSummaries={checklistEventSummaries}
       archivedItineraries={archivedItineraries}
       entertainmentSchedules={entertainmentSchedules}

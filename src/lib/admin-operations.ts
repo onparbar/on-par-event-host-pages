@@ -15,6 +15,7 @@ import {
 import { detectFloorPlanConflicts, floorPlanAreaTimeOverlap } from "@/lib/floor-plans/conflicts";
 import type { FloorPlanDocument } from "@/lib/floor-plans/types";
 import type { KitchenChecklist, KitchenWarningCode } from "@/lib/kitchen/types";
+import type { StaffingCard } from "@/lib/staffing/service";
 
 export const ADMIN_OPERATIONS_LOOKAHEAD_DAYS = 7;
 
@@ -60,7 +61,11 @@ export type AdminCompletenessCheck = {
 
 export type AdminEventCompleteness = {
   eventId: number;
+  sourceEventId?: string;
   eventName: string;
+  guestCount?: number;
+  assignedStaff?: string[] | null;
+  contractVerified?: boolean;
   date: string;
   time: string;
   color: string;
@@ -90,6 +95,7 @@ export type AdminOperationsConflict = {
 
 export type AdminOperationsPayload = {
   generatedAt: string;
+  staffingSyncedAt?: string | null;
   windowStart: string;
   windowEnd: string;
   completeness: AdminEventCompleteness[];
@@ -185,16 +191,30 @@ function entertainmentEvidenceSource(
       };
 }
 
+function checkEventStaff(staffing: StaffingCard | null) {
+  const names = staffing?.names.join(", ");
+  if (!names && staffing?.status === "unassigned") {
+    return check("staff-assignments", "Staff assignments", "missing", "No staff assigned.");
+  }
+  if (names && staffing?.status === "assigned") {
+    return check("staff-assignments", "Staff assignments", "complete", names);
+  }
+  return check("staff-assignments", "Staff assignments", "needs-review",
+    names ? `${names} · Confirm the staffing schedule.` : "Staff assignments could not be verified.");
+}
+
 export function evaluateEventCompleteness({
   plan,
   source,
   kitchen,
   floorPlan,
+  staffing,
 }: {
   plan: EventPlan;
   source: TripleseatEventPlanSource | null;
   kitchen: KitchenChecklist | null;
   floorPlan: FloorPlanDocument | null;
+  staffing?: StaffingCard | null;
 }): AdminEventCompleteness {
   const range = sourceRange(source);
   const normalizedRange = parseTimeRange(plan.time, plan.date);
@@ -292,14 +312,21 @@ export function evaluateEventCompleteness({
     guestCount,
     foodQuantities,
     floorPlanCheck,
-    staffAssignments,
+    staffing === undefined ? staffAssignments : checkEventStaff(staffing),
   ];
-  if (plan.needs_review || /needs\s+review/i.test(plan.verification_status)) {
-    checks.unshift(check("contract", "Contract", "needs-review", "Contract needs review. Use View Source to check the imported details."));
+  const contractVerified = Boolean(source) && !plan.needs_review && !/needs[\s_-]+review/i.test(plan.verification_status);
+  if (!contractVerified) {
+    checks.unshift(check("contract", "Contract", "needs-review", source
+      ? "Contract needs review. Use View Source to check the imported details."
+      : "Contract needs review. The saved Tripleseat source is missing or incomplete."));
   }
   return {
     eventId: plan.id,
+    sourceEventId: plan.source_event_id ?? String(plan.id),
     eventName: plan.name,
+    guestCount: plan.guest_count,
+    contractVerified,
+    assignedStaff: staffing?.names.length || staffing?.status === "unassigned" ? staffing.names : null,
     date: plan.date,
     time: plan.time,
     color: plan.color,

@@ -1,0 +1,109 @@
+.stack {
+  display: grid;
+  gap: 14px;
+  color: #18332f;
+  --divider: #d9e4de;
+}
+
+.panel {
+  min-width: 0;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 4px #18332f06;
+}
+
+.heading, .row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.heading h2 {
+  flex: 1 1 auto;
+  margin: 0;
+  font: inherit;
+  font-size: 1.2em;
+  font-weight: 700;
+  letter-spacing: -.025em;
+}
+
+.row, .panel .empty { border-top: 1px solid var(--divider); }
+.row > div { flex: 1 1 180px; overflow-wrap: anywhere; }
+.row > svg {
+  flex: none;
+  box-sizing: border-box;
+  color: #297025;
+  background: #eaf5e8;
+  padding: 8px;
+  border-radius: 10px;
+  width: 36px;
+  height: 36px;
+}
+
+.panel small, .panel time, .panel p {
+  display: block;
+  line-height: 1.5;
+  font-size: .91em;
+  color: #52695f;
+}
+
+.panel time { font-variant-numeric: tabular-nums; }
+.panel p { margin: 0; padding: 0 16px 12px; }
+.panel .empty { padding: 20px; text-align: center; }
+.panel p[role="status"] { color: #18332f; font-weight: 600; }
+.status {
+  border-radius: 6px;
+  padding: 5px 9px;
+  background: #f2f6f4;
+  font-weight: 650;
+  font-size: .9em;
+}
+
+.panel label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: .95em;
+  font-weight: 600;
+}
+
+form.row { justify-content: space-between; align-items: end; }
+form.row label { display: grid; }
+.panel :is(input, button, a) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  background: #fff;
+  border: 1px solid #cdd8d1;
+  color: inherit;
+  font: inherit;
+  min-height: 42px;
+  max-width: 100%;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.panel input { font-weight: 450; font-size: 16px; }
+.panel :is(button, a) {
+  font-size: .94em;
+  font-weight: 650;
+  text-decoration: none;
+  color: #297025;
+}
+
+.panel a:hover { background: #eaf5e8; }
+.panel button { background: #297025; color: #fff; border-color: #297025; }
+.panel button:enabled:hover { background: #215b1e; }
+.panel button:disabled { opacity: .55; cursor: default; }
+
+@media (max-width: 620px) {
+  .heading, .row { padding: 12px; }
+  .heading h2, .row > div { flex-basis: calc(100% - 46px); }
+  .row > :is(.status, a) { margin-left: auto; }
+  .panel :is(input, button, a) { min-height: 44px; }
+  form.row :is(label, button) { width: 100%; }
+}
