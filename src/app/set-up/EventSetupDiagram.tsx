@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import type { EventServingPlan, ServingObject } from "@/lib/operations/serving-plan";
-import { buildTableMockup, type Art } from "./table-mockup";
+import { setupStations, type SetupStation } from "@/lib/operations/setup-stations";
+import { buildTableMockup, type Art, type TableMockup, type Target } from "./table-mockup";
 import styles from "./EventSetupDiagram.module.css";
 
 function allObjects(objects: ServingObject[]): ServingObject[] {
@@ -13,8 +15,20 @@ function quantity(item: ServingObject) {
   return item.quantity === null ? "See item details" : `${item.quantity}${item.unit ? ` ${item.unit}` : ""}`;
 }
 
-export default function EventSetupDiagram({ plan }: { plan: EventServingPlan }) {
-  const mockup = buildTableMockup(plan);
+type DiagramProps = {
+  plan: EventServingPlan;
+  mockup?: TableMockup;
+  stations?: SetupStation[];
+  selectedId?: string;
+  onSelect?: (id: string) => void;
+  expanded?: boolean;
+  onExpand?: () => void;
+};
+
+export default function EventSetupDiagram({
+  plan, mockup = buildTableMockup(plan), stations = setupStations(plan, mockup),
+  selectedId, onSelect, expanded, onExpand,
+}: DiagramProps) {
   const supportTable: ServingObject | null = mockup.dessertSupport ? {
     id: "dessert-support-table", kind: "table", label: "Round black cocktail table",
     quantity: 1, unit: "cocktail table per serving line", contents: ["Dessert Platter"],
@@ -22,8 +36,13 @@ export default function EventSetupDiagram({ plan }: { plan: EventServingPlan }) 
   } : null;
   const displayObjects = supportTable ? [...plan.objects, supportTable] : plan.objects;
   const items = allObjects(displayObjects);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = items.find((item) => item.id === selectedId);
+  const [localId, setLocalId] = useState<string>();
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const isExpanded = expanded ?? localExpanded;
+  const active = stations.find((station) => station.id === (selectedId ?? localId)) ?? stations[0];
+  const select = onSelect ?? setLocalId;
+  const [objectId, setObjectId] = useState<string | null>(null);
+  const selected = items.find((item) => item.id === objectId);
   const dialog = useRef<HTMLDialogElement>(null);
   const dialogId = useId();
   useEffect(() => {
@@ -33,48 +52,110 @@ export default function EventSetupDiagram({ plan }: { plan: EventServingPlan }) 
 
   if (plan.status === "no-food") return null;
   const identify = (item: ServingObject) => {
+    const station = stations.find((entry) => entry.targetIds.includes(item.id));
+    if (station) select(station.id);
     if (item.id === selected?.id) dialog.current?.showModal();
-    else setSelectedId(item.id);
+    else setObjectId(item.id);
   };
   const equipment = (tableIndex: number, surface: "buffet" | "dessert-cocktail" = "buffet") => <>
     <div className={styles.artwork} aria-hidden="true">{mockup.art.filter((item) => item.tableIndex === tableIndex && (item.surface ?? "buffet") === surface).map((item) => <span key={item.key} data-equipment-sprite={item.sprite} className={styles.sprite} style={{ ...position(item), ...equipmentStyle(item), ...(item.rotate ? { transform: `rotate(${item.rotate}deg)` } : {}) }} />)}</div>
     {mockup.targets.filter((target) => target.tableIndex === tableIndex && (target.surface ?? "buffet") === surface).map((target) => {
       const item = target.item;
-      return <button key={target.id} className={styles.hotspot} data-serving-object={item.id} data-table-index={tableIndex} data-serving-surface={surface} type="button" style={position(target)} aria-label={`Identify: ${item.label}`} aria-haspopup="dialog" aria-controls={dialogId} title={item.label} onClick={() => identify(item)}><span className={styles.srOnly}>{item.label} · {quantity(item)}{item.contents.length ? ` · ${item.contents.join(" · ")}` : ""}</span></button>;
+      return <button key={target.id} className={styles.hotspot} data-serving-object={item.id} data-table-index={tableIndex} data-serving-surface={surface} data-active={active?.items.some((entry) => entry.id === item.id)} type="button" style={position(target)} aria-label={`Identify: ${item.label}`} aria-haspopup="dialog" aria-controls={dialogId} title={item.label} onClick={() => identify(item)}><span className={styles.srOnly}>{item.label} · {quantity(item)}{item.contents.length ? ` · ${item.contents.join(" · ")}` : ""}</span></button>;
     })}
   </>;
-  return <section className={styles.card} aria-label="Event serving layout">
-    <div className={styles.heading}><div><span className={styles.eyebrow}>Contract-driven setup</span><h2>What the setup should resemble</h2></div><span className={styles.status}>{plan.status === "needs-review" ? "Check flagged items" : "Serving plan ready"}</span></div>
-    <p className={styles.intro}>Tap any item on the table to see its name, this event’s food contents, quantities and serving tools.</p>
-    <p className={styles.totals}>{plan.plates === null ? "Plate total needs review" : `${plan.plates} plates · event total`}{plan.tacoStands === null ? " · Taco-stand total needs review" : plan.tacoStands > 0 ? ` · ${plan.tacoStands} taco stands · event total` : ""}</p>
+  return <section className={styles.card} data-setup-diagram="" data-expanded={isExpanded} aria-label="Event serving layout">
+    <div className={styles.heading}>
+      <div>
+        <h2>Buffet layout</h2>
+        <p className={styles.totals}>
+          {plan.servingLines === 1 ? "1 serving line · 2 marble carts · " : plan.servingLines === 2 ? "2 lines · 2 carts per line · " : "Serving lines need review · "}
+          {plan.plates === null ? "Plate total needs review" : `${plan.plates} plates · event total`}
+          {plan.tacoStands === null ? " · Taco-stand total needs review" : plan.tacoStands > 0 ? ` · ${plan.tacoStands} taco stands · event total` : ""}
+        </p>
+      </div>
+      <button type="button" className={styles.expand} data-setup-controls="" aria-label={isExpanded ? "Collapse table layout" : "Expand table layout"} aria-pressed={isExpanded} onClick={onExpand ?? (() => setLocalExpanded(!isExpanded))}>
+        {isExpanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}<span>{isExpanded ? "Collapse" : "Expand"}</span>
+      </button>
+    </div>
     {plan.servingLines === 2 ? <p className={styles.mirrored}>Two mirrored serving lines: repeat the equipment arrangement on each line. Food is shared between the lines, not doubled. Plate and taco-stand totals above are for the entire event.</p> : null}
-    <div className={styles.tables}>
+    <div className={styles.tables} role="group" aria-label="What the setup should resemble">
       {Array.from({ length: mockup.tableCount }, (_, tableIndex) => <figure key={tableIndex} className={styles.figure} aria-label={tableIndex ? `Whole table mockup ${tableIndex + 1}` : "Whole table mockup"}>
         {mockup.tableCount > 1 ? <figcaption className={styles.tableTitle}>{tableIndex ? `Layout continuation ${tableIndex + 1}` : "Start of the serving line"}</figcaption> : null}
-        <div className={styles.stage}><div className={`${styles.mockup} ${tableIndex ? styles.continuation : ""}`}>
-          <img className={styles.furniture} src={mockup.referenceImage ?? "/setup/empty-buffet-table-v1.png"} width="1024" height="1536" alt={mockup.referenceImage ? "One complete buffet table: two chafing dishes with side utensil plates, one long sauce plate with three spoons, a dessert riser with two tongs, and two marble serving carts." : tableIndex ? "Equipment layout continuation on a black table with an emerald-green runner." : "Whole black buffet table with an emerald-green runner and two marble serving carts."} />
-          {equipment(tableIndex)}
-        </div>
-        {supportTable && mockup.dessertSupport?.tableIndex === tableIndex ? <>
-          <div className={styles.cocktailStage} role="group" aria-label="Dessert cocktail table at the end of the buffet">
-            <button className={`${styles.hotspot} ${styles.cocktailFurniture}`} data-serving-object={supportTable.id} type="button" aria-label={`Identify: ${supportTable.label}`} aria-haspopup="dialog" aria-controls={dialogId} onClick={() => identify(supportTable)}><span className={styles.srOnly}>{supportTable.label}</span></button>
-            {equipment(tableIndex, "dessert-cocktail")}
+        <div className={styles.stage}>
+          <div className={styles.board}>
+            <div className={`${styles.mockup} ${tableIndex ? styles.continuation : ""}`}>
+              <img className={styles.furniture} src={mockup.referenceImage ?? "/setup/empty-buffet-table-v1.png"} width="1024" height="1536" alt={mockup.referenceImage ? "One complete buffet table: two chafing dishes with side utensil plates, one long sauce plate with three spoons, a dessert riser with two tongs, and two marble serving carts." : tableIndex ? "Equipment layout continuation on a black table with an emerald-green runner." : "Whole black buffet table with an emerald-green runner and two marble serving carts."} />
+              {!tableIndex && <button type="button" className={`${styles.hotspot} ${styles.tableSurface}`} aria-label="Show buffet table and linens" data-active={active?.id === "buffet-table"} onClick={() => select("buffet-table")} />}
+              {equipment(tableIndex)}
+            </div>
+            <StationMarkers stations={stations} targets={mockup.targets} tableIndex={tableIndex} active={active} select={select} />
           </div>
-          <p className={styles.cocktailCaption}>Dessert on a round black cocktail table at the end of the buffet.</p>
-        </> : null}</div>
+          {supportTable && mockup.dessertSupport?.tableIndex === tableIndex ? <>
+            <div className={styles.board}>
+              <div className={styles.cocktailStage} role="group" aria-label="Dessert cocktail table at the end of the buffet">
+                <button className={`${styles.hotspot} ${styles.cocktailFurniture}`} data-serving-object={supportTable.id} data-active={active?.id === supportTable.id} type="button" aria-label={`Identify: ${supportTable.label}`} aria-haspopup="dialog" aria-controls={dialogId} onClick={() => identify(supportTable)}><span className={styles.srOnly}>{supportTable.label}</span></button>
+                {equipment(tableIndex, "dessert-cocktail")}
+              </div>
+              <StationMarkers stations={stations} targets={mockup.targets} tableIndex={tableIndex} active={active} select={select} cocktail />
+            </div>
+            <p className={styles.cocktailCaption}>Dessert on a round black cocktail table at the end of the buffet.</p>
+          </> : null}
+        </div>
       </figure>)}
     </div>
-    <p className={styles.measurements}>Rearranged equipment mockup · Not a scale drawing or physical-fit approval. Follow the clicked descriptions for this event’s exact contents and quantities. Buffet table: 8 ft × 3 ft (96 × 36 in). Two marble carts per serving line, each 21.5 × 15.5 in; together 21.5 × 31 in.</p>
+    {active && <div className={styles.tip} data-setup-controls="" aria-live="polite">
+      <span className={styles.badge}>{stations.indexOf(active) + 1}</span>
+      <div><h3>{active.label}</h3><p>{active.detail}</p></div>
+    </div>}
     {mockup.crowded ? <p className={styles.mirrored}>The illustration continues to keep all equipment readable. Confirm equipment spacing before setup; these views do not change the event’s food-table reservation or purchased quantities.</p> : null}
-    <label className={styles.picker}><span>Find an item</span><select value="" onChange={(change) => { const item = items.find((entry) => entry.id === change.target.value); if (item) identify(item); }}><option value="">Choose an object…</option>{items.map((item) => <option key={item.id} value={item.id}>{item.label} · {quantity(item)}</option>)}</select></label>
+    <details className={styles.instructions} data-setup-controls="">
+      <summary>Build the serving line</summary>
+      <p className={styles.measurements}>Not a scale drawing or physical-fit approval. Buffet table: 8 ft × 3 ft (96 × 36 in). Two marble carts per serving line, each 21.5 × 15.5 in; together 21.5 × 31 in.</p>
+      <label className={styles.picker}><span>Find an item</span><select value="" onChange={(change) => { const item = items.find((entry) => entry.id === change.target.value); if (item) identify(item); }}><option value="">Choose an object…</option>{items.map((item) => <option key={item.id} value={item.id}>{item.label} · {quantity(item)}</option>)}</select></label>
+      <ObjectInstructions objects={displayObjects} />
+    </details>
     <dialog ref={dialog} id={dialogId} className={styles.dialog} aria-labelledby={`${dialogId}-title`} aria-describedby={`${dialogId}-description`}>
       <form method="dialog"><button type="submit" aria-label="Close setup item details">Close</button></form>
       <span className={styles.eyebrow}>Event setup item</span><h2 id={`${dialogId}-title`}>{selected?.label}</h2>
       {selected ? <><p className={styles.quantity}>{quantity(selected)}</p>{servingStationNote(selected) ? <p>{servingStationNote(selected)}</p> : null}<p id={`${dialogId}-description`}>{selected.description}</p>{selected.contents.length ? <ul>{selected.contents.map((content, index) => <li key={`${index}:${content}`}>{content}</li>)}</ul> : null}</> : <p id={`${dialogId}-description`} />}
     </dialog>
-    <details className={styles.instructions}><summary>Build the serving line</summary><ObjectInstructions objects={displayObjects} /></details>
-    <div className={styles.printGuide}><h3>Build the serving line</h3><ObjectInstructions objects={displayObjects} /></div>
+    <div data-setup-instructions=""><div className={styles.printGuide}><h3>Build the serving line</h3>{plan.status === "needs-review" && <p>Check flagged items before setup.</p>}<ObjectInstructions objects={displayObjects} /></div></div>
   </section>;
+}
+
+function StationMarkers({ stations, targets, tableIndex, active, select, cocktail = false }: {
+  stations: SetupStation[]; targets: Target[]; tableIndex: number;
+  active: SetupStation | undefined; select: (id: string) => void; cocktail?: boolean;
+}) {
+  const surface = targets.filter((target) => target.tableIndex === tableIndex && (target.surface === "dessert-cocktail") === cocktail);
+  const markers = stations.flatMap((station, index) => {
+    const target = surface.find(({ item }) => station.targetIds.includes(item.id));
+    if (station.id === "buffet-table" && !tableIndex && !cocktail) return [{ station, index, y: 31 }];
+    if (station.id === "dessert-support-table" && cocktail) return [{ station, index, y: 50 }];
+    if (!target) return [];
+    const center = target.top + target.height / 2;
+    // Continuation illustrations trim the top 26% (the carts only appear once).
+    return [{ station, index, y: tableIndex && !cocktail ? (center - 26) / .74 : center }];
+  });
+  // Alternate sides in checklist order, allowing a full 44px tap target per row
+  // even when several items share the same shelf or chafing dish.
+  const minHeight = Math.max(cocktail ? 44 : tableIndex ? 220 : 300, Math.ceil(markers.length / 2) * 44);
+  const step = 44 / minHeight * 100;
+  const previous = [-step / 2, -step / 2];
+  return <div className={styles.markers} style={{ minHeight }} role="group" aria-label="Serving stations">
+    {markers.map(({ station, index, y }, i) => {
+      const side = i % 2;
+      const remaining = Math.floor((markers.length - i - 1) / 2);
+      const top = Math.max(previous[side] + step, Math.min(y, 100 - (remaining + .5) * step));
+      previous[side] = top;
+      return <button key={station.id} type="button" className={styles.marker} data-station={station.id}
+        data-side={side ? "right" : "left"} style={{ top: `${top}%` }}
+        aria-label={`Show station ${index + 1}: ${station.label}`} aria-pressed={active === station} onClick={() => select(station.id)}>
+        <span className={styles.badge}>{index + 1}</span><span className={styles.short}>{station.short}</span>
+      </button>;
+    })}
+  </div>;
 }
 
 function position(item: { left: number; top: number; width: number; height: number }): CSSProperties {

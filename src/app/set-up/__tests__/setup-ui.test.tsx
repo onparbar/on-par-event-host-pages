@@ -33,7 +33,21 @@ const basicBarEvents: EventPlan[] = [
 function render(events = [event], sourceWarning = "", date = event.date) { return renderToStaticMarkup(createElement(SetupClient, { events, sourceWarning, date })); }
 beforeEach(() => { context.ready = true; context.requestedEventId = null; context.preferredEventId = null; vi.clearAllMocks(); });
 
-describe("read-only Set Up guide", () => {
+describe("event Set Up guide", () => {
+  it("pairs the appetizer setup with its food, exact event links and seven checks disabled until loaded", () => {
+    const html = render([{ ...event, guest_count: 40, food: ["40 × The Full Course + Appetizer Bar", "1 × Veggie Tray"],
+      special_instructions: ["Set up by the entrance.", "Deposit paid by card."] }]);
+    expect(html).toContain('href="/floor-plans?date=2026-11-03&amp;eventId=77"');
+    expect(html).toContain('href="/checklists?date=2026-11-03&amp;eventId=77"');
+    expect(html.match(/type="checkbox"[^>]*disabled/g)).toHaveLength(7);
+    expect(html).toContain("80 plates total");
+    expect(html).toContain("1 chafer · 3 × 1/3 pans");
+    expect(html).toContain(">Tater Kegs</span><span>Mozzarella Sticks</span><span>Chicken Tenders</span>");
+    expect(html).toContain("Special instructions");
+    expect(html).toContain("Set up by the entrance.");
+    expect(html).not.toContain("Deposit paid by card.");
+    expect(html).toContain("Ask a manager");
+  });
   it("offers a date-only GET navigation without carrying the old event identity", () => {
     const html = render();
     const form = html.match(/<form[^>]*aria-label="Browse setup by date"[\s\S]*?<\/form>/)?.[0] ?? "";
@@ -277,6 +291,7 @@ describe("read-only Set Up guide", () => {
   it("does not invent a buffet layout for events with no food", () => {
     const html = render([{ ...event, food: [] }]);
     expect(html).toContain("No buffet layout has been applied");
+    expect(html).not.toContain("Equipment checklist");
     expect(html).not.toContain('aria-label="Event serving layout"');
     expect(html).not.toContain("Food-service standard");
   });

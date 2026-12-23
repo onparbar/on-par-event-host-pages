@@ -51,6 +51,38 @@ const novemberFifthEvent: EventPlan = {
 };
 
 describe("event-specific whole-table equipment mockups", () => {
+  it("numbers the stations in checklist order and highlights only the selected equipment", () => {
+    const value = buildEventServingPlan({ ...twoChaferEvent, guest_count: 40, food: ["40 × The Full Course + Appetizer Bar", "1 × Veggie Tray"] });
+    const html = renderToStaticMarkup(createElement(EventSetupDiagram, { plan: value, selectedId: "appetizer-chafer", expanded: true }));
+    expect([...html.matchAll(/data-station="([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "service-cart", "plates", "buffet-table", "appetizer-chafer", "appetizer-chafer-utensils", "sauce-station", "cold-platter-veggie",
+    ]);
+    expect(html).toContain('aria-label="Show station 4: Chafing dish &amp; pans" aria-pressed="true"');
+    expect(html).toContain('aria-label="Collapse table layout"');
+    expect(objectButton(html, "appetizer-chafer")).toContain('data-active="true"');
+    expect(objectButton(html, "appetizer-chafer-utensils-left")).toContain('data-active="false"');
+    expect(html).not.toContain("<dialog open");
+  });
+
+  it("keeps tap targets apart on crowded layouts and places dessert markers on the support table", () => {
+    const html = render(buildEventServingPlan(novemberFifthEvent));
+    const groups = [...html.matchAll(/<div[^>]*style="min-height:(\d+)px"[^>]*aria-label="Serving stations">([\s\S]*?)<\/div>/g)];
+    expect(groups).toHaveLength(2);
+    expect(groups[0][2]).not.toContain("dessert");
+    expect(groups[1][2]).toContain('data-station="dessert-support-table"');
+    expect(groups[1][2]).toContain('data-station="cold-platter-dessert"');
+    for (const [, height, markers] of groups) {
+      const previous = new Map<string, number>();
+      for (const [, side, percent] of markers.matchAll(/data-side="(left|right)" style="top:([\d.]+)%"/g)) {
+        const center = Number(percent) * Number(height) / 100;
+        expect(center - (previous.get(side) ?? -22)).toBeGreaterThanOrEqual(43.99);
+        expect(Number(height) - center).toBeGreaterThanOrEqual(21.99);
+        previous.set(side, center);
+      }
+      expect(previous.size).toBe(2);
+    }
+  });
+
   it("shows each complete table using the existing equipment artwork", () => {
     const html = render();
     const figures = photoFigures(html);
@@ -306,6 +338,8 @@ describe("event-specific whole-table equipment mockups", () => {
     expect(mockup.tableCount).toBeGreaterThan(1);
     expect(figures.match(/<figure\b/g)).toHaveLength(mockup.tableCount);
     expect(html).toContain("Layout continuation 2");
+    expect(figures.match(/data-station="buffet-table"/g)).toHaveLength(1);
+    expect(figures).toContain('aria-label="Show station 8: Chafing dish 7"');
     expect(html).toContain("these views do not change the event’s food-table reservation or purchased quantities");
     for (const item of objects) {
       expect(figures).toContain(`data-serving-object="${item.id}"`);

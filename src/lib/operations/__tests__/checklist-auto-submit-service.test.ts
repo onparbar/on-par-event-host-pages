@@ -40,6 +40,18 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe("automatic checklist Admin closeout", () => {
+  it("never submits Set Up equipment or treats its checks as official completions", async () => {
+    const deps = await setup();
+    const equipment = await saveChecklist({ action: "save", eventId: -77, eventName: "__setup_equipment__:77",
+      eventDate: DATE, expectedUpdatedAt: null, checklist: { tasks: { fingerprint: "setup", checked: ["plates"] } } });
+    expect((await autoSubmitChecklists(deps)).submitted).toBe(1);
+    expect(await getChecklistRecord(-77)).toEqual(equipment);
+    const official = await getChecklistRecord(77);
+    expect(official?.status).toBe("submitted");
+    expect(official?.tasks).not.toHaveProperty("checked");
+    expect(official?.tasks).not.toHaveProperty("fingerprint");
+  });
+
   it("does not report optional unchecked tasks as missing in automatic closeout", async () => {
     const deps = await setup();
     const row = (await deps.plans.findById("77"))!;

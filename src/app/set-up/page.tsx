@@ -2,6 +2,7 @@ import { loadAdminState } from "@/lib/admin-state";
 import { easternDateValue } from "@/lib/event-lifecycle";
 import { isValidEntertainmentDate } from "@/lib/entertainment/time";
 import { loadStaffEventPlans } from "@/lib/operations/staff-events";
+import { isPreviewReviewOnly } from "@/lib/operations/preview-review";
 import SetupClient from "./SetupClient";
 
 export const metadata = {
@@ -19,5 +20,5 @@ export default async function SetupPage({ searchParams }: { searchParams: Promis
     loadStaffEventPlans(date, { exactDate: true }),
   ]);
   const archived = new Set(admin.archivedEventIds);
-  return <SetupClient date={date} events={window.plans.filter((event) => event.date === date && !archived.has(event.id))} sourceWarning={window.sourceWarning} />;
+  return <SetupClient date={date} events={window.plans.filter((event) => event.date === date && !archived.has(event.id))} sourceWarning={window.sourceWarning} reviewOnly={isPreviewReviewOnly()} />;
 }

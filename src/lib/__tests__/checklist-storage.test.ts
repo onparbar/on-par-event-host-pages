@@ -114,9 +114,9 @@ describe("legacy Event Host checklist database authentication", () => {
       }),
     ]);
 
-    const selectedColumns = new URL(
-      String(fetchMock.mock.calls[0]?.[0]),
-    ).searchParams.get("select")?.split(",");
+    const params = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams;
+    expect(params.get("event_id")).toBe("gt.0");
+    const selectedColumns = params.get("select")?.split(",");
     expect(selectedColumns).toEqual(
       expect.arrayContaining(["event_name", "event_date", "poc"]),
     );

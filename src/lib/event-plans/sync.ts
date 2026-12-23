@@ -69,7 +69,7 @@ function serializeDocument(value: EventPlan | TripleseatEventPlanSource) {
   return structuredClone(value) as unknown as EventPlanDocument;
 }
 
-function storedPlan(row: StoredEventPlan): EventPlan {
+export function storedPlan(row: StoredEventPlan): EventPlan {
   const plan = structuredClone(row.plan) as unknown as EventPlan;
   const taterKegs = legacyTaterKegSelection(row.sourceSnapshot as unknown as TripleseatEventPlanSource);
   if (!taterKegs || plan.food.some((line) => /^(?:\d+\s*[×x]\s*)?tater kegs?(?: platter)?$/i.test(line.trim()))) return plan;

@@ -95,6 +95,7 @@ Deno.serve(async (request) => {
         .select(
           "event_id, bwa, extras_added, remaining_drink_card_balance, tasks, entertainment, food, status, updated_at, submitted_at",
         )
+        .gt("event_id", 0)
         .order("event_date", { ascending: true });
 
       if (error) {
@@ -114,6 +115,7 @@ Deno.serve(async (request) => {
     if (
       (body.action !== "save" && body.action !== "submit") ||
       typeof body.eventId !== "number" ||
+      !Number.isSafeInteger(body.eventId) || body.eventId <= 0 ||
       !body.eventName ||
       !body.eventDate ||
       !body.checklist

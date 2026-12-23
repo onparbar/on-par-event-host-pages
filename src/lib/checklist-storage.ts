@@ -147,15 +147,17 @@ function toChecklistRecord(record: DatabaseRecord): ChecklistRecord {
 }
 
 export async function listChecklistRecords() {
+  // Negative IDs are reserved for Set Up equipment, never official event drafts.
   if (useLocalMemoryStorage()) {
     return [...memoryRecords.values()]
+      .filter((record) => Number(record.event_id) > 0)
       .sort((left, right) =>
         (left.event_date ?? "").localeCompare(right.event_date ?? ""),
       )
       .map((record) => toChecklistRecord(cloneRecord(record)));
   }
   const records = await databaseRequest<DatabaseRecord[]>(
-    getDatabaseUrl(`?select=${CHECKLIST_COLUMNS}&order=event_date.asc`),
+    getDatabaseUrl(`?event_id=gt.0&select=${CHECKLIST_COLUMNS}&order=event_date.asc`),
   );
   return records.map(toChecklistRecord);
 }
