@@ -55,17 +55,25 @@ function PortalLinkPending() {
   return pending ? <span className="portal-link-pending" role="status">Opening…</span> : null;
 }
 
-function PortalNavigation({
+export function PortalNavigation({
   beforeNavigate,
   mobile = false,
   onCurrentTab,
+  eventScope,
 }: {
   beforeNavigate?: () => boolean;
   mobile?: boolean;
   onCurrentTab?: () => void;
+  eventScope?: { eventId: string; date: string };
 }) {
   const pathname = usePathname();
   const { eventHref, requestedDate, selectedEvent } = useEventContext();
+
+  function destination(path: string) {
+    if (path === "/set-up") return path;
+    if (path === "/floor-plans") return operationalEventRequestHref(path, null, eventScope?.date ?? requestedDate ?? selectedEvent?.date ?? null);
+    return eventScope ? operationalEventRequestHref(path, eventScope.eventId, eventScope.date) : eventHref(path);
+  }
 
   return (
     <nav
@@ -78,7 +86,7 @@ function PortalNavigation({
           <Link
             aria-current={active ? "page" : undefined}
             className={active ? "is-active" : undefined}
-            href={item.href === "/set-up" ? item.href : item.href === "/floor-plans" ? operationalEventRequestHref(item.href, null, requestedDate ?? selectedEvent?.date ?? null) : eventHref(item.href)}
+            href={destination(item.href)}
             key={item.href}
             onNavigate={(event) => {
               if (beforeNavigate?.() === false) event.preventDefault();

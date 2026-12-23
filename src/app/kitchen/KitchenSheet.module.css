@@ -74,6 +74,17 @@
   }
   .workspace :global(.kitchen-checklist-toolbar-actions) button:hover, .cooks button:hover { filter: brightness(.94); }
   .workspace :global(.kitchen-sheet-canvas) { padding: 0 18px 14px; }
+  .menu { position: relative; margin-left: auto; }
+  .workspace .menu > button { height: 100%; min-height: 44px; }
+  .workspace .menu > button[aria-expanded=true] { color: white; background: #18332f; }
+  .menuPanel {
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
+    width: min(416px, 100vw - 36px); max-height: min(60dvh, 340px);
+    overflow: auto; overscroll-behavior: contain; padding: 10px;
+    background: #18332f; border-radius: 12px; box-shadow: 0 8px 20px #18332f33;
+  }
+  .menuPanel nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .menuPanel nav a { min-height: 44px; font-size: .9rem; }
   .workspace .paper { display: none; }
   .workspace[data-preview=true] .paper { display: block; max-width: 990px; margin-inline: auto; }
   .workspace[data-preview=true] .screen { display: none; }
@@ -169,7 +180,7 @@
 @media screen and (max-width: 980px) {
   .workspace :global(.kitchen-checklist-toolbar) { flex-wrap: wrap; gap: 6px; }
   .workspace :global(.kitchen-checklist-toolbar) h2 { flex-basis: 100%; }
-  .workspace :global(.kitchen-checklist-toolbar-actions) { flex-shrink: 1; }
+  .workspace :global(.kitchen-checklist-toolbar-actions) { width: 100%; flex-shrink: 1; }
   .workspace .facts { font-size: .875rem; }
   .workspace :global(.kitchen-sheet-canvas) { padding-inline: 10px; }
   .table th, .table td { padding-inline: 9px; }

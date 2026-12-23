@@ -13,6 +13,20 @@
     letter-spacing: -0.025em;
   }
 
+  .kitchen-dashboard-shell > .portal-header .portal-header-actions {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+  }
+
+  .kitchen-dashboard-shell > .portal-header .portal-menu-button {
+    display: inline-flex;
+  }
+
+  .kitchen-dashboard-shell > .portal-header .portal-mobile-panel {
+    max-height: 60dvh;
+    overflow: auto;
+  }
+
   .kitchen-dashboard-shell .kitchen-dashboard-intro {
     gap: 16px;
     margin-bottom: 12px;

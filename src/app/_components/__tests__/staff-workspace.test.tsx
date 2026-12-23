@@ -20,7 +20,7 @@ vi.mock("../EventContext", () => ({
 }));
 vi.mock("../EventWorkspace", () => ({ useEventWorkspace: () => null, EventWorkspaceReminders: () => createElement("section", { "aria-label": "Event reminders" }, "Reminders") }));
 
-import { PortalHeader, PortalShell } from "../PortalShell";
+import { PortalHeader, PortalNavigation, PortalShell } from "../PortalShell";
 import { EventCommandCenter } from "../EventCommandCenter";
 import Loading from "../../loading";
 
@@ -154,6 +154,17 @@ describe("staff event workspace shell", () => {
     expect(html).toContain('aria-label="Event reminders"');
     expect(html).toContain("Switch Event");
     expect(html).not.toContain('type="password"');
+  });
+  it("navigates from the open kitchen sheet even after choosing a different party in the sidebar", () => {
+    mocks.pathname = "/kitchen";
+    const html = renderToStaticMarkup(createElement(PortalNavigation, {
+      mobile: true, eventScope: { eventId: "vip-second", date: "2027-01-09" },
+    }));
+    expect(html).toContain('href="/checklists?date=2027-01-09&amp;eventId=vip-second"');
+    expect(html).toContain('href="/floor-plans?date=2027-01-09"');
+    expect(html).toContain('href="/set-up"');
+    expect(html).toContain('href="/admin"');
+    expect(html).not.toContain("eventId=123");
   });
   it("leaves management and the kitchen outside the focused staff sidebar", () => {
     mocks.pathname = "/kitchen";

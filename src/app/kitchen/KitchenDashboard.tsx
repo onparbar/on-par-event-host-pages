@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { CalendarDays, ChevronDown, ChevronRight, Clock3, CookingPot, History, ListChecks, Maximize2, Minimize2, Monitor, PanelLeftClose, PanelLeftOpen, Printer, TriangleAlert, Users } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight, Clock3, CookingPot, History, ListChecks, Maximize2, Menu, Minimize2, Monitor, PanelLeftClose, PanelLeftOpen, Printer, TriangleAlert, Users } from "lucide-react";
 import { kitchenReadyByLabel, KitchenTimeline } from "./KitchenTimeline";
 import { KitchenTickets } from "./KitchenTickets";
 import { KitchenPrepTable } from "./KitchenPrepTable";
@@ -27,6 +27,7 @@ import {
 import {
   PortalFrame,
   PortalHeader,
+  PortalNavigation,
 } from "@/app/_components/PortalShell";
 import {
   AUDIO_ALERT_ERROR,
@@ -1368,6 +1369,14 @@ export default function KitchenDashboard() {
     persistKitchenZoom(100);
   }
 
+  function beforeNavigate() {
+    if (savingStaffRef.current.size || readinessPending.size || completionPending.size || preppedPending.size) {
+      window.alert("Kitchen changes are still saving. Please wait before leaving.");
+      return false;
+    }
+    return !dirtyStaffRef.current.size || window.confirm("Leave the kitchen without saving your staff changes?");
+  }
+
   const hasBlockingOverlay =
     selectedChecklist !== null ||
     descriptionItem !== null ||
@@ -1431,6 +1440,8 @@ export default function KitchenDashboard() {
           </>
         }
         allowFullscreen
+        navigation={false}
+        beforeNavigate={beforeNavigate}
         blocked={hasBlockingOverlay}
         sectionSubtitle="Prep dashboard"
         sectionTitle="Event Kitchen"
@@ -1714,6 +1725,7 @@ export default function KitchenDashboard() {
 
       {selectedChecklist && !activeAlert ? (
         <ChecklistPanel
+          beforeNavigate={beforeNavigate}
           eventList={{ events: sortedEvents, select: setSelectedEventId }}
           staffDraft={
             staffDrafts[String(selectedChecklist.event.eventId)] ?? {
@@ -1806,7 +1818,47 @@ function StateCard({
   );
 }
 
+function KitchenMenu({ event, beforeNavigate }: {
+  event: KitchenChecklist["event"];
+  beforeNavigate?: () => boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: Event) {
+      if (!container.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+    };
+  }, [open]);
+
+  return <div className={sheet.menu} ref={container} onKeyDown={(key) => {
+    if (open && key.key === "Escape") {
+      key.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    }
+  }}>
+    <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? "kitchen-menu" : undefined}
+      onClick={() => setOpen(!open)}>
+      <Menu size={17} aria-hidden />Menu
+    </button>
+    {open && <div id="kitchen-menu" className={sheet.menuPanel}>
+      <PortalNavigation mobile beforeNavigate={beforeNavigate} onCurrentTab={() => setOpen(false)}
+        eventScope={{ eventId: String(event.eventId), date: event.localDate }} />
+    </div>}
+  </div>;
+}
+
 export function ChecklistPanel({
+  beforeNavigate,
   day,
   eventList,
   error,
@@ -1829,6 +1881,7 @@ export function ChecklistPanel({
   preppedPending,
 }: {
   day?: Pick<KitchenDayResponse, "lastSyncedAt" | "syncError" | "foodDelivery" | "foodDeliveryError" | "vipBookingSync"> | null;
+  beforeNavigate?: () => boolean;
   eventList?: { events: readonly KitchenSheetChecklist[]; select: (id: string | number) => void };
   error?: string;
   refreshHealthy?: boolean;
@@ -1948,6 +2001,7 @@ export function ChecklistPanel({
             {focus ? <><Minimize2 size={16} />Exit kitchen mode</> : <><Maximize2 size={16} />Kitchen mode</>}
           </button>
           </>}
+          <KitchenMenu event={event} beforeNavigate={beforeNavigate} />
         </div>
       </div>
       {error && <p className={sheet.issue} role="alert">{error}</p>}

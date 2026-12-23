@@ -40,6 +40,8 @@ describe("Kitchen workspace", () => {
     expect(nav).toContain("VIP 2");
     expect(nav).toContain("By 5:45 PM");
     expect(nav).toContain(`✓ ${rows.length}/${rows.length} ready`);
+    expect(screen).toContain("Menu</button>");
+    expect(print).not.toContain("Menu</button>");
     expect(print).not.toContain("Choose a kitchen event");
     expect(print).not.toContain(first.event.name);
     rows[0].quantity = (rows[0].quantity ?? 0) + 1;
