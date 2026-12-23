@@ -5,3 +5,9 @@ const PRIVATE_TEXT = /[\p{Sc}\p{Cf}<>@%\u0000-\u001f\u007f]|(?:[a-z][a-z0-9+.-]*
 export function isPrivateContractText(normalized: string) {
   return PRIVATE_TEXT.test(normalized);
 }
+
+// Screen the entire title except the word "Credit" in an organization suffix.
+// Tripleseat titles sometimes end with the event date. Never change the displayed name.
+export function contractEventNameForScreening(normalized: string) {
+  return normalized.replace(/\bcredit +(?=union(?: +\d{1,2}\/\d{1,2}\/\d{4})?$)/iu, "");
+}

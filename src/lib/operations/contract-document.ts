@@ -1,5 +1,6 @@
 import { parse } from "parse5";
 import { drinkCard, type DrinkCard } from "./drink-cards";
+import { contractEventNameForScreening, isPrivateContractText } from "./staff-contract-text";
 
 export const CONTRACT_DOCUMENT_VERSION = "tripleseat-staff-contract-v1" as const;
 export type ContractDocumentIdentity = { eventId: string; date: string; eventName: string };
@@ -61,6 +62,11 @@ function validPhone(value: string) {
 function plain(value: unknown, limit = 1000): value is string {
   return typeof value === "string" && value.length <= limit && Boolean(value.trim()) && !/[\p{Cf}\u0000-\u001f\u007f<>]|(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:|tel:|javascript:|data:|vbscript:)/iu.test(value.normalize("NFKC"));
 }
+function safeEventName(value: unknown) {
+  if (!plain(value, 250)) return false;
+  const name = compact(value), screened = contractEventNameForScreening(name);
+  return !PRIVATE_LINE.test(screened) && (screened === name || !isPrivateContractText(screened));
+}
 function validIdentity(value: { eventId: string; date: string }) {
   if (!/^[1-9]\d{0,15}$/.test(value.eventId) || !Number.isSafeInteger(Number(value.eventId)) || !/^\d{4}-\d{2}-\d{2}$/.test(value.date)) return false;
   const stamp = new Date(`${value.date}T00:00:00Z`);
@@ -90,7 +96,7 @@ function field(row: Node, key: string) { return all(row, (node) => attr(node, "d
 
 /** Read verified provider markup as data. No source HTML, attributes, links or pricing are returned. */
 export function parseContractDocument(html: string, expected: ContractDocumentIdentity): StaffContractDocument | null {
-  if (typeof html !== "string" || new TextEncoder().encode(html).length > MAX_HTML_BYTES || !validIdentity(expected) || !plain(expected.eventName, 250) || PRIVATE_LINE.test(compact(expected.eventName))) return null;
+  if (typeof html !== "string" || new TextEncoder().encode(html).length > MAX_HTML_BYTES || !validIdentity(expected) || !safeEventName(expected.eventName)) return null;
   const tree = parse(html) as unknown as Node;
   const pending = [{ node: tree, depth: 0 }]; let nodeCount = 0;
   while (pending.length) {
@@ -244,7 +250,7 @@ export function validateStoredContractDocument(value: unknown, expected?: { even
   try {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const dto = value as StaffContractDocument, event = dto.event;
-    if (dto.version !== CONTRACT_DOCUMENT_VERSION || !event || !validIdentity(event) || !plain(event.name, 250) || PRIVATE_LINE.test(compact(event.name)) ||
+    if (dto.version !== CONTRACT_DOCUMENT_VERSION || !event || !validIdentity(event) || !safeEventName(event.name) ||
       expected && (event.eventId !== expected.eventId || event.date !== expected.date) || typeof dto.detailsOmitted !== "boolean" || typeof dto.needsReview !== "boolean") return null;
     const text = (value: unknown, limit = 1000) => plain(value, limit) && value === compact(value) && !PRIVATE_LINE.test(value);
     if (event.time !== null && !text(event.time, 100) || event.guestCount !== null && (typeof event.guestCount !== "string" || !QUANTITY.test(event.guestCount)) ||

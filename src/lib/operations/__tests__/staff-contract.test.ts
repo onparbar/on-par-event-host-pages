@@ -24,6 +24,18 @@ function dependencies(row: StoredEventPlan | null = stored()) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("read-only staff-safe contract projection", () => {
+  it("keeps a Credit Union name in the event heading only and still rejects payment details", async () => {
+    const row = stored();
+    const name = "Example Credit Union 01/16/2027";
+    row.plan.name = name;
+    row.plan.food = [name, "Taco Bar"];
+    const contract = await loadStaffContract("77", row.eventDate, dependencies(row));
+    expect(contract?.event.name).toBe(name);
+    expect(contract?.foodPackages).toEqual(["Taco Bar"]);
+    row.plan.name = "Invoice 50 Example Credit Union";
+    expect((await loadStaffContract("77", row.eventDate, dependencies(row)))?.event.name).toBe("Event 77");
+  });
+
   it.each([
     "The Full Course - Food + $20 Drink Cards",
     "The Full Course | TACO BAR - Food + BeverageGuaranteed seating accommodations for 2 hours. Includes a $20 preloaded drink card for alcoholic beverages for each guest. Soft drinks included",

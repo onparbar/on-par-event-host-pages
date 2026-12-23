@@ -18,7 +18,25 @@ const orderHtml = (date = "Thursday, December 10, 2026") => owner + wrap(
   component("line_items", `<table><tbody>${line()}</tbody></table>`, "FOOD"));
 
 describe("staff-safe original contract document", () => {
-  it.each(["Example Party - deposit $500", "Example Party - payment due 500", "Example Party - ｄｅｐｏｓｉｔ ＄500"])("does not publish financial details in the event name: %s", (eventName) => {
+  it.each(["Example Credit Union 01/16/2027", "Example CREDIT UNION"])("keeps the verified organization name on import and reopen: %s", (eventName) => {
+    const source = html().replaceAll("Example Party", eventName).replace("12/10/2026", "01/16/2027")
+      .replace(line(), line("<p>The Full Course | TACO BAR</p><p>Includes a $15 preloaded drink card for alcoholic beverages for each guest.</p>", "65"));
+    const identity = { ...expected, eventName, date: "2027-01-16" };
+    const result = parseContractDocument(source, identity)!;
+    expect(result?.event.name).toBe(eventName);
+    expect(result.poc?.name).toBe("Pat Example");
+    expect(result.drinkCards).toEqual([{ quantity: 65, valueCents: 1500 }]);
+    expect(JSON.stringify(result)).not.toMatch(/CANARY|\$|portal\.tripleseat/);
+    expect(validateStoredContractDocument(result, identity)).toEqual(result);
+    expect(validateStoredContractDocument({ ...result, notes: ["Example Credit Union"] }, identity)).toBeNull();
+    expect(parseContractDocument(source, { ...identity, eventName: "Other Credit Union" })).toBeNull();
+  });
+
+  it.each(["Example Party - deposit $500", "Example Party - payment due 500", "Example Party - ｄｅｐｏｓｉｔ ＄500",
+    "Example Credit Union - credit card ending 1234", "Example Credit Union invoice $500", "Credit 25",
+    "Payment due Example Credit Union", "Credit card ending 1234 Credit Union 01/16/2027",
+    "Bill 500 Example Credit Union", "Amount 100 Example Credit Union", "Example Credit Union 100",
+  ])("does not publish financial details in the event name: %s", (eventName) => {
     const source = html().replaceAll("Example Party", eventName);
     expect(parseContractDocument(source, { ...expected, eventName })).toBeNull();
     const result = parseContractDocument(html(), expected)!;

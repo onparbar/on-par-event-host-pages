@@ -5,7 +5,7 @@ import { getKitchenStorage, type KitchenStorage } from "@/lib/kitchen/storage";
 import { validateOriginalContractSnapshot } from "./contract-source";
 import type { StaffContractDocument } from "./contract-document";
 import { drinkCard, type DrinkCard } from "./drink-cards";
-import { isPrivateContractText } from "./staff-contract-text";
+import { contractEventNameForScreening, isPrivateContractText } from "./staff-contract-text";
 
 export type StaffContract = {
   event: { eventId: string; name: string; date: string; time: string; guestCount: number | null; rooms: string[] };
@@ -50,10 +50,10 @@ export async function loadStaffContract(eventId: string, date: string, options: 
       (source.sourceSystem !== undefined && source.sourceSystem !== "tripleseat" && source.sourceSystem !== "contract-evidence")) return null;
 
   let detailsOmitted = false;
-  const text = (value: unknown, limit = 200) => {
+  const text = (value: unknown, limit = 200, field?: "eventName") => {
     if (typeof value !== "string" || !value.trim()) return null;
     const normalized = value.normalize("NFKC").trim();
-    if (normalized.length > limit || isPrivateContractText(normalized)) { detailsOmitted = true; return null; }
+    if (normalized.length > limit || isPrivateContractText(field === "eventName" ? contractEventNameForScreening(normalized) : normalized)) { detailsOmitted = true; return null; }
     return normalized.replace(/\s+/g, " ");
   };
   const list = (value: unknown) => Array.isArray(value) ? [...new Set(value.flatMap((item) => { const safe = text(item); return safe ? [safe] : []; }))] : [];
@@ -63,7 +63,7 @@ export async function loadStaffContract(eventId: string, date: string, options: 
     if (!pattern.test(safe)) { detailsOmitted = true; return null; }
     return safe;
   };
-  const eventName = text(plan.name) ?? `Event ${eventId}`;
+  const eventName = text(plan.name, 200, "eventName") ?? `Event ${eventId}`;
   const rooms = list(plan.rooms);
   const time = patterned(plan.time, SAFE_TIME) ?? "Time not confirmed";
   const guestCount = typeof plan.guest_count === "number" && Number.isSafeInteger(plan.guest_count) && plan.guest_count >= 0 ? plan.guest_count : null;
