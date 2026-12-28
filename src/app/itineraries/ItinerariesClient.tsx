@@ -124,7 +124,11 @@ function greeting(firstName?: string | null) {
 
 function printedActivityDetail(label: string, detail: string) {
   if (label === "Event begins") return "";
-  return /\bbowling$/i.test(label) ? detail.replace(/^Bowling (?=Lanes?\b)/i, "") : detail;
+  if (!/\bbowling$/i.test(label)) return detail;
+  // Saved lane assignments can restate the count. Keep it if the range disagrees.
+  const range = /^(\d+) lanes · Bowling (Lanes (\d+)[–-](\d+))$/i.exec(detail);
+  if (range && Number(range[1]) === Number(range[4]) - Number(range[3]) + 1) return range[2];
+  return detail.replace(/^Bowling (?=Lanes?\b)/i, "");
 }
 
 function Lines({ lines }: { lines: string[] }) {

@@ -103,6 +103,17 @@ it("renders the explicit loaded itinerary before browser session preferences res
 });
 
 describe("printable itinerary card", () => {
+  it.each([
+    ["5 lanes · Bowling Lanes 1–5", "Lanes 1–5"],
+    ["2 lanes · Bowling Lanes 5–6", "Lanes 5–6"],
+    ["3 lanes · Bowling Lanes 5–6", "3 lanes · Bowling Lanes 5–6"],
+    ["2 lanes · Bowling Lanes 1, 4", "2 lanes · Bowling Lanes 1, 4"],
+  ])("keeps the exact assigned lanes for %s", (quantity, printed) => {
+    const entertainment = [{ name: "Duckpin Bowling", quantity, time: "6:00 PM - 7:00 PM", duration: "1 hour" }];
+    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, entertainment } }));
+    expect(html).toContain(`Duckpin Bowling<span> · ${printed}</span>`);
+  });
+
   it("uses only the exact default without a beverage selection and leaves staff notes out", () => {
     const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, special_instructions: ["Internal note"] } }));
     expect(html).toContain("<li>Free soda and juice for all guests</li>");
