@@ -148,7 +148,7 @@
   body:has(.trip-copy), .portal-shell:has(.trip-copy), .trip-copy { page: itinerary-sheet; background: white; }
   body:has(.trip-copy) > aside, .trip .trip-screen { display: none !important; }
   .portal-shell .portal-main.trip { display: block; margin: 0; padding: 0; }
-  /* Center two 4 × 9 cards on Letter, with a fine guide for trimming. */
-  .trip-copy { padding-top: 1in; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .trip-paper, .trip-feedback { outline: .5pt solid #c3cbc5; }
+  /* Keep only the center cut guide, without changing the card widths. */
+  .trip-copy { position: relative; padding-top: 1in; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .trip-copy::after { content: ""; position: absolute; top: 1in; left: 50%; height: 9in; border-left: .5pt solid #c3cbc5; }
 }
