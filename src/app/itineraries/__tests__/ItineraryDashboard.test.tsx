@@ -42,8 +42,19 @@ it("shows the contract greeting, count and drinks on screen and guest copy, reta
 it("shows the card count and face value in both the staff view and guest printout", () => {
   const selectedItinerary = { ...event, drink_options: ["12 × $25 Drink Cards", "Invoice $300"] };
   const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event], selectedItinerary }));
-  expect(html.match(/12 prepaid drink cards · \$25 each/g)).toHaveLength(2);
+  expect(html).toContain("12 prepaid drink cards · $25 each");
+  expect(html).toContain('<li class="trip-drink-card">12 prepaid drink cards<strong>$25 each</strong></li>');
   expect(html).not.toMatch(/Invoice|\$300|Free soda/);
+});
+
+it("keeps each saved card quantity with its own value and never guesses a missing value", () => {
+  const drinkLines = ["1 prepaid drink card · $12.50 each", "8 prepaid drink cards · $20 each", "2 prepaid drink cards", "Iced tea"];
+  const edited = { ...event, itinerary_edit: { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: { drinkLines } } };
+  const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: edited }));
+  expect(html).toContain("1 prepaid drink card<strong>$12.50 each</strong>");
+  expect(html).toContain("8 prepaid drink cards<strong>$20 each</strong>");
+  expect(html).toContain('<li class="trip-drink-card">2 prepaid drink cards</li>');
+  expect(html).toContain("<li>Iced tea</li>");
 });
 
 it("pairs one full-resolution feedback card with the guest itinerary even before opening preview", () => {
@@ -52,7 +63,7 @@ it("pairs one full-resolution feedback card with the guest itinerary even before
   expect(copy).toContain('data-preview="false"');
   expect(copy).toMatch(/<article[^>]*aria-label="Guest print preview".*<\/article><img [^>]*class="trip-feedback"/s);
   expect(copy.match(/src="\/itinerary-assets\/on-par-feedback-card.png"/g)).toHaveLength(1);
-  expect(copy).toContain("Google review QR code");
+  expect(copy).toContain("1–5 rating, BWA, comments and a Google review QR code");
 });
 
 it("makes an incomplete VIP source visible with or without an open itinerary", () => {
@@ -103,7 +114,7 @@ describe("printable itinerary card", () => {
   it("groups simultaneous starts, skips redundant room entries, and orders midnight correctly", () => {
     const evening = { ...event, time: "10:00 PM - 1:00 AM", entertainment: [
       { name: "VIP 1", quantity: "1 room", time: "10:00 PM - 1:00 AM", duration: "3 hours" },
-      { name: "Duckpin Bowling", quantity: "Lanes 1–5", time: "10:00 PM - 12:00 AM", duration: "2 hours" },
+      { name: "Duckpin Bowling", quantity: "Bowling Lanes 1–5", time: "10:00 PM - 12:00 AM", duration: "2 hours" },
       { name: "Mini Golf", quantity: "20 guests", time: "10:00 PM - 11:00 PM", duration: "" },
       { name: "Darts", quantity: "2 lanes", time: "Time not listed on BEO", duration: "1 hour" },
     ] };
@@ -115,6 +126,8 @@ describe("printable itinerary card", () => {
     expect(html.match(/>10:00 PM<\/time>/g)).toHaveLength(1);
     expect(html).toContain("Duckpin Bowling");
     expect(html).toContain("Lanes 1–5");
+    expect(html).not.toContain("Bowling Lanes 1–5");
+    expect(html).toContain("10:00 PM – 1:00 AM");
     expect(html).toContain("Darts");
     expect(html).toContain("Time not listed");
     expect(html).not.toContain("BEO");
@@ -155,7 +168,7 @@ describe("printable itinerary card", () => {
       const selectedItinerary = { ...event, revision: { ...revision, ready } };
       const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: selectedItinerary }));
       expect(html).not.toMatch(/<footer|IT-TRAINING|Review copy|Not for distribution|Manager review needed|Source needs review/);
-      expect(html).toContain("/brand/on-par-logo-black-on-white.jpg");
+      expect(html).toContain("/brand/on-par-logo-white-transparent.png");
       const staff = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event], selectedItinerary }));
       expect(staff.match(/IT-TRAINING/g)).toHaveLength(1);
     }

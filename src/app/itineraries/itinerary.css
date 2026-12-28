@@ -73,71 +73,67 @@
 .trip-copy { display: flex; align-items: flex-start; justify-content: center; min-width: 0; }
 .trip-feedback { width: min(100%, 4in); height: auto; }
 .trip-paper {
-  --space: 14pt;
-  --item: 4pt;
+  --space: 18pt;
+  --item: 6pt;
+  --inset: 22pt;
+  --tint: #f0f1ec;
+  --rule: .65pt solid #b2b897;
   box-sizing: border-box; width: min(100%, 4in); min-height: 9in; margin: 0;
-  padding: .2in .24in; background: white; color: var(--ope-forest);
-  font: 11.5pt/1.3 Arial, sans-serif; overflow-wrap: anywhere;
+  background: white; color: var(--ope-forest); font: 500 11.8pt/1.32 "Avenir Next", Arial, sans-serif;
+  overflow-wrap: anywhere;
 }
-.trip-paper header { text-align: center; break-inside: avoid; }
-.trip-brand { display: flex; align-items: center; gap: 14pt; margin-bottom: calc(var(--space) * .65); }
-.trip-brand::before, .trip-brand::after {
-  content: ""; flex: 1; border-block: 1px solid var(--ope-sage); height: 3px;
+.trip-paper header, .trip-body section, .trip-when { break-inside: avoid; }
+.trip-brand {
+  position: relative; padding: 1.35em var(--inset) 1.1em; background: var(--ope-forest); color: white;
 }
-.trip-brand img { width: 1.05in; height: auto; }
-.trip-paper header strong { font: italic 1.35em/1.2 Georgia, serif; color: var(--ope-muted-green); }
-.trip-paper header h2 {
-  font: bold 2em/1.04 Georgia, serif; letter-spacing: -.025em; text-wrap: balance;
-  color: var(--ope-forest); margin: 3pt 0 6pt;
+.trip-brand svg {
+  position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--ope-sage); stroke-width: .7; opacity: .39;
 }
-.trip-paper header time { font-weight: bold; font-size: .84em; letter-spacing: .055em; text-transform: uppercase; }
-.trip-facts {
-  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
-  margin-top: calc(var(--space) * .65); padding-block: calc(var(--item) + 2pt);
-  border-block: 1px solid var(--ope-sage); row-gap: 2pt; font-size: .93em;
+.trip-brand img { display: block; width: 5.85em; height: auto; margin-bottom: var(--space); }
+.trip-brand strong { position: relative; display: block; color: #dde0d3; font-weight: 600; }
+.trip-brand h2 {
+  position: relative; margin: .12em 0 0; font: 700 2.62em/1.1 "Avenir Next", Arial, sans-serif;
+  color: white; letter-spacing: -.025em; text-wrap: balance;
 }
-.trip-facts b + b { border-left: 1px solid var(--ope-sage); padding-left: 9pt; margin-left: 9pt; }
-.trip-facts span { flex-basis: 100%; font-weight: bold; color: var(--ope-muted-green); text-wrap: balance; }
+.trip-summary { padding: calc(var(--space) * .7) var(--inset); background: var(--tint); }
+.trip-summary time { font-weight: 700; font-size: 1.15em; }
+.trip-facts { display: flex; flex-wrap: wrap; margin-top: var(--item); row-gap: 3pt; font-size: .97em; font-weight: 600; }
+.trip-facts span + span { border-left: 1px solid var(--ope-sage); margin-left: 1.1em; padding-left: 1.1em; }
+.trip-body { padding: 0 var(--inset); }
 .trip-paper .trip-body section, .trip-paper .trip-body ul { margin: 0; padding: 0; list-style: none; font: inherit; }
-.trip-body section { break-inside: avoid; }
+.trip-paper .trip-body section { padding-block: var(--space); }
+.trip-paper .trip-body section + section { border-top: var(--rule); }
 .trip-paper .trip-body h3 {
-  display: flex; align-items: center; gap: 6pt; color: var(--ope-forest);
-  font: bold 1.32em/1.2 Georgia, serif; margin: var(--space) 0 calc(var(--item) + 2pt); break-after: avoid;
+  margin: 0 0 calc(var(--space) * .82); padding-left: .68em; border-left: .3em solid currentColor;
+  color: var(--ope-action-green); font: 700 .88em/1.1 "Avenir Next", Arial, sans-serif;
+  letter-spacing: .12em; text-transform: uppercase; break-after: avoid;
 }
-.trip-body h3 svg { width: 1em; height: 1em; color: var(--ope-muted-green); stroke-width: 1.75; }
-.trip-body h3::after { content: ""; flex: 1; margin-left: 3pt; border-top: 1px solid var(--ope-sage); }
 .trip-body :is(p, li) { margin: 0; break-inside: avoid; }
 .trip-body :is(p + p, li + li) { margin-top: var(--item); }
-.trip-body :is(p, li) span { color: var(--ope-muted-green); }
-.trip-body li { position: relative; padding-left: 14pt; }
-.trip-body li::before {
-  content: ""; position: absolute; left: 4pt; top: .49em;
-  border: .15em solid var(--ope-muted-green); transform: rotate(45deg);
+.trip-body :is(p, li):first-child { font-weight: 600; }
+.trip-body :is(p + p, p span, li span) { color: var(--ope-muted-green); font-size: .95em; }
+.trip-when { display: grid; grid-template-columns: 5.1em minmax(0,1fr); align-items: start; gap: 1.15em; }
+.trip-when + .trip-when {
+  border-top: var(--rule); margin-top: calc(var(--space) * .55); padding-top: calc(var(--space) * .55);
 }
-.trip-when {
-  display: grid; grid-template-columns: 5.2em minmax(0,1fr); gap: 1em;
-  break-inside: avoid; position: relative;
-}
-.trip-when:not(:last-child) { padding-bottom: calc(var(--item) + 3pt); }
 .trip-when time {
-  text-align: right; padding-right: .65em; font-weight: bold; font-size: .92em;
-  line-height: 1.42; font-variant-numeric: tabular-nums; white-space: nowrap;
+  text-align: center; font-weight: 700; font-size: .86em; line-height: 1.45; font-variant-numeric: tabular-nums;
+  white-space: nowrap; padding-block: .28em; border-radius: 5pt; color: white; background: var(--ope-forest);
 }
-.trip-when::before {
-  content: ""; position: absolute; top: .4em; left: 5.2em; width: .5em; height: .5em;
-  transform: translateX(-50%); box-sizing: border-box; border: 1.5px solid var(--ope-muted-green); border-radius: 50%;
+.trip-when p:first-child { margin-top: .15em; }
+.trip-when p + p span { font-size: inherit; }
+.trip-body li.trip-drink-card {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2pt 5pt;
+  background: var(--tint); font-size: .96em; font-weight: 700; padding: calc(var(--item) * 1.45) .9em;
 }
-.trip-when:not(:last-child)::after {
-  content: ""; position: absolute; left: 5.2em; top: .9em; bottom: -.4em;
-  transform: translateX(-50%); border-left: 1px solid var(--ope-sage);
-}
-.trip-when:first-of-type::before, .trip-when:last-child::before { border-width: .25em; }
-.trip-when p + p { margin-top: 1.5pt; }
+.trip-drink-card strong { color: var(--ope-action-green); }
 
-/* Reserve more room for long menus and multi-activity events without clipping guest details. */
-.trip-paper[data-density="compact"] { --space: 12pt; --item: 3.5pt; font-size: 11pt; }
-.trip-paper[data-density="dense"] { --space: 9pt; --item: 2.5pt; font-size: 10.5pt; line-height: 1.25; }
-.trip-paper[data-density="dense"] .trip-brand img { width: .92in; }
+/* Make room for longer schedules and menus without hiding guest details. */
+.trip-paper[data-density="compact"] { --space: 11pt; --item: 4pt; --inset: 18pt; font-size: 11pt; }
+.trip-paper[data-density="dense"] { --space: 8pt; --item: 3pt; --inset: 16pt; font-size: 10.5pt; line-height: 1.25; }
+.trip-paper:not([data-density="regular"]) .trip-brand h2 { font-size: 1.8em; }
+.trip-paper:not([data-density="regular"]) .trip-brand img { width: 4.7em; }
+.trip-paper:not([data-density="regular"]) .trip-when time { padding-block: .12em; }
 @media screen {
   .trip-copy[data-preview=false] { display: none; }
   .trip-copy { flex-wrap: wrap; gap: 16px; }

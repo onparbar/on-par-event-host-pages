@@ -9,6 +9,7 @@ import { itinerarySchedule } from "@/lib/itineraries/schedule";
 import "./itinerary.css";
 import { EventSelectionBridge, useEventContext } from "@/app/_components/EventContext";
 import { operationalEventFromPlan } from "@/lib/operations/event-context";
+import { drinkCard } from "@/lib/operations/drink-cards";
 import {
   PortalPageHeader,
   PortalShell,
@@ -121,8 +122,23 @@ function greeting(firstName?: string | null) {
   return firstName?.trim() ? "Welcome, " + firstName.trim() + "!" : "Welcome!";
 }
 
+function printedActivityDetail(label: string, detail: string) {
+  if (label === "Event begins") return "";
+  return /\bbowling$/i.test(label) ? detail.replace(/^Bowling (?=Lanes?\b)/i, "") : detail;
+}
+
 function Lines({ lines }: { lines: string[] }) {
   return <ul>{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>;
+}
+
+function PrintedDrinks({ lines }: { lines: string[] }) {
+  return <ul>{lines.map((line, index) => {
+    if (!drinkCard(line)) return <li key={index}>{line}</li>;
+    const separator = line.lastIndexOf(" · $");
+    return <li key={index} className="trip-drink-card">
+      {separator < 0 ? line : <>{line.slice(0, separator)}<strong>{line.slice(separator + 3)}</strong></>}
+    </li>;
+  })}</ul>;
 }
 
 export function ItineraryDashboard({ event, contactFirstName }: {
@@ -131,44 +147,54 @@ export function ItineraryDashboard({ event, contactFirstName }: {
   const { moments, untimed } = itinerarySchedule(event);
   const instructions = event.itinerary_edit?.fields.special_instructions;
   const drinks = itineraryDrinkLines(event);
-  const lineCount = moments.reduce((count, moment) => count + moment.lines.length, 0) +
-    untimed.length + event.food.length + drinks.length + (instructions?.length ?? 0);
+  const layoutWeight = moments.reduce((count, moment) => count + moment.lines.length, 0) +
+    untimed.length + event.food.length + drinks.length + (instructions?.length ?? 0) +
+    (untimed.length ? 2 : 0) + (instructions?.length ? 2 : 0) +
+    (event.name.length > 16 ? 2 : 0) + (event.rooms.join(", ").length > 12 ? 1 : 0);
   return <article className="trip-paper" aria-label="Guest print preview"
-    data-density={lineCount >= 15 ? "dense" : lineCount >= 10 ? "compact" : "regular"}>
+    data-density={layoutWeight >= 15 ? "dense" : layoutWeight >= 10 ? "compact" : "regular"}>
     <header>
       <div className="trip-brand">
-        <Image unoptimized loading="eager" alt="On Par Entertainment" width={432} height={235} src="/brand/on-par-logo-black-on-white.jpg" />
+        <svg aria-hidden="true" viewBox="0 0 288 136" preserveAspectRatio="none" fill="none">
+          {Array.from({ length: 11 }, (_, i) =>
+            <path key={i} transform={`translate(${i * 7} 0)`} d="M131 -10 C214 -3 146 49 236 61 C280 67 241 131 304 145" />
+          )}
+        </svg>
+        <Image unoptimized loading="eager" alt="On Par Entertainment" width={1581} height={809} src="/brand/on-par-logo-white-transparent.png" />
+        <strong>{greeting(contactFirstName)}</strong>
+        <h2>{event.name}</h2>
       </div>
-      <strong>{greeting(contactFirstName)}</strong>
-      <h2>{event.name}</h2>
-      <time dateTime={event.date}>{formatEventDate(event.date)}</time>
-      <div className="trip-facts">
-        <b>{compactTimeRange(event.time)}</b>
-        <b>{guestCount(event)}</b>
-        {event.rooms.length > 0 && <span>{event.rooms.join(", ")}</span>}
+      <div className="trip-summary">
+        <time dateTime={event.date}>{formatEventDate(event.date)}</time>
+        <div className="trip-facts">
+          <span>{compactTimeRange(event.time).replace(/ (AM|PM) – (?=\d{1,2}:\d{2} \1$)/i, " – ")}</span>
+          {event.rooms.length > 0 && <span>{event.rooms.join(", ")}</span>}
+          <span>{guestCount(event)}</span>
+        </div>
       </div>
     </header>
     <div className="trip-body">
       {moments.length > 0 && <section>
-        <h3><Clock3 aria-hidden />Event schedule</h3>
+        <h3>Event schedule</h3>
         {moments.map(({ at, time, lines }) =>
           <div className="trip-when" key={at}>
             <time dateTime={at}>{time}</time>
-            <div>{lines.map(({ label, detail }, i) =>
-              <p key={i}>{label}{detail && label !== "Event begins" && <span> · {detail}</span>}</p>
-            )}</div>
+            <div>{lines.map(({ label, detail }, i) => {
+              const description = printedActivityDetail(label, detail);
+              return <p key={i}>{label}{description && <span> · {description}</span>}</p>;
+            })}</div>
           </div>
         )}
       </section>}
       {untimed.length > 0 && <section>
-        <h3><Gamepad2 aria-hidden />Activities</h3>
+        <h3>Activities</h3>
         <ul>{untimed.map(({ label, detail }, i) =>
           <li key={i}>{label}{detail && <span> · {detail.replace("Time not listed on BEO", "Time not listed")}</span>}</li>
         )}</ul>
       </section>}
-      {event.food.length > 0 && <section><h3><Utensils aria-hidden />Food</h3><Lines lines={event.food} /></section>}
-      {drinks.length > 0 && <section><h3><CupSoda aria-hidden />Drinks</h3><Lines lines={drinks} /></section>}
-      {instructions?.length ? <section className="itinerary-admin-instructions"><h3><NotebookText aria-hidden />Event Instructions</h3><Lines lines={instructions} /></section> : null}
+      {event.food.length > 0 && <section><h3>Food</h3><Lines lines={event.food} /></section>}
+      {drinks.length > 0 && <section><h3>Drinks</h3><PrintedDrinks lines={drinks} /></section>}
+      {instructions?.length ? <section className="itinerary-admin-instructions"><h3>Event Instructions</h3><Lines lines={instructions} /></section> : null}
     </div>
   </article>;
 }
@@ -373,7 +399,7 @@ export default function ItinerariesClient({
       <div className="trip-copy" data-preview={preview}>
         <ItineraryDashboard event={activeEvent} contactFirstName={contactFirstName} />
         <Image className="trip-feedback" unoptimized loading="eager" width={1200} height={2700}
-          src="/itinerary-assets/on-par-feedback-card.png" alt="On Par feedback card with space for comments and a Google review QR code" />
+          src="/itinerary-assets/on-par-feedback-card.png" alt="On Par feedback card with a 1–5 rating, BWA, comments and a Google review QR code" />
       </div>
     </PortalShell>
   );
