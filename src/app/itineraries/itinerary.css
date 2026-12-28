@@ -70,13 +70,14 @@
 }
 
 /* The same guest copy is used by preview, the print button and browser Print. */
-.trip-copy { min-width: 0; }
+.trip-copy { display: flex; align-items: flex-start; justify-content: center; min-width: 0; }
+.trip-feedback { width: min(100%, 4in); height: auto; }
 .trip-paper {
   --space: 14pt;
   --item: 4pt;
-  box-sizing: border-box; width: min(100%, 4in); min-height: 9in; margin: auto;
+  box-sizing: border-box; width: min(100%, 4in); min-height: 9in; margin: 0;
   padding: .2in .24in; background: white; color: var(--ope-forest);
-  font: 11.5pt/1.3 Arial, sans-serif; overflow-wrap: anywhere; box-shadow: 0 5px 24px #18332f20;
+  font: 11.5pt/1.3 Arial, sans-serif; overflow-wrap: anywhere;
 }
 .trip-paper header { text-align: center; break-inside: avoid; }
 .trip-brand { display: flex; align-items: center; gap: 14pt; margin-bottom: calc(var(--space) * .65); }
@@ -139,10 +140,15 @@
 .trip-paper[data-density="dense"] .trip-brand img { width: .92in; }
 @media screen {
   .trip-copy[data-preview=false] { display: none; }
+  .trip-copy { flex-wrap: wrap; gap: 16px; }
+  .trip-paper, .trip-feedback { box-shadow: 0 5px 24px #18332f20; }
 }
+@page itinerary-sheet { size: letter portrait; margin: 0; }
 @media print {
-  body:has(.trip-copy), .portal-shell:has(.trip-copy), .trip-copy { page: itinerary-card; background: white; }
+  body:has(.trip-copy), .portal-shell:has(.trip-copy), .trip-copy { page: itinerary-sheet; background: white; }
   body:has(.trip-copy) > aside, .trip .trip-screen { display: none !important; }
   .portal-shell .portal-main.trip { display: block; margin: 0; padding: 0; }
-  .trip-paper { box-shadow: none; min-height: 0; box-decoration-break: clone; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  /* Center two 4 × 9 cards on Letter, with a fine guide for trimming. */
+  .trip-copy { padding-top: 1in; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .trip-paper, .trip-feedback { outline: .5pt solid #c3cbc5; }
 }

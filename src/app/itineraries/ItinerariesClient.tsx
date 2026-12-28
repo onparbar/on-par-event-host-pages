@@ -317,7 +317,7 @@ export default function ItinerariesClient({
               <RefreshCw />{refreshState === "refreshing" ? "Refreshing…" : "Refresh Tripleseat"}
             </button>}
             <button className="trip-primary" type="button" onClick={() => preview ? window.print() : setPreview(true)}>
-              <Printer />{preview ? printLabel + " · 4″ × 9″" : "Print preview"}
+              <Printer />{preview ? printLabel + " · Letter 8½″ × 11″" : "Print preview"}
             </button>
           </div>
         </div>
@@ -372,6 +372,8 @@ export default function ItinerariesClient({
       </div>
       <div className="trip-copy" data-preview={preview}>
         <ItineraryDashboard event={activeEvent} contactFirstName={contactFirstName} />
+        <Image className="trip-feedback" unoptimized loading="eager" width={1200} height={2700}
+          src="/itinerary-assets/on-par-feedback-card.png" alt="On Par feedback card with space for comments and a Google review QR code" />
       </div>
     </PortalShell>
   );

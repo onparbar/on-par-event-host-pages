@@ -46,6 +46,15 @@ it("shows the card count and face value in both the staff view and guest printou
   expect(html).not.toMatch(/Invoice|\$300|Free soda/);
 });
 
+it("pairs one full-resolution feedback card with the guest itinerary even before opening preview", () => {
+  const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event], selectedItinerary: event }));
+  const copy = html.slice(html.indexOf('class="trip-copy"'));
+  expect(copy).toContain('data-preview="false"');
+  expect(copy).toMatch(/<article[^>]*aria-label="Guest print preview".*<\/article><img [^>]*class="trip-feedback"/s);
+  expect(copy.match(/src="\/itinerary-assets\/on-par-feedback-card.png"/g)).toHaveLength(1);
+  expect(copy).toContain("Google review QR code");
+});
+
 it("makes an incomplete VIP source visible with or without an open itinerary", () => {
   const sourceWarning = "VIP bookings could not be refreshed.";
   for (const selectedItinerary of [event, null]) {
