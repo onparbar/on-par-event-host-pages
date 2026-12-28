@@ -402,7 +402,7 @@ export default function ItinerariesClient({
       </div>
       <div className="trip-copy" data-preview={preview}>
         <ItineraryDashboard event={activeEvent} contactFirstName={contactFirstName} />
-        <Image className="trip-feedback" unoptimized loading="eager" width={1200} height={2700}
+        <Image className="trip-feedback" unoptimized loading="eager" width={1200} height={3300}
           src="/itinerary-assets/on-par-feedback-card.png" alt="On Par feedback card with a 1–5 rating, BWA, comments and a Google review QR code" />
       </div>
     </PortalShell>

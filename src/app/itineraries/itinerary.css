@@ -78,30 +78,35 @@
   --inset: 22pt;
   --tint: #f0f1ec;
   --rule: .65pt solid #b2b897;
-  box-sizing: border-box; width: min(100%, 4in); min-height: 9in; margin: 0;
+  display: flex; flex-direction: column;
+  box-sizing: border-box; width: min(100%, 4in); min-height: 11in; margin: 0;
   background: white; color: var(--ope-forest); font: 500 11.8pt/1.32 "Avenir Next", Arial, sans-serif;
   overflow-wrap: anywhere;
 }
 .trip-paper header, .trip-body section, .trip-when { break-inside: avoid; }
 .trip-brand {
-  position: relative; padding: 1.35em var(--inset) 1.1em; background: var(--ope-forest); color: white;
+  display: flex; flex-direction: column; box-sizing: border-box; min-height: 180pt;
+  position: relative; padding: 24pt var(--inset) 1.1em; background: var(--ope-forest); color: white;
 }
 .trip-brand svg {
   position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--ope-sage); stroke-width: .7; opacity: .39;
 }
 .trip-brand img { display: block; width: 5.85em; height: auto; margin-bottom: var(--space); }
-.trip-brand strong { position: relative; display: block; color: #dde0d3; font-weight: 600; }
+.trip-brand strong { position: relative; margin-top: auto; color: #dde0d3; font-weight: 600; }
 .trip-brand h2 {
-  position: relative; margin: .12em 0 0; font: 700 2.62em/1.1 "Avenir Next", Arial, sans-serif;
+  position: relative; margin: .12em 0 auto; font: 700 2.62em/1.1 "Avenir Next", Arial, sans-serif;
   color: white; letter-spacing: -.025em; text-wrap: balance;
 }
-.trip-summary { padding: calc(var(--space) * .7) var(--inset); background: var(--tint); }
+.trip-summary {
+  box-sizing: border-box; min-height: 68pt; align-content: center;
+  padding: calc(var(--space) * .7) var(--inset); background: var(--tint);
+}
 .trip-summary time { font-weight: 700; font-size: 1.15em; }
 .trip-facts { display: flex; flex-wrap: wrap; margin-top: var(--item); row-gap: 3pt; font-size: .97em; font-weight: 600; }
 .trip-facts span + span { border-left: 1px solid var(--ope-sage); margin-left: 1.1em; padding-left: 1.1em; }
-.trip-body { padding: 0 var(--inset); }
+.trip-body { display: grid; flex: 1 0 auto; padding: 0 var(--inset); }
 .trip-paper .trip-body section, .trip-paper .trip-body ul { margin: 0; padding: 0; list-style: none; font: inherit; }
-.trip-paper .trip-body section { padding-block: var(--space); }
+.trip-paper .trip-body section { align-content: center; padding-block: var(--space); }
 .trip-paper .trip-body section + section { border-top: var(--rule); }
 .trip-paper .trip-body h3 {
   margin: 0 0 calc(var(--space) * .82); padding-left: .68em; border-left: .3em solid currentColor;
@@ -145,6 +150,6 @@
   body:has(.trip-copy) > aside, .trip .trip-screen { display: none !important; }
   .portal-shell .portal-main.trip { display: block; margin: 0; padding: 0; }
   /* Keep only the center cut guide, without changing the card widths. */
-  .trip-copy { position: relative; padding-top: 1in; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .trip-copy::after { content: ""; position: absolute; top: 1in; left: 50%; height: 9in; border-left: .5pt solid #c3cbc5; }
+  .trip-copy { position: relative; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .trip-copy::after { content: ""; position: absolute; inset: 0 auto 0 50%; border-left: .5pt solid #c3cbc5; }
 }

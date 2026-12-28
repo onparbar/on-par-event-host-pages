@@ -57,12 +57,13 @@ it("keeps each saved card quantity with its own value and never guesses a missin
   expect(html).toContain("<li>Iced tea</li>");
 });
 
-it("pairs one full-resolution feedback card with the guest itinerary even before opening preview", () => {
+it("pairs one full-height 4 × 11 feedback card with the guest itinerary even before opening preview", () => {
   const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event], selectedItinerary: event }));
   const copy = html.slice(html.indexOf('class="trip-copy"'));
   expect(copy).toContain('data-preview="false"');
   expect(copy).toMatch(/<article[^>]*aria-label="Guest print preview".*<\/article><img [^>]*class="trip-feedback"/s);
   expect(copy.match(/src="\/itinerary-assets\/on-par-feedback-card.png"/g)).toHaveLength(1);
+  expect(copy).toContain('width="1200" height="3300"');
   expect(copy).toContain("1–5 rating, BWA, comments and a Google review QR code");
 });
 
