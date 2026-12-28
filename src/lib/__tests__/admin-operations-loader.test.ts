@@ -3,7 +3,11 @@ import { decodeStoredEventPlan, loadAdminOperations } from "../admin-operations-
 import { createMemoryEventPlanStorage, setEventPlanStorageForTests, type StoredEventPlan } from "../event-plans/storage";
 import { loadStaffingCards } from "../staffing/service";
 import { loadStaffingState } from "../staffing/storage";
+import { listChecklistRecords, resetLocalChecklistStorageForTests } from "../checklist-storage";
+import { saveReadinessApproval } from "../operations/admin-readiness-storage";
+import { StaleSaveError } from "../stale-save";
 
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/staffing/storage", () => ({
   loadStaffingState: vi.fn(async () => ({ reconciliation: { lastSuccessfulSyncAt: "2026-08-06T16:00:00Z" } })),
 }));
@@ -75,7 +79,40 @@ describe("admin operation date selection", () => {
   const afterEvent = new Date("2026-08-06T21:00:00Z");
   afterEach(() => {
     setEventPlanStorageForTests(null);
+    resetLocalChecklistStorageForTests();
+    vi.unstubAllEnvs();
     vi.resetAllMocks();
+  });
+
+  it("persists independent approvals across refresh, reflags changes and never creates an event checklist", async () => {
+    for (const key of ["SUPABASE_SECRET_KEY", "SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY"]) vi.stubEnv(key, "");
+    const storage = createMemoryEventPlanStorage();
+    setEventPlanStorageForTests(storage);
+    const row = storedRow();
+    await storage.replaceWindow(window, [row]);
+    vi.mocked(loadStaffingCards).mockResolvedValue({});
+    const read = async () => (await loadAdminOperations(afterEvent, window)).completeness[0];
+    const event = await read();
+    const original = event.readiness!.Kitchen!;
+    expect(original.approvedAt).toBeNull();
+    expect(event.readiness?.Contract).toBeUndefined();
+    const approved = await saveReadinessApproval(event, "Kitchen", original);
+    await saveReadinessApproval(event, "Floor plan", event.readiness!["Floor plan"]!);
+    await expect(saveReadinessApproval(event, "Kitchen", original)).rejects.toThrow(StaleSaveError);
+    expect(await listChecklistRecords()).toEqual([]);
+    row.syncedAt = afterEvent.toISOString();
+    await storage.replaceWindow(window, [row]);
+    const refreshed = await read();
+    expect(refreshed.readiness?.Kitchen).toEqual(approved);
+    expect(refreshed.readiness?.["Floor plan"]?.approvedAt).toBeTruthy();
+    expect(refreshed.checks).toEqual(event.checks);
+    row.plan.food = ["Appetizer Bar"];
+    await storage.replaceWindow(window, [row]);
+    const changed = await read();
+    expect(changed.readiness?.Kitchen?.approvedAt).toBeNull();
+    expect(changed.readiness?.["Floor plan"]).toEqual(refreshed.readiness?.["Floor plan"]);
+    await saveReadinessApproval(changed, "Floor plan", changed.readiness!["Floor plan"]!);
+    expect((await read()).readiness?.["Floor plan"]?.approvedAt).toBeNull();
   });
 
   it("includes completed events only for explicit date selections and matches Home's staffing identity", async () => {

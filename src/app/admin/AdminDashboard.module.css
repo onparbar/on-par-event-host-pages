@@ -86,7 +86,10 @@
 .cell > span:first-child, .cell .signal:is([data-status="Ready"], [data-status="N/A"]) span { display: none; }
 .signal { line-height: 1.2; font-weight: 660; color: #aa312d; gap: 4px; font-size: 13px; }
 .signal svg { width: 18px; height: 18px; }
-.signal[data-status="Ready"] { color: var(--action); }
+.signal:is([data-status="Ready"], [data-status="Approved"]) { color: var(--action); }
+.tip { display: block; margin-top: 6px; }
+.failure { padding: 4px 20px; color: #aa312d; background: #ffedeb; }
+.line .cell:disabled { cursor: wait; }
 .signal[data-status="Review"] { color: #925005; }
 .signal[data-status="N/A"] { color: var(--quiet); }
 .empty { text-align: center; padding: 24px; margin: 0; color: var(--quiet); }

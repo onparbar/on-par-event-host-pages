@@ -25,6 +25,33 @@ describe("Admin readiness filters", () => {
     resourceName: "VIP 2", eventNames: ["Sample", "Another"], eventColors: [],
     startAt: "2027-01-09T17:30:00-05:00", endAt: "2027-01-09T18:00:00-05:00", blocking: true,
   };
+  const approved = { fingerprint: "sample", approvedAt: "2027-01-08T14:00:00Z" };
+  it("clears only approved areas from pending filters and retains the original checks", () => {
+    const pending: AdminEventCompleteness = { ...event, issueCount: 2, checks: [
+      { key: "floor-plan", status: "needs-review", label: "Floor plan", detail: "Draft" },
+      { key: "food-quantities", status: "missing", label: "Food quantities", detail: "No quantities" },
+    ] };
+    const plan = eventReview({ ...pending, readiness: { "Floor plan": approved } }, []);
+    expect(plan.matches("Plans pending")).toBe(false);
+    expect(plan.matches("Needs review")).toBe(true);
+    expect(plan.cells.find(c => c.area === "Floor plan")).toMatchObject({
+      status: "Review", checks: [pending.checks[0]], issues: [], approval: approved,
+    });
+    const both = eventReview({ ...pending, readiness: { "Floor plan": approved, Kitchen: approved } }, []);
+    expect(both.matches("Needs review")).toBe(false);
+    expect(both.cells.find(c => c.area === "Kitchen")).toMatchObject({
+      status: "Missing", checks: [pending.checks[1]], issues: [], approval: approved,
+    });
+  });
+  it("requires separate approvals for combined conflicts without removing blocking overlaps", () => {
+    const plan = eventReview({ ...event, readiness: { "Floor plan": approved } }, [conflict]);
+    expect(plan.matches("Needs review")).toBe(true);
+    expect(plan.cells.find(c => c.area === "Schedule")?.approval).toBeUndefined();
+    const both = eventReview({ ...event, readiness: { "Floor plan": approved, Schedule: approved } }, [conflict]);
+    expect(both.matches("Needs review")).toBe(false);
+    expect(both.matches("Conflicts")).toBe(true);
+    expect(both.overlaps).toEqual([conflict]);
+  });
   it("only flags an overlap on the matching date and exposes both affected areas", () => {
     const row = eventReview(event, [conflict]);
     expect(row.matches("Conflicts")).toBe(true);
@@ -39,9 +66,13 @@ describe("Admin readiness filters", () => {
     ] }, []);
     expect(row.matches("Unassigned")).toBe(false);
     expect(row.matches("Plans pending")).toBe(true);
-    const empty = eventReview({ ...event, issueCount: 1, checks: [
+    const empty = eventReview({ ...event, issueCount: 1, readiness: { Staff: approved }, checks: [
       { key: "staff-assignments", status: "missing", label: "Staff", detail: "No staff" },
     ] }, []);
     expect(empty.matches("Unassigned")).toBe(true);
+    expect(empty.matches("Needs review")).toBe(true);
+    expect(empty.cells.find(c => c.area === "Staff")).toMatchObject({
+      status: "Assign", flagged: false, approval: undefined,
+    });
   });
 });

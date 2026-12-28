@@ -16,6 +16,7 @@ import { detectFloorPlanConflicts, floorPlanAreaTimeOverlap } from "@/lib/floor-
 import type { FloorPlanDocument } from "@/lib/floor-plans/types";
 import type { KitchenChecklist, KitchenWarningCode } from "@/lib/kitchen/types";
 import type { StaffingCard } from "@/lib/staffing/service";
+import type { Area, ReadinessApproval } from "@/lib/operations/admin-readiness";
 
 export const ADMIN_OPERATIONS_LOOKAHEAD_DAYS = 7;
 
@@ -71,6 +72,7 @@ export type AdminEventCompleteness = {
   color: string;
   issueCount: number;
   checks: AdminCompletenessCheck[];
+  readiness?: Partial<Record<Area, ReadinessApproval>>;
 };
 
 export type AdminConflictKind =

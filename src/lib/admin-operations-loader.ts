@@ -16,6 +16,7 @@ import { isEventOver } from "@/lib/event-lifecycle";
 import { getKitchenStorage } from "@/lib/kitchen/storage";
 import type { KitchenChecklist } from "@/lib/kitchen/types";
 import { operationalEventWindow } from "@/lib/operations/command-center";
+import { loadReadinessSnapshot, readinessFor } from "@/lib/operations/admin-readiness-storage";
 import { loadStaffingCards, type StaffingCard } from "@/lib/staffing/service";
 import { loadStaffingState } from "@/lib/staffing/storage";
 
@@ -207,6 +208,10 @@ export async function loadAdminOperations(
       (a.identity.startAt ?? "~").localeCompare(b.identity.startAt ?? "~") ||
       a.plan.name.localeCompare(b.plan.name));
 
+  const approvalsRequest = loadReadinessSnapshot().catch(() => {
+    warnings.push("Saved readiness approvals are unavailable. Reload before approving.");
+    return null;
+  });
   const staffingRequest = loadStaffingState().then(async (state) => {
     const cards = await loadStaffingCards(events.map(({ identity }) => identity), {
       now, allowAdminPreview: true, load: async () => state,
@@ -264,17 +269,7 @@ export async function loadAdminOperations(
     }));
   }
 
-  const { cards, staffingSyncedAt } = await staffingRequest;
-  const completeness = events.map(({ plan, source, identity }) => {
-    const data = dateData.get(plan.date);
-    return evaluateEventCompleteness({
-      plan,
-      source,
-      staffing: cards[`${plan.date}:${identity.eventId}`] ?? null,
-      kitchen: checklistForEvent(data?.kitchen ?? [], plan.id),
-      floorPlan: data?.floorPlan ?? null,
-    });
-  });
+  const [{ cards, staffingSyncedAt }, approvals] = await Promise.all([staffingRequest, approvalsRequest]);
   const conflicts = dates.flatMap((date) => {
     const data = dateData.get(date);
     return buildAdminConflictCenter({
@@ -283,6 +278,20 @@ export async function loadAdminOperations(
       floorPlan: data?.floorPlan ?? null,
       entertainmentReservations: data?.entertainment ?? [],
     });
+  });
+  const completeness = events.map(({ plan, source, identity }) => {
+    const data = dateData.get(plan.date);
+    const kitchen = checklistForEvent(data?.kitchen ?? [], plan.id);
+    const floorPlan = data?.floorPlan ?? null;
+    const event = evaluateEventCompleteness({
+      plan,
+      source,
+      staffing: cards[`${plan.date}:${identity.eventId}`] ?? null,
+      kitchen,
+      floorPlan,
+    });
+    if (approvals) event.readiness = readinessFor(event, conflicts, approvals.entries, plan, source, kitchen, floorPlan);
+    return event;
   });
 
   return {

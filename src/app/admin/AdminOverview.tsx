@@ -36,7 +36,7 @@ function destination(event: AdminEventCompleteness, area: Area) {
 }
 
 function Status({ status }: { status: string }) {
-  const Icon = status === "Ready" ? CircleCheck : status === "N/A" ? Minus
+  const Icon = status === "Ready" || status === "Approved" ? CircleCheck : status === "N/A" ? Minus
     : status === "Conflict" ? TriangleAlert : status === "Review" ? Clock : CircleAlert;
   return <span className={styles.signal} data-status={status}><Icon aria-hidden />
     <span>{status}</span></span>;
@@ -47,7 +47,7 @@ function EventDialog({ focus, close, viewSource, saved }: {
   focus: Focus; close: () => void; viewSource: () => void; saved: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const { event, cells, overlaps } = focus.row;
+  const { event, cells } = focus.row;
   const [area, setArea] = useState(focus.area);
   const cell = cells.find(item => item.area === area);
   useEffect(() => {
@@ -64,17 +64,18 @@ function EventDialog({ focus, close, viewSource, saved }: {
     </div>
     {area && cell ? <>
       <div className={styles.head}><h3>{area}</h3><Status status={cell.status} /></div>
+      {cell.approval?.approvedAt && <p>Approved in Event readiness on {calendar.format(new Date(cell.approval.approvedAt))} at {clock.format(new Date(cell.approval.approvedAt))} ET. Source details are unchanged.</p>}
       {cell.checks.map(check => <div key={check.key} className={styles.check}>
         <b>{check.label}</b> · {check.status.replaceAll("-", " ")}<p>{check.detail}</p>
       </div>)}
-      {(area === "Schedule" || area === "Floor plan") && overlaps.map(c =>
+      {cell.conflicts.map(c =>
         <p key={c.id} className={styles.check}><b>{c.resourceName}</b> · {clock.format(new Date(c.startAt))}–{clock.format(new Date(c.endAt))}<br />{c.eventNames.join(" ↔ ")}</p>)}
       {area === "Staff" ? <EventStaffingPicker id="admin-team" eventId={event.sourceEventId ?? String(event.eventId)}
         date={event.date} onClose={close} onSaved={saved} /> : null}
     </> : <div className={styles.detailRows}>
       {cells.map(item => <button type="button" key={item.area} onClick={() => setArea(item.area)}>
         {item.area}<span>{item.area === "Staff" && event.assignedStaff?.join(", ")}</span>
-        <Status status={item.status} /><ChevronRight /></button>)}
+        <Status status={item.approval?.approvedAt ? "Approved" : item.status} /><ChevronRight /></button>)}
     </div>}
     <div className={styles.actions}>
       {area && <button type="button" className={styles.outline} onClick={() => setArea(undefined)}>Event details</button>}
@@ -103,8 +104,35 @@ export function AdminOperationsReview({ operations, today = operations.windowSta
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState("");
+  const [saveError, setSaveError] = useState("");
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
+
+  async function signOff(event: AdminEventCompleteness, area: Area) {
+    const approval = event.readiness?.[area];
+    if (!approval || saving) return;
+    setSaving(event.eventId + ":" + area);
+    setSaveError("");
+    try {
+      const response = await fetch("/api/admin/operations", {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ date: event.date, eventId: event.eventId, area, ...approval }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.fingerprint !== approval.fingerprint ||
+          (approval.approvedAt ? result.approvedAt !== null : !Number.isFinite(Date.parse(result.approvedAt)))) {
+        setSaveError(result.error || "Could not confirm this approval. Refresh and try again.");
+        return;
+      }
+      onLoaded?.({ ...operations, completeness: operations.completeness.map(item =>
+        item === event ? { ...item, readiness: { ...item.readiness, [area]: result } } : item) });
+    } catch {
+      setSaveError("Could not confirm this approval. Refresh and try again.");
+    } finally {
+      setSaving("");
+    }
+  }
 
   async function load(next: Period, date = selected, refresh = false) {
     controller.current?.abort();
@@ -112,6 +140,7 @@ export function AdminOperationsReview({ operations, today = operations.windowSta
     controller.current = request;
     setPending(true);
     setError("");
+    setSaveError("");
     if (!refresh) {
       setFilter("Events"); setSearch(""); setExpanded(false); setMessage("");
       setPeriod(next); setSelected(date);
@@ -152,13 +181,13 @@ export function AdminOperationsReview({ operations, today = operations.windowSta
       <div><h1>Admin dashboard</h1><small>{pending ? "Loading dates…" : error ? "Dates unavailable" : scope}</small></div>
       <div className={styles.ranges}>
         <div className={styles.segments} role="group" aria-label="Review period">
-          {periods.map(name => <button key={name} type="button" aria-pressed={period === name}
+          {periods.map(name => <button key={name} type="button" disabled={!!saving} aria-pressed={period === name}
             onClick={() => void load(name, name === "Month" ? selected : today)}>
             {name === "Month" ? month.format(noon(selected)) : name}
           </button>)}
         </div>
         <label className={styles.date}><CalendarDays />{period === "Pick date" ? formatEventDate(selected) : "Pick date"}
-          <input type="date" aria-label="Pick date" value={period === "Pick date" ? selected : ""}
+          <input type="date" disabled={!!saving} aria-label="Pick date" value={period === "Pick date" ? selected : ""}
             onChange={event => {
               const date = event.currentTarget.value;
               if (isValidEntertainmentDate(date)) void load("Pick date", date);
@@ -222,9 +251,15 @@ export function AdminOperationsReview({ operations, today = operations.windowSta
       </section>}
       <section className={styles.panel} aria-label="Upcoming event readiness">
         <div className={styles.head}>
-          <h2>Event readiness <small aria-live="polite">{visible.length} {visible.length === 1 ? "event" : "events"}</small></h2>
+          <div>
+            <h2>Event readiness <small aria-live="polite">{visible.length} {visible.length === 1 ? "event" : "events"}</small></h2>
+            <small className={styles.tip}>Click Review, Missing or Conflict to approve. Click Approved to undo. Open the event name for details.</small>
+          </div>
           <label className={styles.search}><Search /><input type="search" aria-label="Search events" placeholder="Search events" value={search} onChange={e => setSearch(e.target.value)} /></label>
         </div>
+        {saveError && <div className={styles.failure} role="alert">{saveError}
+          <button className={styles.plain} type="button" onClick={() => void load(period, selected, true)}>Refresh</button>
+        </div>}
         {visible.length ? <>
           <div className={styles.labels}><span>Event</span>{columns.map(name => <span key={name}>{name}</span>)}</div>
           {visible.map(row => {
@@ -234,11 +269,18 @@ export function AdminOperationsReview({ operations, today = operations.windowSta
                 <span className={styles.day}>{stamp.format(noon(event.date))}<b>{Number(event.date.slice(-2))}</b></span>
                 <span>{event.eventName}<small>{event.time}{event.guestCount ? " · " + event.guestCount + " guests" : ""}</small></span>
               </button>
-              {row.cells.map(cell => <button key={cell.area} type="button" className={styles.cell}
-                aria-label={event.eventName + " · " + cell.area + ": " + cell.status}
-                onClick={() => setFocus({ row, area: cell.area })}>
-                <span>{cell.area}</span><Status status={cell.status} />
-              </button>)}
+              {row.cells.map(cell => {
+                const approved = !!cell.approval?.approvedAt;
+                const busy = saving === event.eventId + ":" + cell.area;
+                const action = cell.approval ? approved ? "Undo approval" : "Approve" : "View details";
+                const label = action + " · " + event.eventName + " · " + cell.area + ": " + cell.status;
+                return <button key={cell.area} type="button" className={styles.cell}
+                  aria-label={label} title={label} aria-busy={busy} disabled={!!saving && !!cell.approval}
+                  onClick={() => cell.approval ? void signOff(event, cell.area) : setFocus({ row, area: cell.area })}>
+                  <span>{cell.area}</span>
+                  {busy ? <small role="status">Saving…</small> : <Status status={approved ? "Approved" : cell.status} />}
+                </button>;
+              })}
               <button type="button" className={styles.go} aria-label={"Open " + event.eventName} onClick={() => setFocus({ row })}><ChevronRight /></button>
             </div>;
           })}
