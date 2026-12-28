@@ -102,6 +102,13 @@ describe("printable itinerary card", () => {
     expect(moments.map(item => item.time)).toEqual(["10:00 PM", "12:00 AM", "1:00 AM"]);
     expect(moments[0].lines.map(item => item.label)).toEqual(["Event begins", "Duckpin Bowling"]);
     expect(untimed.map(item => item.label)).toEqual(["Mini Golf", "Darts"]);
+    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: evening }));
+    expect(html.match(/>10:00 PM<\/time>/g)).toHaveLength(1);
+    expect(html).toContain("Duckpin Bowling");
+    expect(html).toContain("Lanes 1–5");
+    expect(html).toContain("Darts");
+    expect(html).toContain("Time not listed");
+    expect(html).not.toContain("BEO");
   });
 
   it("prints the saved Mini Golf quantity override without timing or changing the source", () => {
@@ -133,13 +140,16 @@ describe("printable itinerary card", () => {
     expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event }))).not.toContain("itinerary-admin-instructions");
   });
 
-  it("retains the revision label without staff review notices on the guest copy", () => {
+  it("leaves the revision stamp in staff details and off both versions of the guest card", () => {
     const revision: NonNullable<ItineraryAsset["revision"]> = { fingerprint: "training-fingerprint", label: "IT-TRAINING", generatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, lastSourceSyncAt: null, lastEntertainmentSyncAt: null, floorPlanVersion: 4, floorPlanStatus: "Draft", ready: false, reasons: ["Source needs review"], sections: { event: "event", food: "food", entertainment: "entertainment", seating: "seating", notes: "notes" }, savedPdfStatus: "none" };
-    const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, revision } }));
-    expect(html).toContain("IT-TRAINING");
-    expect(html).not.toMatch(/Review copy|Not for distribution|Manager review needed|Source needs review/);
-    const approved = { ...event, revision: { ...revision, ready: true, reasons: [] } };
-    expect(renderToStaticMarkup(createElement(ItineraryDashboard, { event: approved }))).not.toContain("Not for distribution");
+    for (const ready of [false, true]) {
+      const selectedItinerary = { ...event, revision: { ...revision, ready } };
+      const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: selectedItinerary }));
+      expect(html).not.toMatch(/<footer|IT-TRAINING|Review copy|Not for distribution|Manager review needed|Source needs review/);
+      expect(html).toContain("/brand/on-par-logo-black-on-white.jpg");
+      const staff = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event], selectedItinerary }));
+      expect(staff.match(/IT-TRAINING/g)).toHaveLength(1);
+    }
     expect(revision.ready).toBe(false);
     expect(revision.reasons).toEqual(["Source needs review"]);
   });

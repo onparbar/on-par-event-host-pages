@@ -131,27 +131,45 @@ export function ItineraryDashboard({ event, contactFirstName }: {
   const { moments, untimed } = itinerarySchedule(event);
   const instructions = event.itinerary_edit?.fields.special_instructions;
   const drinks = itineraryDrinkLines(event);
-  return <article className="trip-paper" aria-label="Guest print preview">
+  const lineCount = moments.reduce((count, moment) => count + moment.lines.length, 0) +
+    untimed.length + event.food.length + drinks.length + (instructions?.length ?? 0);
+  return <article className="trip-paper" aria-label="Guest print preview"
+    data-density={lineCount >= 15 ? "dense" : lineCount >= 10 ? "compact" : "regular"}>
     <header>
-      <Image unoptimized loading="eager" alt="On Par Entertainment" width={100} height={51} src="/brand/on-par-logo-white-transparent.png" />
+      <div className="trip-brand">
+        <Image unoptimized loading="eager" alt="On Par Entertainment" width={432} height={235} src="/brand/on-par-logo-black-on-white.jpg" />
+      </div>
       <strong>{greeting(contactFirstName)}</strong>
+      <h2>{event.name}</h2>
+      <time dateTime={event.date}>{formatEventDate(event.date)}</time>
+      <div className="trip-facts">
+        <b>{compactTimeRange(event.time)}</b>
+        <b>{guestCount(event)}</b>
+        {event.rooms.length > 0 && <span>{event.rooms.join(", ")}</span>}
+      </div>
     </header>
     <div className="trip-body">
-      <time dateTime={event.date}>{formatEventDate(event.date)}</time>
-      <h2>{event.name}</h2>
-      <div className="trip-facts"><b>{compactTimeRange(event.time)}</b>{event.rooms.length > 0 && <b>{event.rooms.join(", ")}</b>}<b>{guestCount(event)}</b></div>
-      {moments.length > 0 && <>
-        <h3>Event schedule</h3>
-        {moments.map(({ at, time, lines }) => lines.map(({ label, detail }, i) =>
-          <p className="trip-when" key={at + i}><time dateTime={at}>{time}</time><span>{label}{detail && " · " + detail}</span></p>
-        ))}
-      </>}
-      {untimed.length > 0 && <><h3>Activities</h3>{untimed.map(({ label, detail }, i) => <p key={i}>{label}{detail && " · " + detail}</p>)}</>}
-      {event.food.length > 0 && <><h3>Food</h3><Lines lines={event.food} /></>}
-      {drinks.length > 0 && <><h3>Drinks</h3><Lines lines={drinks} /></>}
-      {instructions?.length ? <section className="itinerary-admin-instructions"><h3>Event Instructions</h3><Lines lines={instructions} /></section> : null}
+      {moments.length > 0 && <section>
+        <h3><Clock3 aria-hidden />Event schedule</h3>
+        {moments.map(({ at, time, lines }) =>
+          <div className="trip-when" key={at}>
+            <time dateTime={at}>{time}</time>
+            <div>{lines.map(({ label, detail }, i) =>
+              <p key={i}>{label}{detail && label !== "Event begins" && <span> · {detail}</span>}</p>
+            )}</div>
+          </div>
+        )}
+      </section>}
+      {untimed.length > 0 && <section>
+        <h3><Gamepad2 aria-hidden />Activities</h3>
+        <ul>{untimed.map(({ label, detail }, i) =>
+          <li key={i}>{label}{detail && <span> · {detail.replace("Time not listed on BEO", "Time not listed")}</span>}</li>
+        )}</ul>
+      </section>}
+      {event.food.length > 0 && <section><h3><Utensils aria-hidden />Food</h3><Lines lines={event.food} /></section>}
+      {drinks.length > 0 && <section><h3><CupSoda aria-hidden />Drinks</h3><Lines lines={drinks} /></section>}
+      {instructions?.length ? <section className="itinerary-admin-instructions"><h3><NotebookText aria-hidden />Event Instructions</h3><Lines lines={instructions} /></section> : null}
     </div>
-    <footer>On Par Entertainment{event.revision && " · " + event.revision.label}</footer>
   </article>;
 }
 

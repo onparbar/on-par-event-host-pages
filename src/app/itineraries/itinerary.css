@@ -72,29 +72,71 @@
 /* The same guest copy is used by preview, the print button and browser Print. */
 .trip-copy { min-width: 0; }
 .trip-paper {
+  --space: 14pt;
+  --item: 4pt;
   box-sizing: border-box; width: min(100%, 4in); min-height: 9in; margin: auto;
-  background: white; color: var(--ope-forest); font: 12pt/1.32 Arial, sans-serif;
-  overflow-wrap: anywhere; box-shadow: 0 5px 24px #18332f20;
+  padding: .2in .24in; background: white; color: var(--ope-forest);
+  font: 11.5pt/1.3 Arial, sans-serif; overflow-wrap: anywhere; box-shadow: 0 5px 24px #18332f20;
 }
-.trip-paper header { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 17px 21px; background: var(--ope-forest); color: white; }
-.trip-paper header img { flex: none; width: 100px; height: auto; }
-.trip-paper header strong { font: bold 18pt/1.1 Georgia, serif; text-align: right; text-wrap: balance; }
-.trip-body { padding: 20px 22px; }
-.trip-body h2 { font: bold 28pt/1.1 Georgia, serif; margin: 6px 0 12px; }
-.trip-facts { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; font-size: 10.5pt; background: #e9f3e7; padding: 10px; border-radius: 6px; }
-.trip-paper .trip-body h3 { font: bold 14pt/1.2 Arial, sans-serif; border-bottom: 1px solid #b8c6bb; padding-bottom: 6px; margin: 20px 0 0; break-after: avoid; }
-.trip-paper .trip-body ul, .trip-paper .itinerary-admin-instructions { margin: 0; padding: 0; font: inherit; list-style: none; break-inside: auto; }
-.trip-body :is(p, li) { margin: 10px 0 0; break-inside: avoid; }
-.trip-when { display: grid; grid-template-columns: 78px minmax(0,1fr); gap: 8px; }
-.trip-when time { font-weight: bold; }
-.trip-paper footer { margin: 0 22px; padding: 12px 0; border-top: 1px solid #b8c6bb; color: #52665e; text-align: center; font-size: 9pt; }
-/* Keep longer menus readable and let oversized itineraries continue without clipping. */
-.trip-paper:has(li:nth-child(4), p:nth-of-type(6), .itinerary-admin-instructions) {
-  font-size: 10.5pt;
-  & .trip-body { padding-block: 12px; }
-  & .trip-body h3 { margin-top: 12px; }
-  & .trip-body :is(p, li) { margin-top: 6px; }
+.trip-paper header { text-align: center; break-inside: avoid; }
+.trip-brand { display: flex; align-items: center; gap: 14pt; margin-bottom: calc(var(--space) * .65); }
+.trip-brand::before, .trip-brand::after {
+  content: ""; flex: 1; border-block: 1px solid var(--ope-sage); height: 3px;
 }
+.trip-brand img { width: 1.05in; height: auto; }
+.trip-paper header strong { font: italic 1.35em/1.2 Georgia, serif; color: var(--ope-muted-green); }
+.trip-paper header h2 {
+  font: bold 2em/1.04 Georgia, serif; letter-spacing: -.025em; text-wrap: balance;
+  color: var(--ope-forest); margin: 3pt 0 6pt;
+}
+.trip-paper header time { font-weight: bold; font-size: .84em; letter-spacing: .055em; text-transform: uppercase; }
+.trip-facts {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  margin-top: calc(var(--space) * .65); padding-block: calc(var(--item) + 2pt);
+  border-block: 1px solid var(--ope-sage); row-gap: 2pt; font-size: .93em;
+}
+.trip-facts b + b { border-left: 1px solid var(--ope-sage); padding-left: 9pt; margin-left: 9pt; }
+.trip-facts span { flex-basis: 100%; font-weight: bold; color: var(--ope-muted-green); text-wrap: balance; }
+.trip-paper .trip-body section, .trip-paper .trip-body ul { margin: 0; padding: 0; list-style: none; font: inherit; }
+.trip-body section { break-inside: avoid; }
+.trip-paper .trip-body h3 {
+  display: flex; align-items: center; gap: 6pt; color: var(--ope-forest);
+  font: bold 1.32em/1.2 Georgia, serif; margin: var(--space) 0 calc(var(--item) + 2pt); break-after: avoid;
+}
+.trip-body h3 svg { width: 1em; height: 1em; color: var(--ope-muted-green); stroke-width: 1.75; }
+.trip-body h3::after { content: ""; flex: 1; margin-left: 3pt; border-top: 1px solid var(--ope-sage); }
+.trip-body :is(p, li) { margin: 0; break-inside: avoid; }
+.trip-body :is(p + p, li + li) { margin-top: var(--item); }
+.trip-body :is(p, li) span { color: var(--ope-muted-green); }
+.trip-body li { position: relative; padding-left: 14pt; }
+.trip-body li::before {
+  content: ""; position: absolute; left: 4pt; top: .49em;
+  border: .15em solid var(--ope-muted-green); transform: rotate(45deg);
+}
+.trip-when {
+  display: grid; grid-template-columns: 5.2em minmax(0,1fr); gap: 1em;
+  break-inside: avoid; position: relative;
+}
+.trip-when:not(:last-child) { padding-bottom: calc(var(--item) + 3pt); }
+.trip-when time {
+  text-align: right; padding-right: .65em; font-weight: bold; font-size: .92em;
+  line-height: 1.42; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.trip-when::before {
+  content: ""; position: absolute; top: .4em; left: 5.2em; width: .5em; height: .5em;
+  transform: translateX(-50%); box-sizing: border-box; border: 1.5px solid var(--ope-muted-green); border-radius: 50%;
+}
+.trip-when:not(:last-child)::after {
+  content: ""; position: absolute; left: 5.2em; top: .9em; bottom: -.4em;
+  transform: translateX(-50%); border-left: 1px solid var(--ope-sage);
+}
+.trip-when:first-of-type::before, .trip-when:last-child::before { border-width: .25em; }
+.trip-when p + p { margin-top: 1.5pt; }
+
+/* Reserve more room for long menus and multi-activity events without clipping guest details. */
+.trip-paper[data-density="compact"] { --space: 12pt; --item: 3.5pt; font-size: 11pt; }
+.trip-paper[data-density="dense"] { --space: 9pt; --item: 2.5pt; font-size: 10.5pt; line-height: 1.25; }
+.trip-paper[data-density="dense"] .trip-brand img { width: .92in; }
 @media screen {
   .trip-copy[data-preview=false] { display: none; }
 }
@@ -102,5 +144,5 @@
   body:has(.trip-copy), .portal-shell:has(.trip-copy), .trip-copy { page: itinerary-card; background: white; }
   body:has(.trip-copy) > aside, .trip .trip-screen { display: none !important; }
   .portal-shell .portal-main.trip { display: block; margin: 0; padding: 0; }
-  .trip-paper { box-shadow: none; color: black; min-height: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .trip-paper { box-shadow: none; min-height: 0; box-decoration-break: clone; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
