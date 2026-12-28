@@ -6,6 +6,9 @@ import { isPrivateContractText } from "@/lib/operations/staff-contract-text";
 
 const NO_DRINKS = /^(?:none|n\/a|food[ -]only|(?:no|without)\s+(?:prepaid\s+)?(?:drinks?|beverages?)\b)|\b(?:not included|not listed|excluded|minimum|unverified)\b/i;
 const PACKAGE_DRINK = /^(?:soft drinks (?:included|free of charge)|(?:prepaid |preloaded )?drink (?:cards?|tickets?)|beverage package)\b/i;
+const DRINK_SERVICE = /\b(?:(?:drink|beverage) (?:cards?|tickets?|tokens?|vouchers?|packages?)|(?:open|hosted|cash) bar|bar (?:tab|package)|self[- ]pour)\b/i;
+const BEVERAGE = /\b(?:water|lemonade|tea|coffee|juice|punch|beers?|wines?|champagne|seltzers?|cocktails?|mocktails?|spirits?|cider|mimosas?|margaritas?|sangria)\b/i;
+const SODA_INCLUSION = /^(?:[\d,.]+ × )?(?:(?:soda|soft drinks?)(?: included| free of charge)?|free soda and juice for all guests)\.?$/i;
 
 function drinkSelections(lines: string[], cards: DrinkCard[] = []) {
   const unique = new Map<string, string>();
@@ -72,10 +75,25 @@ export function itineraryContractDrinks(plan: EventPlan, contract?: Pick<StaffCo
   return drinkSelections([...lines, ...inclusions.filter(line => drinkCard(line))], cards);
 }
 
+// Beverage groups can also contain the full food package and its descriptions.
+function isDrinkItem(line: string) {
+  if (SODA_INCLUSION.test(line) || /\b(?:food|platter|tray|seating)\b/i.test(line)) return false;
+  return DRINK_SERVICE.test(line) || BEVERAGE.test(line);
+}
+
+export function guestDrinkLines(event: ItineraryAsset) {
+  const edited = event.itinerary_edit?.fields.drinkLines;
+  if (edited?.length === 0) return [];
+  const lines = edited ?? drinkSelections(event.drink_options);
+  return [...lines.filter(isDrinkItem), "Soda included"];
+}
+
+// Keep saved text editable verbatim and don't pin the standard soda line to contract selections.
 export function itineraryDrinkLines(event: ItineraryAsset) {
-  if (event.itinerary_edit?.fields.drinkLines) return event.itinerary_edit.fields.drinkLines;
-  const lines = drinkSelections(event.drink_options);
-  return lines.length ? lines : ["Free soda and juice for all guests"];
+  const edited = event.itinerary_edit?.fields.drinkLines;
+  if (edited) return edited;
+  const drinks = drinkSelections(event.drink_options).filter(isDrinkItem);
+  return drinks.length ? drinks : ["Soda included"];
 }
 
 export function itineraryEntertainmentGroups(event: Pick<EventPlan, "entertainment">) {

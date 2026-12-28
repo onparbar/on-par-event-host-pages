@@ -16,7 +16,7 @@ import {
 } from "@/app/_components/PortalShell";
 import { formatEventDate } from "@/lib/event-format";
 import { ENTERTAINMENT_UPDATE_CHANNEL } from "@/lib/entertainment/live-updates";
-import { changedItinerarySections, itineraryDrinkLines, itineraryEntertainmentGroups } from "@/lib/itineraries/presentation";
+import { changedItinerarySections, guestDrinkLines, itineraryEntertainmentGroups } from "@/lib/itineraries/presentation";
 import type {
   EventPlan,
   EventPlanOperationalNote,
@@ -150,7 +150,7 @@ export function ItineraryDashboard({ event, contactFirstName }: {
 }) {
   const { moments, untimed } = itinerarySchedule(event);
   const instructions = event.itinerary_edit?.fields.special_instructions;
-  const drinks = itineraryDrinkLines(event);
+  const drinks = guestDrinkLines(event);
   const layoutWeight = moments.reduce((count, moment) => count + moment.lines.length, 0) +
     untimed.length + event.food.length + drinks.length + (instructions?.length ?? 0) +
     (untimed.length ? 2 : 0) + (instructions?.length ? 2 : 0) +
@@ -320,7 +320,7 @@ export default function ItinerariesClient({
   const needsReview =
     activeEvent.needs_review === true || reviewReasons.length > 0;
   const ready = Boolean(isOnline && activeEvent.revision?.ready);
-  const drinks = itineraryDrinkLines(activeEvent);
+  const drinks = guestDrinkLines(activeEvent);
   const activities = itineraryEntertainmentGroups(activeEvent);
   const revision = activeEvent.revision;
   const printLabel = ready ? "Print itinerary" : "Print review copy";

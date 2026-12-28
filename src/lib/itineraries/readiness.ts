@@ -11,7 +11,7 @@ import {
   itineraryReservationMatchesPlan,
   itinerarySnapshotMatchesPlan,
 } from "./entertainment";
-import { itineraryDrinkLines } from "./presentation";
+import { guestDrinkLines } from "./presentation";
 
 // A readable copy remains available after this window; it cannot claim to be current.
 export const ITINERARY_SYNC_FRESHNESS_HOURS = 24;
@@ -170,7 +170,7 @@ export function buildItineraryRevision(input: RevisionInput): NonNullable<Itiner
 
   const sections = {
     event: fingerprint({ id: plan.id, bookingId: plan.tripleseat_booking_id, name: plan.name, date: plan.date, time: plan.time, guests: plan.guest_count, rooms: plan.rooms, contactFirstName: input.contactFirstName ?? undefined }),
-    food: fingerprint({ food: plan.food, drinks: itineraryDrinkLines(plan) }),
+    food: fingerprint({ food: plan.food, drinks: guestDrinkLines(plan) }),
     entertainment: fingerprint({ displayed: plan.entertainment, reservations: reservations.map(reservationRevisionValue), sourceRevisions: snapshots.map((item) => [item.eventId, item.sourceUpdatedAt]).sort() }),
     seating: fingerprint({ planId: floorPlan?.id, version: floorPlan?.version, updatedAt: floorPlan?.updatedAt, status: floorPlan?.status, approvedAt: floorPlan?.approvedAt, event: floorEvent, reservations: floorReservations }),
     notes: fingerprint({ instructions: plan.special_instructions, notes: plan.operational_notes, reasons: plan.review_reasons }),

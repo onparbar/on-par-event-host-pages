@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ItineraryAsset } from "@/lib/event-plans/types";
 import { parseContractDocument } from "@/lib/operations/contract-document";
 import { EVENT_ORDER_MENU_EXPECTED, EVENT_ORDER_MENU_HTML } from "@/lib/operations/__tests__/fixtures/event-order-menu";
-import { itineraryContractDrinks, itineraryDrinkLines } from "../presentation";
+import { itineraryContractDrinks, guestDrinkLines } from "../presentation";
 
 const plan: ItineraryAsset = {
   id: 12345, name: "Example Party", date: "2026-12-10", day: "Thursday", time: "2:00 PM - 5:00 PM",
@@ -11,17 +11,32 @@ const plan: ItineraryAsset = {
 };
 const document = parseContractDocument(EVENT_ORDER_MENU_HTML, EVENT_ORDER_MENU_EXPECTED)!;
 const contract = { event: { ...document.event, guestCount: 150, time: plan.time, rooms: plan.rooms }, beverages: [], originalDocument: document };
-const fallback = ["Free soda and juice for all guests"];
+const fallback = ["Soda included"];
 
 describe("automatic itinerary drinks", () => {
   it.each([[], ["", " "], ["None"], ["No drink package listed on extracted BEO"], ["No drink cards"], ["Drink cards not included"]].map(drink_options => ({ drink_options })))("uses just the default without a contracted drink: $drink_options", ({ drink_options }) => {
-    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(fallback);
+    expect(guestDrinkLines({ ...plan, drink_options })).toEqual(fallback);
   });
 
-  it("keeps contracted selections, not the default, without inventing a card or value from a package", () => {
-    const drink_options = [" Food + Beverage package ", "Lemonade", "lemonade", "Iced tea"];
-    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(["Food + Beverage package", "Lemonade", "Iced tea"]);
-    expect(itineraryDrinkLines({ ...plan, drink_options: ["Soft drinks included"] })).toEqual(["Soft drinks included"]);
+  it("lists only drinks and one soda inclusion, without inventing a card or value from a package", () => {
+    const drink_options = [" Food + Beverage package ", "Lemonade", "lemonade", "Iced tea", "Soft drinks included.", "Soda included"];
+    expect(guestDrinkLines({ ...plan, drink_options })).toEqual(["Lemonade", "Iced tea", "Soda included"]);
+    expect(guestDrinkLines({ ...plan, drink_options: ["Soft drinks included"] })).toEqual(fallback);
+  });
+
+  it("keeps beverage service and quantities when food rows follow in the same contract group", () => {
+    const originalDocument = { ...document, drinkCards: [{ quantity: 100, valueCents: 2000 }], sections: [{ title: "Beverages" as const, items: [
+      { quantity: "100", description: ["The Full Course | TACO BAR - Food + Beverage", "Guaranteed seating accommodations for 2 hours.", "Soft drinks included"] },
+      { quantity: "3", description: ["Assorted Desserts", "A shareable assortment of eight sweet treats"] },
+      { quantity: "3", description: ["Wing Platter", "Deep fried traditional wings served with celery and served with ranch"] },
+      { quantity: "1", description: ["Veggie Tray", "Assorted fresh vegetables served with ranch dressing"] },
+      { quantity: "4", description: ["Drink tickets"] },
+      { quantity: null, description: ["Big Show private self-pour taps", "Hosted Bar", "Water station"] },
+    ] }] };
+    const drink_options = itineraryContractDrinks(plan, { ...contract, originalDocument });
+    expect(guestDrinkLines({ ...plan, drink_options })).toEqual([
+      "100 prepaid drink cards · $20 each", "4 × Drink tickets", "Big Show private self-pour taps", "Hosted Bar", "Water station", "Soda included",
+    ]);
   });
 
   it("uses only explicit beverage rows in the exact contract ahead of older plan drinks", () => {
@@ -39,7 +54,7 @@ describe("automatic itinerary drinks", () => {
 
   it("reads the separated beverage lines on a newer event order without leaking food, notes, prices or POC", () => {
     const drink_options = itineraryContractDrinks({ ...plan, drink_options: ["Food + Beverage package"] }, contract);
-    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(["150 prepaid drink cards · $15 each", "Food + Beverage package", "Soft drinks included."]);
+    expect(guestDrinkLines({ ...plan, drink_options })).toEqual(["150 prepaid drink cards · $15 each", "Soda included"]);
   });
 
   it("uses the newer menu's drink group only, including its actual quantities, instead of older plan drinks", () => {
@@ -61,7 +76,7 @@ describe("automatic itinerary drinks", () => {
 
   it("keeps separate card denominations and actual quantities even when they differ from the guest count", () => {
     const drink_options = itineraryContractDrinks({ ...plan, drink_options: ["12 × $20.00 Drink Cards", "1 x Prepaid Drink Card - $12.50", "Invoice $400", "Deposit $25 Drink Cards"] });
-    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(["12 prepaid drink cards · $20 each", "1 prepaid drink card · $12.50 each"]);
+    expect(guestDrinkLines({ ...plan, drink_options })).toEqual(["12 prepaid drink cards · $20 each", "1 prepaid drink card · $12.50 each", "Soda included"]);
   });
 
   it("keeps a package entitlement alongside separate beverage rows and ignores an older plan amount", () => {
@@ -86,7 +101,7 @@ describe("automatic itinerary drinks", () => {
       .replace("Includes a $15 preloaded drink card for each guest.", "Preloaded $25 RFID Card for each guest Soft drinks included");
     const originalDocument = parseContractDocument(html, EVENT_ORDER_MENU_EXPECTED)!;
     const drink_options = itineraryContractDrinks(plan, { ...contract, originalDocument });
-    expect(itineraryDrinkLines({ ...plan, drink_options })).toEqual(["26 prepaid drink cards · $25 each", "Soft drinks included."]);
+    expect(guestDrinkLines({ ...plan, drink_options })).toEqual(["26 prepaid drink cards · $25 each", "Soda included"]);
   });
 
   it("does not treat a negative beverage row as a card order", () => {

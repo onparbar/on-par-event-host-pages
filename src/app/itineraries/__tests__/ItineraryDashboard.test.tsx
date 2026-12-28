@@ -27,6 +27,7 @@ it("shows the contract greeting, count and drinks on screen and guest copy, reta
   expect(html.match(/Welcome, Taylor!/g)).toHaveLength(2);
   expect(html.match(/Lemonade/g)).toHaveLength(2);
   expect(html.match(/Iced tea/g)).toHaveLength(2);
+  expect(html.match(/<li>Soda included<\/li>/g)).toHaveLength(2);
   expect(html).not.toContain("Free soda");
   expect(html).toContain("20 guests");
   expect(html).toContain("Dessert Platter: 1");
@@ -47,14 +48,27 @@ it("shows the card count and face value in both the staff view and guest printou
   expect(html).not.toMatch(/Invoice|\$300|Free soda/);
 });
 
+it("keeps food in Food and prints only the cards and soda in Drinks on both copies", () => {
+  const food = ["100 × The Full Course | TACO BAR - Food + Beverage", "3 × Assorted Desserts", "3 × Wing Platter", "1 × Veggie Tray"];
+  const drink_options = ["100 prepaid drink cards · $20 each", ...food, "Guaranteed seating accommodations for 2 hours.",
+    "Soft drinks included", "Deep fried traditional wings served with celery and served with ranch", "Assorted fresh vegetables served with ranch dressing"];
+  const selectedItinerary = { ...event, food, drink_options };
+  const html = renderToStaticMarkup(createElement(ItinerariesClient, { items: [event], selectedItinerary }));
+  expect(html).toContain("<ul><li>100 prepaid drink cards · $20 each</li><li>Soda included</li></ul>");
+  expect(html).toContain('<h3>Drinks</h3><ul><li class="trip-drink-card">100 prepaid drink cards<strong>$20 each</strong></li><li>Soda included</li></ul>');
+  for (const item of food) expect(html.split(item)).toHaveLength(3);
+  expect(html).not.toMatch(/Guaranteed seating|Soft drinks included|served with/);
+});
+
 it("keeps each saved card quantity with its own value and never guesses a missing value", () => {
-  const drinkLines = ["1 prepaid drink card · $12.50 each", "8 prepaid drink cards · $20 each", "2 prepaid drink cards", "Iced tea"];
+  const drinkLines = ["1 prepaid drink card · $12.50 each", "8 prepaid drink cards · $20 each", "2 prepaid drink cards", "Iced tea", "Soft drinks included", "1 × Veggie Tray"];
   const edited = { ...event, itinerary_edit: { updatedAt: "2026-10-21T15:00:00Z", sourceUpdatedAt: null, fields: { drinkLines } } };
   const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: edited }));
   expect(html).toContain("1 prepaid drink card<strong>$12.50 each</strong>");
   expect(html).toContain("8 prepaid drink cards<strong>$20 each</strong>");
   expect(html).toContain('<li class="trip-drink-card">2 prepaid drink cards</li>');
-  expect(html).toContain("<li>Iced tea</li>");
+  expect(html).toContain("<li>Iced tea</li><li>Soda included</li>");
+  expect(html).not.toMatch(/Soft drinks included|Veggie Tray/);
 });
 
 it("pairs one full-height 4 × 11 feedback card with the guest itinerary even before opening preview", () => {
@@ -117,7 +131,7 @@ describe("printable itinerary card", () => {
 
   it("uses only the exact default without a beverage selection and leaves staff notes out", () => {
     const html = renderToStaticMarkup(createElement(ItineraryDashboard, { event: { ...event, special_instructions: ["Internal note"] } }));
-    expect(html).toContain("<li>Free soda and juice for all guests</li>");
+    expect(html).toContain("<h3>Drinks</h3><ul><li>Soda included</li></ul>");
     expect(html).toContain("Welcome!");
     expect(html).toContain("20 guests");
     expect(html).not.toContain("Internal note");
