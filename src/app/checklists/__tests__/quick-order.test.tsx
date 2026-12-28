@@ -8,7 +8,8 @@ const base: QuickOrderInput = { category: "food", key: "wings", quantity: "1", p
 describe("quick add-on ordering", () => {
   it("shows the three order categories and starts on paid food when no contracted bar is known", () => {
     const html = renderToStaticMarkup(createElement(AddOnQuickOrder, { eventName: "Redacted party", eventDate: "2026-11-03", disabled: false, isItemLocked: () => false, onSubmit: async () => "accepted" as const }));
-    expect(html.match(/data-kind="[^"]+" aria-pressed=/g)).toHaveLength(3);
+    expect(Array.from(html.matchAll(/data-kind="([^"]+)" aria-pressed=/g), match => match[1]))
+      .toEqual(["refills", "food", "entertainment"]);
     expect(html).toContain('data-kind="food" aria-pressed="true"');
     expect(html).toContain("Food add-ons");
     expect(html).toContain("Bar refills");

@@ -31,8 +31,8 @@ export type QuickOrderInput = {
 
 export type QuickOrderResult = "accepted" | "pending" | "error" | "uncertain";
 const categories = {
-  food: { label: "Food add-ons", icon: Utensils },
   refills: { label: "Bar refills", icon: RefreshCw },
+  food: { label: "Food add-ons", icon: Utensils },
   entertainment: { label: "Entertainment", icon: Ticket },
 };
 
