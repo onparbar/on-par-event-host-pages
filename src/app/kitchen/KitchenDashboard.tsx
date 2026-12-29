@@ -14,7 +14,7 @@ import type { EventFoodDelivery } from "@/lib/gotab/delivery";
 import { KitchenSheetViewport } from "./KitchenSheetViewport";
 import { kitchenAssignedEventStaff, kitchenFoodRunnerPrefill, type KitchenSheetChecklist } from "./staff-prefill";
 import { subscribeStaffingUpdates } from "@/lib/staffing/live-updates";
-import { servingChafingSetup } from "@/lib/operations/setup";
+import { servingChafingSetup, type ServingChafingSetup } from "@/lib/operations/setup";
 import {
   useCallback,
   useEffect,
@@ -2346,7 +2346,7 @@ export function KitchenChecklistSheet({
     </span>
   );
   const tableProps = {
-    sections: visibleSections, labels: categoryLabels, checklist, formatQuantity, formatTimestamp: formatPreppedTimestamp,
+    sections: visibleSections, labels: categoryLabels, checklist, servingSetup, formatQuantity, formatTimestamp: formatPreppedTimestamp,
     pending: (key: string) => isPreppedPending(key) || isCompletionPending(key) || isReadinessPending(key),
   };
   const paper = (
@@ -2554,6 +2554,7 @@ export function KitchenChecklistSheet({
                 onReadyChange={onReadyChange}
                 onPreppedChange={onPreppedChange}
                 ruleVersion={checklist.ruleVersion}
+                servingSetup={servingSetup}
                 section={section}
               />
             ))}
@@ -2841,6 +2842,7 @@ function ChecklistSection({
   onReadyChange,
   onPreppedChange,
   ruleVersion,
+  servingSetup,
   section,
 }: {
   completedItemKeys: ReadonlySet<string>;
@@ -2863,6 +2865,7 @@ function ChecklistSection({
     employeeName: string,
   ) => void;
   ruleVersion: string;
+  servingSetup: ServingChafingSetup | null;
   section: KitchenChecklistSection;
 }) {
   const categoryClassName = categoryClassNames[section.category];
@@ -2874,6 +2877,7 @@ function ChecklistSection({
         </th>
       </tr>
       {section.rows.map((row) => {
+        const serving = servingSetup?.pans[row.key] ?? row;
         const readinessKey = quantityAwareReadinessKey({
           itemKey: row.key,
           quantity: row.quantity,
@@ -2967,12 +2971,12 @@ function ChecklistSection({
                   onOpenDescription?.({
                     foodName: row.foodName,
                     description:
-                      row.description ||
+                      serving.description ||
                       "No additional food description is available.",
                     quantity: row.quantity,
                     unit: row.unit,
-                    numberOfPans: row.numberOfPans,
-                    panSize: row.panSize,
+                    numberOfPans: serving.numberOfPans,
+                    panSize: serving.panSize,
                   })
                 }
                 type="button"
@@ -2980,8 +2984,8 @@ function ChecklistSection({
                 {row.foodName}
               </button>
             </td>
-            <td data-label="Number of pans">{row.numberOfPans ?? "—"}</td>
-            <td data-label="Pan size">{row.panSize ?? "—"}</td>
+            <td data-label="Number of pans">{serving.numberOfPans ?? "—"}</td>
+            <td data-label="Pan size">{serving.panSize ?? "—"}</td>
             <td data-label="Quantity">{formatQuantity(row)}</td>
           </tr>
         );

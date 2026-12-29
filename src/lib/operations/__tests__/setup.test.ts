@@ -34,7 +34,7 @@ describe("contract-driven event setup", () => {
   it("reuses pan packing, includes ranch/marinara/BBQ, and does not double already doubled standalone chafers", () => {
     const setup = contractSetup(event);
     expect(setup.food).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: "Chicken Tenders", quantity: 128, pans: 8, panSize: "1/3" }),
+      expect.objectContaining({ name: "Chicken Tenders", quantity: 128, pans: 1, panSize: "1/3" }),
       expect.objectContaining({ name: "Ranch", quantity: 3 }),
       expect.objectContaining({ name: "Marinara Sauce", quantity: 1 }),
       expect.objectContaining({ name: "BBQ Sauce", quantity: 3 }),
@@ -77,16 +77,16 @@ describe("contract-driven event setup", () => {
 
   it("separates the approved Taco Bar and wing/tender serving layout from all prepared pans", () => {
     const setup = contractSetup({ ...event, guest_count: 17, food: ["17 × The Full Course", "Taco Bar", "1 × Chicken Tender Platter", "1 × Wing Platter", "1 × Veggie Tray"] });
-    expect(setup.chafingDishes).toBe(3);
+    expect(setup.chafingDishes).toBe(2);
     expect(setup.servingSetup?.chafingDishes).toBe(2);
     expect(setup.servingSetup?.instructions).toEqual([
-      "Wings and chicken tenders share one serving chafing dish: one 1/2 pan of each.",
-      "Keep the extra 1/2 pan of wings and extra 1/2 pan of chicken tenders for refills; prepare the full purchased quantities.",
-      "Taco Bar uses one serving chafing dish; keep its remaining prepared pans for refills.",
+      "Taco Bar uses one serving chafing dish per line; keep its remaining prepared pans for refills.",
+      "Chicken Tenders + Wings: one 1/2 pan each in one shared chafing dish.",
+      "Prepare the full quantity and hold extra food for refills.",
     ]);
     expect(setup.food).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: "Chicken Tenders", quantity: 64, pans: 2, panSize: "1/2" }),
-      expect.objectContaining({ name: "Wings", quantity: 64, pans: 2, panSize: "1/2" }),
+      expect.objectContaining({ name: "Chicken Tenders", quantity: 64, pans: 1, panSize: "1/2" }),
+      expect.objectContaining({ name: "Wings", quantity: 64, pans: 1, panSize: "1/2" }),
       expect.objectContaining({ name: "Beef", quantity: 5, pans: 1, panSize: "1/3" }),
       expect.objectContaining({ name: "Chicken", quantity: 5, pans: 2, panSize: "1/3" }),
       expect.objectContaining({ name: "Black Beans", quantity: 1, pans: 2, panSize: "1/3" }),
@@ -104,7 +104,7 @@ describe("contract-driven event setup", () => {
     expect(kitchen.chafingDishes.total).toBe(3);
     expect(kitchen).toEqual(original);
     expect(servingChafingSetup({ ...kitchen, event: { ...kitchen.event, sourceUpdatedAt: null } })).toBeNull();
-    expect(servingChafingSetup({ ...kitchen, liveFoodAddOns: [{ itemKey: "wings", foodName: "Wings", description: "Refill", quantity: 1, unit: "pans", numberOfPans: 1, panSize: "1/2", sourceUpdatedAt: event.source_updated_at! }] })).toBeNull();
+    expect(servingChafingSetup({ ...kitchen, liveFoodAddOns: [{ itemKey: "wings", foodName: "Wings", description: "Refill", quantity: 1, unit: "pans", numberOfPans: 1, panSize: "1/2", sourceUpdatedAt: event.source_updated_at! }] })).toEqual(plan);
     expect(servingChafingSetup({ ...kitchen, warnings: [...kitchen.warnings, { code: "SPECIAL_NOTE_REQUIRES_REVIEW", message: "Serving override needs verification", requiresReview: true, scope: "event" }] })).toBeNull();
     const savedShape = { ...kitchen, event: { ...kitchen.event, sourceUpdatedAt: "10/6/2026 2:52 PM" }, warnings: [...kitchen.warnings, { code: "SPECIAL_NOTE_REQUIRES_REVIEW" as const, message: "Special contract note requires kitchen review: Needs Review: Tripleseat booking contract data could not be verified. Review the source event.", requiresReview: true, scope: "event" as const }] };
     const savedBefore = structuredClone(savedShape);
@@ -113,13 +113,18 @@ describe("contract-driven event setup", () => {
   });
 
   it.each([
-    { guest_count: 101, food: ["101 × The Full Course + Taco Bar", "1 × Chicken Tender Platter", "1 × Wing Platter"] },
-    { guest_count: 201, food: ["201 × The Full Course + Taco Bar", "1 × Chicken Tender Platter", "1 × Wing Platter"] },
-    { food: ["17 × The Full Course + Taco Bar", "2 × Chicken Tender Platter", "1 × Wing Platter"] },
-    { food: ["17 × The Full Course + Taco Bar", "1 × Chicken Tender Platter", "1 × Wing Platter", "1 × Fry Platter"] },
-    { food: ["17 × The Full Course + Wing Bar", "1 × Chicken Tender Platter", "1 × Wing Platter"] },
+    [101, "Taco Bar", 4],
+    [201, "Taco Bar", 6],
+    [17, "Taco Bar", 2],
+    [17, "Wing Bar", 2],
+    [17, "Appetizer Bar", 2],
+  ] as const)("keeps bar equipment separate for %i guests with %s", (guest_count, bar, dishes) => {
+    const setup = contractSetup({ ...event, guest_count, food: [guest_count + " × The Full Course + " + bar, "2 × Chicken Tender Platter", "1 × Wing Platter"] });
+    expect(setup.servingSetup?.chafingDishes).toBe(dishes);
+  });
+
+  it.each([
     { food: ["17 × The Full Course + Taco Bar", "Chicken Tender Platter", "1 × Wing Platter"] },
-    { needs_review: true, food: ["17 × The Full Course + Taco Bar", "1 × Chicken Tender Platter", "1 × Wing Platter"] },
     { source_updated_at: null, food: ["17 × The Full Course + Taco Bar", "1 × Chicken Tender Platter", "1 × Wing Platter"] },
   ])("does not extrapolate the serving layout to unapproved or unresolved combinations: %j", (changes) => {
     expect(contractSetup({ ...event, guest_count: 17, ...changes }).servingSetup).toBeNull();
@@ -146,7 +151,7 @@ describe("contract-driven event setup", () => {
   });
 
   it("retains the exact prior fingerprints for unrelated serving arrangements", () => {
-    const setup = contractSetup(event);
+    const setup = contractSetup({ ...event, food: ["1 × Veggie Tray"] });
     expect(setup.servingSetup).toBeNull();
     expect(setupTaskFingerprint(event, "chaffing-dishes-placed", setup)).toBe(JSON.stringify(["contract-setup-v1", KITCHEN_RULE_CONFIG.ruleVersion, [setup.chafingDishes, setup.food]]));
     expect(setupTaskFingerprint(event, "chaffing-dishes-clean", setup)).toBe(JSON.stringify(["contract-setup-v1", KITCHEN_RULE_CONFIG.ruleVersion, setup.chafingDishes]));

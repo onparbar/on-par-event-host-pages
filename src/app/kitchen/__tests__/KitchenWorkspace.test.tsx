@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { REDACTED_KBR_APPETIZER_EVENT } from "@/lib/kitchen/__tests__/fixtures/kbr-appetizer-331";
 import { generateKitchenChecklist } from "@/lib/kitchen/rules";
+import { kitchenProductionTotals } from "@/lib/kitchen/production";
 import { quantityAwareReadinessKey } from "@/lib/kitchen/readiness";
 import type { KitchenChecklist } from "@/lib/kitchen/types";
 import { ChecklistPanel } from "../KitchenDashboard";
@@ -21,6 +22,32 @@ function render(checklist: KitchenChecklist, events: KitchenChecklist[] = [check
 }
 
 describe("Kitchen workspace", () => {
+  it("shows the serving layout for taco bar and wings on screen and in print without resetting prep", () => {
+    const checklist = generateKitchenChecklist({
+      eventId: 72, eventName: "Redacted taco event", localDate: "2027-01-02", startTime: "6:00 PM", endTime: "8:00 PM",
+      guestCount: 16, status: "DEFINITE", room: "VIP 1, VIP 2", sourceUpdatedAt: "2026-12-29T15:00:00Z",
+      specialNotes: ["Needs Review: Tripleseat booking contract data could not be verified. Review the source event."],
+      selections: [
+        { name: "The Full Course", quantity: 16, isFood: true }, { name: "Taco Bar", quantity: 1, isFood: true },
+        { name: "Wing Platter", quantity: 1, isFood: true },
+      ],
+    });
+    const wings = checklist.sections.flatMap(section => section.rows).find(row => row.key === "platter-wings")!;
+    checklist.completedItemKeys = [quantityAwareReadinessKey({ ...wings, itemKey: wings.key, ruleVersion: checklist.ruleVersion })];
+    const before = structuredClone(checklist);
+    const { screen, print } = render(checklist);
+    for (const html of [screen, print]) {
+      expect(html).toContain("64 each</td><td>2 × 1/2 pans");
+      expect(html).not.toContain("4 × 1/3 pans");
+    }
+    expect(screen).toContain("2 chafing dishes");
+    expect(screen).toContain("1 of 9 ready");
+    expect(print).toContain("Serving chafing dishes</span><strong>2</strong>");
+    expect(kitchenProductionTotals([checklist]).totals.find(total => total.foodName === "Wings"))
+      .toMatchObject({ quantity: 64, remainingQuantity: 0, pans: 2, panSize: "1/2" });
+    expect(checklist).toEqual(before);
+  });
+
   it("distinguishes simultaneous parties by ID and lists current prep progress only on screen", () => {
     const first = generateKitchenChecklist(REDACTED_KBR_APPETIZER_EVENT);
     const second = structuredClone(first);

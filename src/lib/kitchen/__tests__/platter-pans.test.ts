@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { KITCHEN_RULE_CONFIG } from "../config";
-import { getPlatterPanAllocation } from "../platter-pans";
+import { getPlatterPanAllocation, groupHotPlatterTypes } from "../platter-pans";
+
+describe("serving pans per distinct hot platter type", () => {
+  it.each([
+    [0, []], [1, [2]], [2, [2]], [3, [3]], [4, [2, 2]], [5, [3, 2]], [6, [3, 3]],
+  ] as const)("fills chafing dishes for %i types without adding dishes for repeats", (count, capacities) => {
+    const types = ["wings", "tenders", "kegs", "mozzarella", "fries", "sixth"].slice(0, count);
+    const groups = groupHotPlatterTypes([...types, ...types]);
+    expect(groups.map(group => group.foods.length)).toEqual(capacities);
+    expect(groups.map(group => group.panSize)).toEqual(capacities.map(size => size === 2 ? "1/2" : "1/3"));
+    expect(groups.flatMap(group => group.foods)).toEqual(count === 1 ? ["wings", "wings"] : types);
+  });
+});
 
 describe("approved platter pan formulas", () => {
   const formulas = [

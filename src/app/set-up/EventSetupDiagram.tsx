@@ -71,6 +71,7 @@ export default function EventSetupDiagram({
         <p className={styles.totals}>
           {plan.servingLines === 1 ? "1 serving line · 2 marble carts · " : plan.servingLines === 2 ? "2 lines · 2 carts per line · " : "Serving lines need review · "}
           {plan.plates === null ? "Plate total needs review" : `${plan.plates} plates · event total`}
+          {plan.chafingDishesPerLine !== null && plan.chafingDishesPerLine > 0 ? ` · ${plan.chafingDishesPerLine} chafing dish${plan.chafingDishesPerLine === 1 ? "" : "es"}${plan.servingLines === 1 ? "" : " per line"}` : ""}
           {plan.tacoStands === null ? " · Taco-stand total needs review" : plan.tacoStands > 0 ? ` · ${plan.tacoStands} taco stands · event total` : ""}
         </p>
       </div>

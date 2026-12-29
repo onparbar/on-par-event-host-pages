@@ -58,7 +58,7 @@ describe("read-only event setup drafts", () => {
     const layout = buildSetupLayout(plan);
     expect(layout.templateId).toBe("taco-bar");
     expect(layout.additionalFood).toEqual(["1 × Chicken Tender Platter", "1 × Wing Platter", "1 × Veggie Tray"]);
-    expect(layout.chafingDishes).toBe(3);
+    expect(layout.chafingDishes).toBe(2);
     expect(layout.servingChafingDishes).toBe(2);
     expect(layout.review.join(" ")).toContain("has not been assigned an approved table position");
     expect(layout.review.join(" ")).toContain("existing calculation calls for 2");

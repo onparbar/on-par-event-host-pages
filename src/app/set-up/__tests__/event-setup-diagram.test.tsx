@@ -222,7 +222,7 @@ describe("event-specific whole-table equipment mockups", () => {
   });
 
   it("puts overflow dessert and its tongs on the cocktail surface without duplicating them on the buffet", () => {
-    const value = buildEventServingPlan({ ...twoChaferEvent, guest_count: 35, food: ["35 × The Front Nine + Appetizer Bar", "4 × Wing Platter", "1 × Veggie Tray", "1 × Dessert Platter"] });
+    const value = buildEventServingPlan({ ...twoChaferEvent, guest_count: 35, food: ["35 × The Front Nine + Appetizer Bar", "4 × Wing Platter", "1 × Chicken Tender Platter", "1 × Fry Platter", "1 × Tater Keg Platter", "1 × Veggie Tray", "1 × Dessert Platter"] });
     const html = render(value);
     const figures = photoFigures(html);
     expect(value.objects.filter((item) => item.kind === "chafer")).toHaveLength(3);

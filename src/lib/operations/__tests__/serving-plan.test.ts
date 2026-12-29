@@ -26,34 +26,47 @@ describe("deterministic event serving plan", () => {
     expect(contractSetup(event)).toEqual(prep);
     expect(event).toEqual(before);
   });
-  it.each([0, 1, 2, 3, 4, 5, 7, 10])("packs %i purchased hot platters into a triple then pairs, separate from prep pans", (quantity) => {
+  it.each([0, 1, 2, 3, 4, 5, 7, 10])("serves %i purchased platters of one kind without multiplying the pans", (quantity) => {
     const food = quantity ? [`${quantity} × Tater Keg Platter`] : [];
     const event = { ...base, food };
     const prep = contractSetup(event);
     const before = structuredClone(event);
     const result = buildEventServingPlan(event);
     const dishes = result.objects.filter((item) => item.kind === "chafer");
-    expect(result.chafingDishesPerLine).toBe(quantity === 0 ? 0 : quantity % 2 ? Math.max(1, (quantity - 1) / 2) : quantity / 2);
-    expect(dishes).toHaveLength(quantity === 0 ? 0 : quantity % 2 ? 1 + Math.max(0, (quantity - 3) / 2) : quantity / 2);
+    expect(result.chafingDishesPerLine).toBe(quantity ? 1 : 0);
+    expect(dishes).toHaveLength(quantity ? 1 : 0);
     const pans = dishes.flatMap((item) => item.children?.filter((child) => child.kind === "pan") ?? []);
-    expect(pans).toHaveLength(quantity);
-    expect(pans.map((item) => item.contents)).toEqual(Array.from({ length: quantity }, () => ["Tater Kegs"]));
-    for (const [index, dish] of dishes.entries()) {
-      const group = dish.children!.filter((item) => item.kind === "pan");
-      expect(group.map((item) => item.panSize)).toEqual(group.map(() => index === 0 && quantity % 2 ? "1/3" : "1/2"));
-      expect(dish.children!.filter((item) => item.kind === "utensils").map((item) => item.quantity)).toEqual([group.length, group.length]);
+    expect(pans.map((item) => item.contents)).toEqual(quantity ? [["Tater Kegs"], ["Tater Kegs"]] : []);
+    expect(pans.map((item) => item.panSize)).toEqual(quantity ? ["1/2", "1/2"] : []);
+    for (const dish of dishes) {
+      expect(dish.children!.filter((item) => item.kind === "utensils").map((item) => item.quantity)).toEqual([2, 2]);
       expect(dish.description).toContain("hold remaining prepared pans for refills");
     }
     expect(contractSetup(event)).toEqual(prep);
     expect(event).toEqual(before);
   });
 
-  it("counts platter quantities, not distinct food names, and sums duplicate kinds", () => {
+  it("counts each hot food once across both repeated rows and platter multipliers", () => {
     const dishes = chafers(["1 × Wing Platter", "2 × Wing Platter", "2 × Chicken Tender Platter"]);
-    expect(dishes).toHaveLength(2);
-    expect(dishes[0].contents).toEqual(["Chicken Tenders", "Chicken Tenders", "Wings"]);
-    expect(dishes[1].contents).toEqual(["Wings", "Wings"]);
-    expect(dishes.flatMap((item) => item.children!.filter((child) => child.kind === "pan"))).toHaveLength(5);
+    expect(dishes).toHaveLength(1);
+    expect(dishes[0].contents).toEqual(["Chicken Tenders", "Wings"]);
+    expect(dishes[0].children!.filter((child) => child.kind === "pan").map((pan) => pan.panSize)).toEqual(["1/2", "1/2"]);
+  });
+
+  it.each([
+    { types: 3, groups: [["1/3", "1/3", "1/3"]] },
+    { types: 4, groups: [["1/2", "1/2"], ["1/2", "1/2"]] },
+    { types: 5, groups: [["1/3", "1/3", "1/3"], ["1/2", "1/2"]] },
+  ])("matches the kitchen pan assignments for $types distinct hot foods", ({ types, groups }) => {
+    const food = ["2 × Tater Keg Platter", "2 × Chicken Tender Platter", "1 × Mozzarella Stick Platter", "1 × Wing Platter", "1 × Fry Platter"].slice(0, types);
+    const dishes = chafers(food);
+    const setup = contractSetup({ ...base, food });
+    const pans = dishes.map((dish) => dish.children!.filter((child) => child.kind === "pan"));
+    expect(pans.map((group) => group.map((pan) => pan.panSize))).toEqual(groups);
+    expect(dishes).toHaveLength(setup.chafingDishes!);
+    for (const pan of pans.flat()) {
+      expect(setup.food.find((row) => row.name === pan.contents[0])).toMatchObject({ pans: 1, panSize: pan.panSize });
+    }
   });
 
   it("keeps veggie and dessert platters on plates/risers outside the hot-platter count", () => {
@@ -128,7 +141,7 @@ describe("deterministic event serving plan", () => {
     expect(station.children?.find((item) => item.id === "sauce-ranch")?.description).toContain("2 approved Ranch containers with 2 matching spoons are counted from other selected food");
     expect(result.review.join(" ")).toContain("additional quantity required for Wing Bar is not approved");
     expect(result.source).toEqual({ eventId: event.source_event_id, updatedAt: event.source_updated_at, eventRuleVersion: event.rule_version, rawSelections: event.food });
-    expect(result.ruleVersion).toBe("event-serving-2026-11-05.1");
+    expect(result.ruleVersion).toBe(EVENT_SERVING_RULE_VERSION);
     expect(contractSetup(event)).toEqual(prep);
     expect(event).toEqual(before);
     expect(buildEventServingPlan(event)).toEqual(result);

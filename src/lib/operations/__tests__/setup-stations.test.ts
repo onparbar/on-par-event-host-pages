@@ -61,7 +61,7 @@ describe("equipment stations", () => {
   it("separates cocktail table support from extra illustration panels", () => {
     const { rows } = setup(["35 × The Front Nine + Taco Bar", "1 × Chicken Tender Platter", "1 × Dessert Platter"], 35);
     expect(rows.filter((row) => row.id === "dessert-support-table")).toHaveLength(1);
-    const large = setup(["10 × Wing Platter", "10 × Chicken Tender Platter"]);
+    const large = setup(["40 × The Front Nine + Taco Bar", "10 × Wing Platter", "10 × Chicken Tender Platter", "1 × Tater Keg Platter", "1 × Fry Platter"]);
     expect(large.mockup.tableCount).toBeGreaterThan(1);
     expect(large.rows.filter((row) => row.id === "buffet-table").map((row) => row.items[0].quantity)).toEqual([1]);
     expect(large.rows.some((row) => row.id === "dessert-support-table")).toBe(false);

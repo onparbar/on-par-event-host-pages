@@ -1,10 +1,16 @@
 import type { EventPlan } from "@/lib/event-plans/types";
 import type { EventChecklistState } from "@/lib/checklist-model";
 import { KITCHEN_RULE_CONFIG } from "@/lib/kitchen/config";
+import { groupHotPlatterTypes } from "@/lib/kitchen/platter-pans";
+import { resolveKitchenLiveFoodAddOns } from "@/lib/kitchen/addons";
 import { generateKitchenChecklist } from "@/lib/kitchen/rules";
-import type { KitchenChecklist, KitchenSourceSelection } from "@/lib/kitchen/types";
+import type { KitchenChecklist, KitchenChecklistRow, KitchenFoodKey, KitchenSourceSelection } from "@/lib/kitchen/types";
 
-type ServingChafingSetup = { chafingDishes: number; instructions: string[] };
+export type ServingChafingSetup = {
+  chafingDishes: number;
+  instructions: string[];
+  pans: Partial<Record<KitchenFoodKey, Pick<KitchenChecklistRow, "numberOfPans" | "panSize" | "description">>>;
+};
 
 export type ContractSetup = {
   purchasedFood: string[];
@@ -29,27 +35,42 @@ function selectionsFromPlan(value: string): KitchenSourceSelection[] {
 /** Approved serving layout; prep quantities and all-pan capacity remain unchanged. */
 export function servingChafingSetup(checklist: KitchenChecklist): ServingChafingSetup | null {
   const guests = checklist.event.guestCount;
-  if (!Number.isInteger(guests) || guests === null || guests < 1 || guests > KITCHEN_RULE_CONFIG.barTables.doubleAboveGuestCount
-    || !Number.isFinite(Date.parse(checklist.event.sourceUpdatedAt ?? "")) || checklist.liveFoodAddOns.length > 0
-    || checklist.selectedBars.length !== 1 || checklist.selectedBars[0] !== "taco"
-    || checklist.chafingDishes.total === null
+  if (!Number.isInteger(guests) || guests === null || guests < 1
+    || !Number.isFinite(Date.parse(checklist.event.sourceUpdatedAt ?? ""))
+    || checklist.chafingDishes.total === null || checklist.chafingDishes.bars === null
     || checklist.warnings.some((warning) => ["UNKNOWN_FOOD_ITEM", "INVALID_SELECTION_QUANTITY", "CONFLICTING_QUANTITY", "UNAPPROVED_PLATTER_QUANTITY", "UNAPPROVED_PLATTER_PACKING", "SOURCE_STALE", "SOURCE_SYNC_FAILED"].includes(warning.code)
       // Keep the generated missing-document warning visible without treating it as a serving-layout override.
       || warning.code === "SPECIAL_NOTE_REQUIRES_REVIEW" && warning.message !== "Special contract note requires kitchen review: Needs Review: Tripleseat booking contract data could not be verified. Review the source event.")) return null;
   const standalone = checklist.normalizedSelections.filter((selection) => !selection.kinds.some((kind) => kind.startsWith("package:")) && selection.kinds.some((kind) => kind.startsWith("platter:") || kind === "dessert"));
   if (standalone.some((selection) => !selection.quantityProvided || !Number.isInteger(selection.quantity) || selection.quantity < 1)) return null;
-  const hotPlatters = checklist.normalizedSelections.flatMap((selection) => selection.kinds
-    .filter((kind) => KITCHEN_RULE_CONFIG.platter.rules[kind]?.hot)
-    .map((kind) => ({ kind, quantity: selection.quantity, provided: selection.quantityProvided })));
-  const halfPanPair = ["platter-wings", "platter-chicken-tenders"].every((key) => checklist.sections
-    .flatMap((section) => section.rows).some((row) => row.key === key && row.numberOfPans === 2 && row.panSize === "1/2"));
-  // Do not extrapolate this layout to other foods, quantities, or mirrored setups.
-  if (hotPlatters.length !== 2 || !["platter:wings", "platter:chicken-tenders"].every((kind) => hotPlatters.some((item) => item.kind === kind && item.quantity === 1 && item.provided)) || !halfPanPair) return null;
-  return { chafingDishes: 2, instructions: [
-    "Wings and chicken tenders share one serving chafing dish: one 1/2 pan of each.",
-    "Keep the extra 1/2 pan of wings and extra 1/2 pan of chicken tenders for refills; prepare the full purchased quantities.",
-    "Taco Bar uses one serving chafing dish; keep its remaining prepared pans for refills.",
-  ] };
+  const kinds = new Set<string>(checklist.normalizedSelections.flatMap(selection => selection.kinds));
+  for (const { calculation } of resolveKitchenLiveFoodAddOns(checklist.liveFoodAddOns)) {
+    if (calculation.kind === "platter") kinds.add(calculation.platterKind);
+  }
+  const platters = Object.entries(KITCHEN_RULE_CONFIG.platter.rules)
+    .filter(([kind, rule]) => rule.hot && kinds.has(kind))
+    .map(([, rule]) => rule);
+  if (!platters.length) return null;
+
+  const groups = groupHotPlatterTypes(platters.map(rule => rule.rowKey));
+  const pans: ServingChafingSetup["pans"] = {};
+  const instructions: string[] = [];
+  const lines = guests > KITCHEN_RULE_CONFIG.barTables.doubleAboveGuestCount ? 2 : 1;
+  if (checklist.selectedBars.includes("taco") && checklist.chafingDishes.bars === lines) {
+    instructions.push("Taco Bar uses one serving chafing dish per line; keep its remaining prepared pans for refills.");
+  }
+  for (const { foods, panSize } of groups) {
+    const names = [...new Set(foods)].map(key => platters.find(rule => rule.rowKey === key)!.foodName);
+    const description = names.length === 1
+      ? `${names[0]}: two 1/2 pans in one chafing dish.`
+      : `${names.join(" + ")}: one ${panSize} pan each in one shared chafing dish.`;
+    instructions.push(description);
+    for (const key of foods) pans[key] = { numberOfPans: names.length === 1 ? 2 : 1, panSize, description };
+  }
+  // Appetizer Bar is counted in the kitchen's hot pans, not its separate bar count.
+  const chafingDishes = checklist.chafingDishes.bars + lines * (groups.length + Number(checklist.selectedBars.includes("appetizer")));
+  instructions.push((lines === 2 ? "Repeat the layout on both lines. " : "") + "Prepare the full quantity and hold extra food for refills.");
+  return { chafingDishes, instructions, pans };
 }
 
 export function contractSetup(event: EventPlan): ContractSetup {
@@ -85,13 +106,17 @@ export function contractSetup(event: EventPlan): ContractSetup {
   // The kitchen already mirrors bars above 100 and doubles all chafers above 200.
   // Mirror standalone equipment once here without multiplying an existing doubling.
   const existingLargeMultiplier = guestsVerified && event.guest_count > KITCHEN_RULE_CONFIG.chafingSetup.doubleAboveGuestCount ? KITCHEN_RULE_CONFIG.chafingSetup.largeEventMultiplier : 1;
+  const servingSetup = !quantitiesKnown || unknownMapping ? null : servingChafingSetup(kitchen);
   const chafingDishes = !quantitiesKnown || unknownMapping || kitchen.chafingDishes.bars === null || kitchen.chafingDishes.hotPlatters === null ? null
-    : kitchen.chafingDishes.bars + kitchen.chafingDishes.hotPlatters * (mirrored && existingLargeMultiplier === 1 ? 2 : 1);
-  const servingSetup = chafingDishes === null || event.needs_review ? null : servingChafingSetup(kitchen);
+    : servingSetup?.chafingDishes ?? kitchen.chafingDishes.bars + kitchen.chafingDishes.hotPlatters * (mirrored && existingLargeMultiplier === 1 ? 2 : 1);
   return {
     purchasedFood: [...event.food], foodTables: selections.length ? guestsVerified ? multiplier : null : 0,
     mirrored, chafingDishes, servingSetup, tongs, sauceContainers, spoons: sauceContainers,
-    food: kitchen.sections.flatMap((section) => section.rows.map((row) => ({ name: row.foodName, quantity: quantitiesKnown && !unknownMapping ? row.quantity : null, unit: row.unit, pans: quantitiesKnown && !unknownMapping ? row.numberOfPans : null, panSize: row.panSize }))),
+    food: kitchen.sections.flatMap((section) => section.rows.map((row) => {
+      const serving = servingSetup?.pans[row.key] ?? row;
+      return { name: row.foodName, quantity: quantitiesKnown && !unknownMapping ? row.quantity : null, unit: row.unit,
+        pans: quantitiesKnown && !unknownMapping ? serving.numberOfPans : null, panSize: serving.panSize };
+    })),
     review: [...new Set(review)],
   };
 }

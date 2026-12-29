@@ -147,16 +147,17 @@ describe("event Set Up guide", () => {
     expect(serving).toContain('method="dialog"');
     expect(serving).not.toContain("<dialog open");
   });
-  it("builds platter-only service with the required model targets and item picker", () => {
+  it("uses a single shared chafer for five purchased platters of two hot foods", () => {
     const html = render([{ ...event, food: ["3 × Wing Platter", "2 × Chicken Tender Platter", "1 × Veggie Tray", "1 × Dessert Platter"] }]);
     const serving = html.split('aria-label="Event serving layout"')[1].split("</section>")[0];
     expect(serving).toContain('value="platter-chafer-1"');
-    expect(serving).toContain('value="platter-chafer-2"');
+    expect(serving).not.toContain('value="platter-chafer-2"');
     expect(serving).toContain('data-serving-object="platter-chafer-1"');
-    expect(serving).toContain('data-serving-object="platter-chafer-2"');
-    expect(serving).toContain('value="platter-chafer-1-pan-3"');
-    expect(serving).toContain("1/3 pan");
+    expect(serving).not.toContain('data-serving-object="platter-chafer-2"');
+    expect(serving).not.toContain('value="platter-chafer-1-pan-3"');
+    expect(serving).not.toContain("1/3 pan");
     expect(serving).toContain("1/2 pan");
+    expect(html).toContain(">Chicken Tenders</span><span>Wings</span>");
     expect(serving).toContain('value="cold-platter-dessert"');
     expect(serving).toContain('value="cold-platter-veggie"');
     expect(html).not.toContain("Food needing setup review");
@@ -212,12 +213,12 @@ describe("event Set Up guide", () => {
     const html = render([appetizerEvent]);
     expect(html).toContain('aria-label="Event serving layout"');
     expect(html).toContain('src="/setup/appetizer-wings-dessert-reference-v1.png"');
-    expect(setup.servingSetup).toBeNull();
+    expect(setup.servingSetup?.chafingDishes).toBe(2);
     const prep = html.split('aria-label="Purchased food and prep quantities"')[1].split("</section>")[0];
     for (const food of setup.purchasedFood) expect(prep).toContain(food);
     for (const food of setup.food) {
       expect(prep).toContain(food.quantity === null ? "Needs review" : `${food.quantity} ${food.unit}`);
-      if (food.pans !== null) expect(prep).toContain(`${food.pans}${food.panSize ? ` × ${food.panSize} pans` : " pans"}`);
+      if (food.pans !== null) expect(prep).toContain(`${food.pans}${food.panSize ? ` × ${food.panSize}` : ""} ${food.pans === 1 ? "pan" : "pans"}`);
     }
     expect(html).toContain("all purchased food and kitchen prep quantities remain unchanged");
     expect(html).toContain("Food-service standard: use two marble serving carts");
@@ -239,17 +240,33 @@ describe("event Set Up guide", () => {
     for (const food of setup.purchasedFood) expect(prep).toContain(food);
     for (const food of setup.food) {
       expect(prep).toContain(food.quantity === null ? "Needs review" : `${food.quantity} ${food.unit}`);
-      if (food.pans !== null) expect(prep).toContain(`${food.pans}${food.panSize ? ` × ${food.panSize} pans` : " pans"}`);
+      if (food.pans !== null) expect(prep).toContain(`${food.pans}${food.panSize ? ` × ${food.panSize}` : ""} ${food.pans === 1 ? "pan" : "pans"}`);
     }
     expect(plan).toEqual(before);
   });
+  it("shows two chafing dishes for a 16-guest Taco Bar with one Wing Platter, including the printed setup guide", () => {
+    const html = render([{ ...event, guest_count: 16, food: ["16 × The Full Course + Taco Bar", "1 × Wing Platter"] }]);
+    const printed = html.split(">Build the serving line</h3>")[1].split("</div>")[0];
+    expect(html).toContain("2 chafing dishes");
+    expect(html).toContain("1 chafer · 3 × 1/3 pans");
+    expect(html).toContain("1 chafer · 2 × 1/2 pans");
+    expect(html).toContain("Hot platter pans are for initial service per line");
+    expect(html).toContain(">Wings</th><td>64 each</td><td>2 × 1/2 pans</td>");
+    expect(html).toContain('data-serving-object="taco-chafer"');
+    expect(html).toContain('data-serving-object="platter-chafer-1"');
+    expect(html).not.toContain("platter-chafer-2");
+    expect(html).toContain("64 each");
+    expect(html).toContain(">Wings</span><span>Wings</span>");
+    expect(printed).toContain("Wings in both 1/2 pans");
+    expect(printed).not.toContain("Wings · 1/3 pan");
+  });
   it("keeps the whole serving layout visible across continuation views without changing the purchased quantities", () => {
-    const html = render([{ ...event, food: ["10 × Wing Platter"] }]);
+    const html = render([{ ...event, food: ["17 × The Front Nine + Taco Bar", "10 × Wing Platter", "1 × Tater Keg Platter", "1 × Chicken Tender Platter", "1 × Fry Platter"] }]);
     expect(html).toContain('aria-label="Whole table mockup"');
     expect(html).toContain('aria-label="Whole table mockup 2"');
     expect(html).toContain("Layout continuation 2");
-    expect(html).toContain('data-serving-object="platter-chafer-5"');
-    expect(html).toContain('value="platter-chafer-5"');
+    expect(html).toContain('data-serving-object="platter-chafer-2"');
+    expect(html).toContain('value="platter-chafer-2"');
     expect(html).toContain("10 × Wing Platter");
     expect(html).toContain("these views do not change the event’s food-table reservation or purchased quantities");
     expect(html).not.toContain("20 × Wing Platter");

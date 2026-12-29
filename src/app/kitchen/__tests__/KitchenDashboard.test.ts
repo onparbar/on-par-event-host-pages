@@ -166,7 +166,7 @@ describe("kitchen checklist day layout", () => {
     const original = structuredClone(checklist);
     const html = renderToStaticMarkup(createElement(KitchenChecklistSheet, { checklist, bwaSaveState: "idle" }));
     expect(html).toContain("Serving chafing dishes</span><strong>2</strong>");
-    expect(html).toContain("Wings and chicken tenders share one serving chafing dish: one 1/2 pan of each.");
+    expect(html).toContain("Chicken Tenders + Wings: one 1/2 pan each in one shared chafing dish.");
     expect(html).toContain("Taco Bar uses one serving chafing dish");
     expect(html).toContain("remaining prepared pans for refills");
     expect(html).toContain("Tripleseat booking contract data could not be verified");

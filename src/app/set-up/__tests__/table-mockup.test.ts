@@ -49,12 +49,12 @@ describe("event-specific whole-table composition", () => {
   });
 
   it("draws the two-half-pan and three-third-pan groups with matching tools", () => {
-    const result = buildTableMockup(plan(["3 × Wing Platter", "2 × Chicken Tender Platter"]));
+    const result = buildTableMockup(plan(["3 × Wing Platter", "2 × Chicken Tender Platter", "1 × Tater Keg Platter", "1 × Mozzarella Stick Platter", "1 × Fry Platter"]));
     expect(result.art.filter((item) => item.sprite === 5)).toHaveLength(1);
     expect(result.art.filter((item) => item.sprite === 4)).toHaveLength(1);
     expect(result.art.filter((item) => item.sprite === 7)).toHaveLength(10);
     expect(result.art.filter((item) => item.sprite === 15)).toHaveLength(0);
-    expect(result.art.filter((item) => item.sprite === 8)).toHaveLength(2);
+    expect(result.art.filter((item) => item.sprite === 8)).toHaveLength(3);
     expect(result.targets.filter((target) => target.item.id === "sauce-station")).toHaveLength(1);
     expect(result.targets.find((target) => target.item.id === "sauce-bbq")?.item.quantity).toBe(5);
     expect(result.targets.find((target) => target.item.id === "sauce-ranch")?.item.quantity).toBe(5);
@@ -130,11 +130,11 @@ describe("event-specific whole-table composition", () => {
   });
 
   it("spills genuinely dense menus onto additional boards with bounded compact sizes and no repeated carts", () => {
-    const large = buildTableMockup(plan(["10 × Wing Platter", "10 × Chicken Tender Platter"]));
+    const large = buildTableMockup(plan(["15 × The Front Nine + Taco Bar", "10 × Wing Platter", "10 × Chicken Tender Platter", "1 × Tater Keg Platter", "1 × Fry Platter"]));
     expect(large.tableCount).toBeGreaterThan(1); expect(large.crowded).toBe(true);
-    expect(large.targets.filter((target) => target.item.kind === "chafer")).toHaveLength(10);
+    expect(large.targets.filter((target) => target.item.kind === "chafer")).toHaveLength(3);
     expect(large.art.filter((item) => item.sprite === 15)).toHaveLength(0);
-    expect(large.art.filter((item) => item.sprite === 8)).toHaveLength(2);
+    expect(large.art.filter((item) => item.sprite === 8 && item.key.startsWith("sauce-"))).toHaveLength(2);
     expect(large.targets.filter((target) => target.item.id === "sauce-station")).toHaveLength(1);
     expect(large.targets.find((target) => target.item.id === "sauce-station")?.item.quantity).toBe(40);
     expect(large.art.find((item) => item.sprite === 4)?.width).toBeGreaterThanOrEqual(20);
@@ -170,7 +170,7 @@ describe("event-specific whole-table composition", () => {
     const exact = ["55 × The Front Nine + Appetizer Bar", "2 × Wing Platter", "2 × Dessert Platter"];
     expect(buildTableMockup(plan([...exact, "1 × Unmapped Buffet"], 55)).referenceImage).toBeUndefined();
     expect(buildTableMockup(plan([...exact, "1 × Veggie Tray"], 55)).referenceImage).toBeUndefined();
-    expect(buildTableMockup(plan(["55 × The Front Nine + Appetizer Bar", "1 × Wing Platter", "2 × Dessert Platter"], 55)).referenceImage).toBeUndefined();
+    expect(buildTableMockup(plan(["55 × The Front Nine + Appetizer Bar", "1 × Wing Platter", "2 × Dessert Platter"], 55)).referenceImage).toBe("/setup/appetizer-wings-dessert-reference-v1.png");
   });
 
   it("retains unresolved equipment descriptions without inventing a sauce container count", () => {
@@ -214,7 +214,7 @@ describe("event-specific whole-table composition", () => {
   });
 
   it("does not create a dessert-only rectangular continuation for dense menus", () => {
-    const source = plan(["10 × Wing Platter", "10 × Chicken Tender Platter", "2 × Dessert Platter"]), result = buildTableMockup(source);
+    const source = plan(["15 × The Front Nine + Taco Bar", "10 × Wing Platter", "10 × Chicken Tender Platter", "1 × Tater Keg Platter", "1 × Fry Platter", "2 × Dessert Platter"]), result = buildTableMockup(source);
     expect(result.tableCount).toBeGreaterThan(1);
     for (let index = 0; index < result.tableCount; index += 1) expect(result.targets.some((target) => target.tableIndex === index && target.item.kind === "chafer")).toBe(true);
     expect(result.targets.filter((target) => target.item.id === "cold-platter-dessert")).toHaveLength(1);

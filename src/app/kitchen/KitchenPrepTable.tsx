@@ -2,12 +2,14 @@ import { Fragment, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { kitchenProgress } from "@/lib/kitchen/production";
 import { quantityAwareReadinessKey } from "@/lib/kitchen/readiness";
+import type { ServingChafingSetup } from "@/lib/operations/setup";
 import type { KitchenCategory, KitchenChecklist, KitchenChecklistRow, KitchenChecklistSection } from "@/lib/kitchen/types";
 import sheet from "./KitchenSheet.module.css";
 
 type Props = {
   print?: boolean;
   checklist: KitchenChecklist;
+  servingSetup: ServingChafingSetup | null;
   sections: KitchenChecklistSection[];
   labels: Record<KitchenCategory, string>;
   prep?: string;
@@ -22,13 +24,13 @@ type Props = {
 
 const stages = ["Prepped", "Verified", "Ready"] as const;
 
-function pans({ numberOfPans, panSize }: KitchenChecklistRow) {
+function pans({ numberOfPans, panSize }: Pick<KitchenChecklistRow, "numberOfPans" | "panSize">) {
   if (numberOfPans == null) return panSize ? `— × ${panSize} pan` : "—";
   return `${numberOfPans}${panSize ? " × " + panSize : ""} ${numberOfPans === 1 ? "pan" : "pans"}`;
 }
 
 export function KitchenPrepTable({
-  checklist, sections, labels, print, prep = "", verifier, formatQuantity, formatTimestamp, pending, onPrep, onVerify, onReady,
+  checklist, servingSetup, sections, labels, print, prep = "", verifier, formatQuantity, formatTimestamp, pending, onPrep, onVerify, onReady,
 }: Props) {
   const [only, setOnly] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
@@ -92,6 +94,7 @@ export function KitchenPrepTable({
             {rows.map(item => {
               const { key, row, prepped, verified, done, audit } = item;
               if (only && done) return null;
+              const serving = servingSetup?.pans[row.key] ?? row;
               return <Fragment key={key}>
                 <tr className={sheet.row} data-ready={done}>
                   <th scope="row">
@@ -100,7 +103,7 @@ export function KitchenPrepTable({
                     </button>}
                     {prepped && <small>{audit?.employeeName || "Employee not recorded"} · {pending(key) && !audit?.preppedAt ? "Saving…" : formatTimestamp(audit?.preppedAt ?? null)}</small>}
                   </th>
-                  <td>{formatQuantity(row)}</td><td>{pans(row)}</td>
+                  <td>{formatQuantity(row)}</td><td>{pans(serving)}</td>
                   {stages.map((stage, i) => <td key={stage}>
                     {print ? <span className={sheet.box}>{[prepped, verified, done][i] ? "✓" : ""}</span> : <label>
                       <input type="checkbox" aria-label={`Mark ${row.foodName} ${stage.toLowerCase()}${i === 1 ? " by a different person" : ""}`}
@@ -111,7 +114,7 @@ export function KitchenPrepTable({
                   </td>)}
                 </tr>
                 {detail === key && <tr className={sheet.detail}><td colSpan={6}>
-                  {row.description || "No additional food description is available."}
+                  {serving.description || "No additional food description is available."}
                 </td></tr>}
               </Fragment>;
             })}

@@ -1,6 +1,7 @@
 import type { EventPlan } from "@/lib/event-plans/types";
 import { KITCHEN_RULE_CONFIG } from "@/lib/kitchen/config";
 import { normalizeKitchenSelections } from "@/lib/kitchen/normalize";
+import { groupHotPlatterTypes } from "@/lib/kitchen/platter-pans";
 import type { NormalizedKitchenSelection } from "@/lib/kitchen/types";
 import { contractSetup } from "./setup";
 
@@ -29,7 +30,7 @@ export type EventServingPlan = {
   source: { eventId: string; updatedAt: string | null; eventRuleVersion: string | null; rawSelections: string[] };
 };
 
-export const EVENT_SERVING_RULE_VERSION = "event-serving-2026-11-05.1";
+export const EVENT_SERVING_RULE_VERSION = "event-serving-2026-12-29.1";
 const positiveInteger = (value: number) => Number.isSafeInteger(value) && value > 0;
 
 function object(id: string, kind: ServingObject["kind"], label: string, description: string, quantity: number | null, unit: string, contents: string[] = [], children?: ServingObject[]): ServingObject {
@@ -41,7 +42,8 @@ function utensils(id: string, side: "Left" | "Right", tongs: number, spoons = 0)
 }
 
 function chafer(id: string, label: string, foods: string[], panSize: "1/2" | "1/3", tongs = foods.length, spoons = 0) {
-  return object(id, "chafer", label, `Serving contents: ${foods.join(", ")}. This shows serving pans only; prepare the full purchased quantities and hold remaining prepared pans for refills.`, 1, "chafing dish per serving line", [...foods], [
+  const contents = foods.length === 2 && foods[0] === foods[1] ? `${foods[0]} in both ${panSize} pans` : foods.join(", ");
+  return object(id, "chafer", label, `Serving contents: ${contents}. This shows serving pans only; prepare the full purchased quantities and hold remaining prepared pans for refills.`, 1, "chafing dish per serving line", [...foods], [
     ...foods.map((food, index) => ({ ...object(`${id}-pan-${index + 1}`, "pan", `${food} · ${panSize} pan`, `${food} in one ${panSize} serving pan. This is not the full purchased platter or its total prepared-pan count.`, 1, "serving pan", [food]), panSize })),
     utensils(`${id}-utensils-left`, "Left", tongs, spoons),
     utensils(`${id}-utensils-right`, "Right", tongs, spoons),
@@ -178,18 +180,13 @@ export function buildEventServingPlan(event: EventPlan): EventServingPlan {
       if (!dessert) addSauce("Ranch", total);
     } else {
       const rule = KITCHEN_RULE_CONFIG.platter.rules[kind];
-      hotFoods.push(...Array.from({ length: total }, () => rule.foodName));
+      hotFoods.push(rule.foodName);
       if (kind === "platter:chicken-tenders" || kind === "platter:wings") { addSauce("BBQ", total); addSauce("Ranch", total); }
       if (kind === "platter:mozzarella-sticks") addSauce("Marinara", total);
     }
   }
-  let offset = 0;
-  let number = 1;
-  while (offset < hotFoods.length) {
-    const thirds = offset === 0 && hotFoods.length % 2 === 1;
-    const capacity = thirds ? 3 : 2;
-    objects.push(chafer(`platter-chafer-${number}`, `Platter chafing dish ${number}`, hotFoods.slice(offset, offset + capacity), thirds ? "1/3" : "1/2"));
-    offset += capacity; number += 1;
+  for (const [index, { foods, panSize }] of groupHotPlatterTypes(hotFoods).entries()) {
+    objects.push(chafer(`platter-chafer-${index + 1}`, `Platter chafing dish ${index + 1}`, foods, panSize));
   }
   if (sauceCounts.size || unresolvedSauces.size) {
     const sauces = [...new Set([...sauceCounts.keys(), ...unresolvedSauces])].map((name) => {
@@ -206,7 +203,8 @@ export function buildEventServingPlan(event: EventPlan): EventServingPlan {
   if (servingLines === 2) review.push("Mirror serving equipment on two food tables. Split the purchased food, plates, taco stands and sauce totals across the lines; do not double purchased quantities.");
   return {
     status: !labels.length ? "no-food" : review.length || unplaced.size ? "needs-review" : "ready",
-    ruleVersion: EVENT_SERVING_RULE_VERSION,
+    // Leave other events' equipment progress on the original serving rules.
+    ruleVersion: hotFoods.length ? EVENT_SERVING_RULE_VERSION : "event-serving-2026-11-05.1",
     servingLines, plates, tacoStands,
     chafingDishesPerLine: unplaced.size ? null : objects.filter((item) => item.kind === "chafer").length,
     objects, review: [...new Set(review)], unplacedFood: [...unplaced],
