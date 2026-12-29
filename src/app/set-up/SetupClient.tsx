@@ -27,9 +27,22 @@ export default function SetupClient({ events, date, sourceWarning = "", reviewOn
   const event = checklistEventForSelection(events, requestedEventId, activeEventId);
 
   if (!ready) return <PortalShell sectionTitle="Set Up" sectionSubtitle="Table layouts & equipment" mainClassName="page"><p role="status">Loading the selected event…</p></PortalShell>;
+  const eventControls = <div className={styles.eventRow} key={event?.id}>
+    <SetupDateNavigation date={event?.date ?? date} />
+    <label className={styles.eventSelect}><span>Event</span>
+      <select disabled={!event} value={event ? event.source_event_id ?? String(event.id) : ""} onChange={(change) => {
+        const selected = events.find((item) => (item.source_event_id ?? String(item.id)) === change.target.value);
+        if (selected) { setActiveEventId(selected.id); selectEvent(operationalEventFromPlan(selected)); }
+      }}>
+        {event ? events.map((item) => <option key={item.source_event_id ?? item.id} value={item.source_event_id ?? String(item.id)}>{item.name} · {formatEventDate(item.date)} · {item.time}</option>)
+          : <option value="">{requestedEventId ? "Event unavailable" : "No events available"}</option>}
+      </select>
+    </label>
+  </div>;
+
   if (!event) return <PortalShell sectionTitle="Set Up" sectionSubtitle="Table layouts & equipment" mainClassName="page">
     <PortalPageHeader eyebrow="Event preparation" title="Event Set Up" description="Choose an event to view its setup requirements." />
-    <div className={styles.eventRow}><SetupDateNavigation date={date} /></div>
+    {eventControls}
     {sourceWarning ? <p className={styles.notice} role="alert">{sourceWarning}</p> : null}
     <section className={styles.card}><h2>{requestedEventId ? "The selected event is unavailable" : "No events available"}</h2><p>{requestedEventId ? "No different party has been substituted. Check the event date or choose another event." : "No active events were returned for this date. Refresh the source from the existing Kitchen or Floor Plans sync controls if needed."}</p>{requestedEventId ? <button type="button" onClick={clearEvent}>Choose another event</button> : null}</section>
   </PortalShell>;
@@ -54,16 +67,7 @@ export default function SetupClient({ events, date, sourceWarning = "", reviewOn
         <button className={styles.printButton} type="button" onClick={() => window.print()}><Printer />Print guide</button>
       </div>
     </header>
-    <details className={styles.browse} key={event.id}>
-      <summary>Change date or event <ChevronDown /></summary>
-      <div className={styles.eventRow}>
-        <SetupDateNavigation date={event.date} />
-        <label className={styles.eventSelect}><span>Event</span><select value={event.source_event_id ?? String(event.id)} onChange={(change) => {
-          const selected = events.find((item) => (item.source_event_id ?? String(item.id)) === change.target.value);
-          if (selected) { setActiveEventId(selected.id); selectEvent(operationalEventFromPlan(selected)); }
-        }}>{events.map((item) => <option key={item.source_event_id ?? item.id} value={item.source_event_id ?? String(item.id)}>{item.name} · {formatEventDate(item.date)} · {item.time}</option>)}</select></label>
-      </div>
-    </details>
+    {eventControls}
     {sourceWarning ? <p className={styles.notice} role="alert">{sourceWarning}</p> : null}
     {layout.mirrored ? <p className={styles.notice}>Two food tables are indicated by the current guest-count rule. Plan mirrored service, but do not double the purchased food quantities. Final table placement still needs confirmation.</p> : null}
     {servingPlan.status !== "no-food" ?

@@ -48,6 +48,15 @@ describe("event Set Up guide", () => {
     expect(html).not.toContain("Deposit paid by card.");
     expect(html).toContain("Ask a manager");
   });
+  it("keeps the date and event controls visible together outside any disclosure", () => {
+    const html = render([event, ...basicBarEvents]);
+    const controls = html.split("<details")[0];
+    expect(controls).toContain('aria-label="Browse setup by date"');
+    expect(controls).toContain("View day");
+    expect(controls).toContain("<select");
+    expect(controls).toContain(basicBarEvents[1].name);
+    expect(html).not.toContain("Change date or event");
+  });
   it("offers a date-only GET navigation without carrying the old event identity", () => {
     const html = render();
     const form = html.match(/<form[^>]*aria-label="Browse setup by date"[\s\S]*?<\/form>/)?.[0] ?? "";
@@ -66,6 +75,7 @@ describe("event Set Up guide", () => {
     expect(html).toContain('aria-label="Browse setup by date"');
     expect(html).toContain('value="2026-12-18"');
     expect(html).toContain("No events available");
+    expect(html).toContain("<select disabled");
     expect(html).toContain("Source warning retained");
     expect(context.bridge).not.toHaveBeenCalled();
   });
@@ -74,6 +84,7 @@ describe("event Set Up guide", () => {
     const html = render([event], "", "2026-12-18");
     expect(html).toContain('value="2026-12-18"');
     expect(html).toContain("The selected event is unavailable");
+    expect(html).toContain(">Event unavailable</option>");
     expect(html).not.toContain("Purchased food &amp; prep quantities");
     expect(context.bridge).not.toHaveBeenCalled();
   });
