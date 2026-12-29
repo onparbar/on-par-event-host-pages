@@ -8,6 +8,7 @@ import type { KitchenChecklist, KitchenChecklistRow, KitchenFoodKey, KitchenSour
 
 export type ServingChafingSetup = {
   chafingDishes: number;
+  servingLines: 1 | 2;
   instructions: string[];
   pans: Partial<Record<KitchenFoodKey, Pick<KitchenChecklistRow, "numberOfPans" | "panSize" | "description">>>;
 };
@@ -70,7 +71,7 @@ export function servingChafingSetup(checklist: KitchenChecklist): ServingChafing
   // Appetizer Bar is counted in the kitchen's hot pans, not its separate bar count.
   const chafingDishes = checklist.chafingDishes.bars + lines * (groups.length + Number(checklist.selectedBars.includes("appetizer")));
   instructions.push((lines === 2 ? "Repeat the layout on both lines. " : "") + "Prepare the full quantity and hold extra food for refills.");
-  return { chafingDishes, instructions, pans };
+  return { chafingDishes, servingLines: lines, instructions, pans };
 }
 
 export function contractSetup(event: EventPlan): ContractSetup {

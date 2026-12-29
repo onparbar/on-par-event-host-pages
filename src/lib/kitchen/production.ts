@@ -33,6 +33,7 @@ export function kitchenProductionTotals(checklists: readonly KitchenChecklist[])
           continue;
         }
         const { panSize, numberOfPans } = serving?.pans[row.key] ?? row;
+        const lines = serving?.pans[row.key] ? serving.servingLines : 1;
         const id = JSON.stringify([row.key, row.unit, panSize, readyBy, checklist.ruleVersion, checklist.needsReview]);
         const ready = checklist.completedItemKeys.includes(quantityAwareReadinessKey({
           itemKey: row.key, quantity: row.quantity, numberOfPans: row.numberOfPans,
@@ -45,7 +46,7 @@ export function kitchenProductionTotals(checklists: readonly KitchenChecklist[])
         };
         total.quantity += row.quantity;
         if (!ready) total.remainingQuantity += row.quantity;
-        total.pans = total.pans === null || numberOfPans === null ? null : total.pans + numberOfPans;
+        total.pans = total.pans === null || numberOfPans === null ? null : total.pans + numberOfPans * lines;
         total.events.push({ id: String(checklist.event.eventId), name: checklist.event.name, quantity: row.quantity, ready });
         totals.set(id, total);
       }

@@ -15,6 +15,18 @@ function sheet(id: string, readyBy = "2026-10-21T17:45:00"): KitchenChecklist {
 }
 
 describe("kitchen production totals", () => {
+  it.each([[100, 2], [101, 4]])("counts hot platter pans across serving lines for %i guests without multiplying food or bar pans", (guestCount, pans) => {
+    const taco = MOCK_KITCHEN_EVENTS[0];
+    const event = generateKitchenChecklist({
+      ...taco, guestCount,
+      selections: [...taco.selections, { name: "Wing Platter", quantity: 1, isFood: true }],
+    });
+    const { totals } = kitchenProductionTotals([event]);
+    expect(totals.find(item => item.foodName === "Wings")).toMatchObject({ quantity: 64, remainingQuantity: 64, pans, panSize: "1/2" });
+    const beef = event.sections.flatMap(section => section.rows).find(row => row.foodName === "Beef")!;
+    expect(totals.find(item => item.foodName === "Beef")?.pans).toBe(beef.numberOfPans);
+  });
+
   it("combines identical definitions while keeping party portions", () => {
     const result = kitchenProductionTotals([sheet("a"), sheet("b")]);
     expect(result.totals).toHaveLength(1);
