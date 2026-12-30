@@ -114,9 +114,79 @@ describe("full-event seating coverage", () => {
   });
 
   it("preserves verified VIP couch capacity and the VIP-only food exception", () => {
-    const vip = { ...event, tripleseatEventId: "vip-booking-1", guestCount: 20, contractedAreaIds: ["vip-1"] };
-    expect(summarizeEventSeating(vip, [row("vip-1", { reservationType: "room" })])).toMatchObject({ coveredCapacity: 20, fullEventCoverage: true, foodRequired: 0 });
-    expect(summarizeEventSeating(vip, [row("vip-1")])).toMatchObject({ coveredCapacity: 20, fullEventCoverage: true });
+    const vip = { ...event, tripleseatEventId: "vip-booking-1", guestCount: 16, contractedAreaIds: ["vip-1"] };
+    expect(summarizeEventSeating(vip, [row("vip-1", { reservationType: "room" })])).toMatchObject({ coveredCapacity: 16, fullEventCoverage: true, foodRequired: 0 });
+    expect(summarizeEventSeating(vip, [row("vip-1")])).toMatchObject({ coveredCapacity: 16, fullEventCoverage: true });
+    expect(summarizeEventSeating({ ...vip, guestCount: 17 }, [row("vip-1")])).toMatchObject({ seatsNeeded: 1, fullEventCoverage: false });
+  });
+
+  it("requires the full VIP 1 base before using overflow and counts only one shared wall across VIPs", () => {
+    const vip = { ...event, guestCount: 53, contractedAreaIds: ["vip-1"] };
+    const front = [row("vip-1"), ...[1, 2, 3, 4].map((n) => row(`vip1-extra-front-${n}`))];
+    const base = [...front, row("vip1-extra-convo", { reservationType: "room" })];
+    expect(summarizeEventSeating(vip, [...front, row("wat-table-1"), row("wat-table-2")])).toMatchObject({
+      fullEventCoverage: false, issues: [expect.stringContaining("first 52 guests")],
+    });
+    expect(summarizeEventSeating(vip, [...base, row("level-up-square-6")])).toMatchObject({ coveredCapacity: 56, fullEventCoverage: true });
+    const vip2 = [row("vip-2"), row("vip2-extra-bowling-table"), row("vip1-conversation-wall")];
+    expect(summarizeEventSeating({ ...vip, contractedAreaIds: ["vip-1", "vip-2"] }, [
+      ...base, ...vip2, row("vip1-conversation-wall", { id: "duplicate" }),
+    ])).toMatchObject({ assignedCapacity: 90, coveredCapacity: 90 });
+  });
+
+  it("counts the five private rooms individually or as part of the Big Show, never both", () => {
+    const party = { ...event, guestCount: 100, contractedAreaIds: ["big-show-karaoke"] };
+    const rooms = ["disco-room", "prime-room", "royal-room", "gem-room", "ocean-room"]
+      .map((id) => row(id, { reservationType: "room", source: "manual", lockedByUser: true }));
+    const show = row("big-show-karaoke", { reservationType: "room" });
+    const food = row("karaoke-food", { reservationType: "food-table", label: "F" });
+    const reservations = [...rooms, show, food];
+    expect(distinctPhysicalSeatingCapacity(rooms)).toBe(74);
+    expect(distinctPhysicalSeatingCapacity(reservations)).toBe(100);
+    expect(summarizeEventSeating(party, reservations)).toMatchObject({
+      assignedCapacity: 100, coveredCapacity: 100, fullEventCoverage: true, foodAssigned: 1,
+    });
+    const larger = { ...party, guestCount: 101 };
+    expect(validateFloorPlan({ ...plan(reservations), events: [larger] }, [], [], []))
+      .toContainEqual(expect.objectContaining({ code: "SEATING_CAPACITY", status: "Failed", blocking: true }));
+    expect(summarizeEventSeating(party, [...rooms, { ...show, endAt: EARLY }])).toMatchObject({
+      assignedCapacity: 100, coveredCapacity: 74, gaps: [{ startAt: EARLY, endAt: END, availableSeats: 74, missingSeats: 26 }],
+    });
+  });
+
+  it("does not count a Big Show or room occupied by another party in the same footprint", () => {
+    const show = row("big-show-karaoke", { reservationType: "room" });
+    const room = row("gem-room", { reservationType: "room" });
+    const food = row("karaoke-food", { reservationType: "food-table", label: "F" });
+    const party = { ...event, contractedAreaIds: ["big-show-karaoke"] };
+    expect(summarizeEventSeating(party, [show, { ...room, floorPlanEventId: "other" }]).coveredCapacity).toBe(0);
+    expect(summarizeEventSeating(party, [room, food, { ...show, floorPlanEventId: "other" }]))
+      .toMatchObject({ coveredCapacity: 0, foodAssigned: 0 });
+  });
+
+  it("caps a full buyout at 500 even with individual rooms and dining tables assigned", () => {
+    const party = { ...event, guestCount: 500, contractedAreaIds: ["facility"], fullBuyout: true };
+    const reservations = [
+      row("facility", { reservationType: "room" }), row("vip-1"), row("big-show-karaoke"), row("prime-room"),
+      ...seats(), row("main-food-1", { reservationType: "food-table" }), row("main-food-2", { reservationType: "food-table" }),
+    ];
+    expect(distinctPhysicalSeatingCapacity(reservations)).toBe(500);
+    expect(summarizeEventSeating(party, reservations)).toMatchObject({
+      assignedCapacity: 500, coveredCapacity: 500, fullEventCoverage: true, foodAssigned: 2,
+    });
+    expect(summarizeEventSeating({ ...party, guestCount: 501 }, reservations)).toMatchObject({ fullEventCoverage: false, seatsNeeded: 1 });
+    const statusBuyout = { ...party, contractedAreaIds: ["vip-1"] };
+    expect(validateFloorPlan({ ...plan(reservations), events: [statusBuyout] }, [], [], []))
+      .toEqual(expect.arrayContaining(["SEATING_CAPACITY", "SEATING_LOCATION"].map((code) => expect.objectContaining({ code, status: "Passed" }))));
+  });
+
+  it("protects a contracted facility from conflicting reservations even without the separate buyout flag", () => {
+    const party = { ...event, contractedAreaIds: ["facility"] };
+    const other = { ...event, id: "other" };
+    const reservations = [row("facility", { reservationType: "room" }), row("gem-room", { floorPlanEventId: other.id })];
+    expect(summarizeEventSeating(party, reservations)).toMatchObject({ assignedCapacity: 500, coveredCapacity: 0 });
+    expect(detectFloorPlanConflicts({ ...plan(reservations), events: [party, other] }))
+      .toContainEqual(expect.objectContaining({ areaId: "facility", blocking: true }));
   });
 
   it("shows the correct New York date for a coverage gap crossing midnight", () => {

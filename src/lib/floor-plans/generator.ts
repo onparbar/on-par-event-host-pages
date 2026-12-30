@@ -1,7 +1,6 @@
 import {
   bigShowSharedFootprint,
   floorPlanAreaBelongsToSection,
-  floorPlanSeatingAreaEligible,
   foodTablesNearArea,
   getFloorPlanArea,
   getPhysicalFloorPlanAreaId,
@@ -15,7 +14,7 @@ import {
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
 import { detectFloorPlanConflicts, floorPlanAreaTimeOverlap } from "./conflicts";
 import { isConnectedSeating, searchSeatingCombination } from "./seating-search";
-import { distinctPhysicalSeatingCapacity, summarizeEventSeating } from "./seating-summary";
+import { distinctPhysicalSeatingCapacity, eventSeatingAreaEligible, summarizeEventSeating } from "./seating-summary";
 import { reservationTimingSource } from "./reservation-state";
 import type {
   FloorPlanArea,
@@ -128,7 +127,7 @@ function eventBaseReservations(
     return unavailable.has("facility") || unavailable.has(physicalId) || sharedBigShowAreaUnavailable(physicalId) || excludedChoices.has(`${purpose}:${physicalId}`);
   };
   const contractedAreas = event.contractedAreaIds.filter(
-    (areaId) => areaId !== "facility" && getFloorPlanArea(areaId),
+    (areaId) => getFloorPlanArea(areaId),
   );
   const onParBookingAreaIds = new Set(
     event.source.onParBookingAreaIds ?? [],
@@ -147,17 +146,19 @@ function eventBaseReservations(
   if (seatingContractedAreas.length && existing.some((item) =>
     item.floorPlanEventId === event.id && (item.source === "manual" || item.lockedByUser || item.placementOverride) &&
     distinctPhysicalSeatingCapacity([item]) > 0 &&
-    !floorPlanSeatingAreaEligible(item.areaId, event.contractedAreaIds, event.guestCount),
+    !eventSeatingAreaEligible(event, item.areaId),
   )) {
     issues.push({ eventId: event.id, code: "assignments-preserved", blocking: true,
       message: `${event.name}: staff placed seating outside the contracted area. Review the location before adding seats. Existing assignments were retained.` });
     return generated;
   }
 
-  if (event.fullBuyout) {
+  const buyout = event.fullBuyout || contractedAreas.includes("facility");
+  if (buyout) {
     generated.push(reservation(event, "facility", "room", "FULL BUYOUT"));
   }
   for (const contractedArea of contractedAreas) {
+    if (contractedArea === "facility") continue;
     const contracted = getFloorPlanArea(contractedArea);
     if (contracted?.type === "room") {
       if (sharedBigShowAreaUnavailable(contracted.id)) {
@@ -180,17 +181,6 @@ function eventBaseReservations(
   }
   if (vipOnly) {
     return generated;
-  }
-  if (seatingContractedAreas.includes("vip-1") && !existing.some((item) =>
-    item.floorPlanEventId === event.id && (item.areaId === VIP1_CONVERSATION_WALL_AREA_ID || obsoleteAutomaticVip1Wall(event, item)),
-  )) {
-    const wall = getFloorPlanArea(VIP1_CONVERSATION_WALL_AREA_ID);
-    if (wall && !areaUnavailable(wall.id, "room")) {
-      generated.push(reservation(event, wall.id, "room", wall.shortLabel));
-    } else {
-      issues.push({ eventId: event.id, code: "preferred-wall-unavailable", blocking: false,
-        message: `${event.name}: the lower VIP 1 conversation wall was unavailable; no karaoke-side wall was substituted.` });
-    }
   }
   const foodTableCount = requiredFoodTableCount(event.guestCount);
   const existingFoodAreaIds = new Set(
@@ -255,7 +245,7 @@ function eventBaseReservations(
     // Separately booked VIP rooms count toward capacity, not the dining tables' adjacency.
     if (onParBookingAreaIds.has(id)) return [];
     const area = getFloorPlanArea(id);
-    return area && area.capacity > 0 && floorPlanSeatingAreaEligible(area.id, event.contractedAreaIds, event.guestCount) ? [area] : [];
+    return area && area.capacity > 0 && eventSeatingAreaEligible(event, area.id) ? [area] : [];
   });
   const availableTablesFor = (sectionIds: readonly string[]) => [...new Set(sectionIds)].flatMap((areaId) =>
     seatingInventoryForArea(areaId).filter(
@@ -265,30 +255,40 @@ function eventBaseReservations(
         !foodPhysicalIds.has(getPhysicalFloorPlanAreaId(table.id)),
     ),
   );
-  const vip1Only = seatingContractedAreas.length === 1 && seatingContractedAreas[0] === "vip-1";
+  const vip1Only = !buyout && seatingContractedAreas.length === 1 && seatingContractedAreas[0] === "vip-1";
   function addTables(candidates: readonly FloorPlanArea[], guests: number, shortage: string, ordered = false) {
     if (!guests) return 0;
+    // Keep the wall free until the adjacent VIP tables have all been used.
+    const walls = candidates.filter((table) => table.id === VIP1_CONVERSATION_WALL_AREA_ID || table.id === "vip1-conversation-wall");
+    const tables = candidates.filter((table) => !walls.includes(table));
+    const needsWall = walls.length > 0 && seatingCapacity(tables) < guests;
+    if (walls.length) candidates = needsWall ? [...tables, ...walls] : tables;
     // VIP 1 has a separate approved overflow group spanning Level Up and Clubhouse.
     const vipBase = (area: FloorPlanArea) => floorPlanAreaBelongsToSection(area.id, "vip-1");
     const anchors = vip1Only && event.guestCount > VIP1_BASE_SEATING_CAPACITY
       ? reservedSeating.filter((table) => vipBase(table) === candidates.some(vipBase))
       : reservedSeating;
     let orderedSeats = 0;
-    const orderedTables = ordered ? candidates.filter((table) => {
+    const orderedTables = ordered || needsWall ? candidates.filter((table) => {
       if (orderedSeats >= guests) return false;
       orderedSeats += table.capacity;
       return true;
     }) : [];
-    const selection = ordered && orderedSeats >= guests && isConnectedSeating([...anchors, ...orderedTables])
+    const selection = orderedSeats >= guests && isConnectedSeating([...anchors, ...orderedTables])
       ? { tables: orderedTables, status: "complete" }
       : searchSeatingCombination(candidates, guests, anchors, foodTables, undefined, priorAreaIds);
     if (selection.status === "search-incomplete") {
       issues.push({ eventId: event.id, code: "search-incomplete", message: `${event.name}: a sufficient table group was found, but the bounded search could not finish comparing every grouping. Review the proposed placement.`, blocking: false });
     } else if (selection.status === "no-valid-combination") {
+      if (vip1Only && areaUnavailable(VIP1_CONVERSATION_WALL_AREA_ID, "seating")) {
+        issues.push({ eventId: event.id, code: "preferred-wall-unavailable", blocking: false,
+          message: `${event.name}: the lower VIP 1 conversation wall was unavailable; no karaoke-side wall was substituted.` });
+      }
       issues.push({ eventId: event.id, code: "no-valid-combination", message: `${event.name}: ${shortage}`, blocking: true });
     }
     for (const table of selection.tables) {
-      generated.push(reservation(event, table.id, "seating", table.shortLabel));
+      const purpose = table.id === VIP1_CONVERSATION_WALL_AREA_ID ? "room" : "seating";
+      generated.push(reservation(event, table.id, purpose, table.shortLabel));
       existingSeatingAreaIds.add(getPhysicalFloorPlanAreaId(table.id));
       reservedSeating.push(table);
     }

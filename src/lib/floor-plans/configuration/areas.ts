@@ -31,13 +31,14 @@ function rectangleTable(
   width: number,
   height: number,
   shortLabel = "",
+  capacity = 10,
 ) {
   return area({
     id,
     name,
     shortLabel,
     type: "rectangle-table",
-    capacity: 10,
+    capacity,
     parentAreaId,
     x,
     y,
@@ -125,18 +126,18 @@ function entertainmentArea(
 }
 
 const baseAreas: FloorPlanArea[] = [
-  area({ id: "facility", name: "Entire Facility", shortLabel: "FULL BUYOUT", type: "room", x: 600, y: 0, width: 1100, height: 1080 }),
+  area({ id: "facility", name: "Entire Facility", shortLabel: "FULL BUYOUT", type: "room", capacity: 500, x: 600, y: 0, width: 1100, height: 1080 }),
   area({ id: "main-dining", name: "Main Dining", shortLabel: "MAIN DINING", type: "seating-section", x: 1070, y: 720, width: 300, height: 210 }),
   area({ id: "wat-tables", name: "WAT Tables", shortLabel: "WAT", type: "seating-section", x: 910, y: 410, width: 70, height: 140 }),
   area({ id: "geg-tables", name: "GEG Tables", shortLabel: "GEG", type: "seating-section", x: 910, y: 840, width: 150, height: 125 }),
   area({ id: "level-up-seating", name: "Level Up Tables", shortLabel: "LEVEL UP", type: "seating-section", x: 915, y: 371, width: 63, height: 180 }),
   area({ id: "clubhouse-seating", name: "Clubhouse Seating", shortLabel: "CLUBHOUSE SEATING", type: "seating-section", x: 601, y: 344, width: 313, height: 38 }),
-  entertainmentArea("big-show-karaoke", "The Big Show", "room", "private-room-big-show", 932, 0, 404, 222, "BIG SHOW"),
-  entertainmentArea("disco-room", "The Disco Inferno", "room", "private-room-disco-inferno", 933, 0, 107, 67, "DISCO"),
-  entertainmentArea("prime-room", "The Prime Room", "room", "private-room-prime", 1131, 0, 96, 57, "PRIME"),
-  entertainmentArea("royal-room", "The Royal Room", "room", "private-room-royal", 1245, 0, 96, 34, "ROYAL"),
-  entertainmentArea("gem-room", "The Gem Room", "room", "private-room-gem", 1237, 57, 97, 89, "GEM"),
-  entertainmentArea("ocean-room", "The Ocean Room", "room", "private-room-ocean", 1237, 156, 96, 65, "OCEAN"),
+  entertainmentArea("big-show-karaoke", "The Big Show", "room", "private-room-big-show", 932, 0, 404, 222, "BIG SHOW", 100),
+  entertainmentArea("disco-room", "The Disco Inferno", "room", "private-room-disco-inferno", 933, 0, 107, 67, "DISCO", 16),
+  entertainmentArea("prime-room", "The Prime Room", "room", "private-room-prime", 1131, 0, 96, 57, "PRIME", 14),
+  entertainmentArea("royal-room", "The Royal Room", "room", "private-room-royal", 1245, 0, 96, 34, "ROYAL", 10),
+  entertainmentArea("gem-room", "The Gem Room", "room", "private-room-gem", 1237, 57, 97, 89, "GEM", 18),
+  entertainmentArea("ocean-room", "The Ocean Room", "room", "private-room-ocean", 1237, 156, 96, 65, "OCEAN", 16),
   entertainmentArea("pool-1", "Pool Table 1", "pool", "pool-1", 979, 264, 39, 64, "1"),
   entertainmentArea("pool-2", "Pool Table 2", "pool", "pool-2", 1032, 264, 39, 64, "2"),
   entertainmentArea("pool-3", "Pool Table 3", "pool", "pool-3", 1079, 264, 39, 64, "3"),
@@ -145,14 +146,14 @@ const baseAreas: FloorPlanArea[] = [
   entertainmentArea("level-up-mini-golf", "Level Up Mini Golf", "mini-golf", "mini-golf-level-up", 690, 487, 164, 42, "MINI GOLF"),
   entertainmentArea("wild-axe-mini-golf", "Wild Axe Mini Golf", "mini-golf", "mini-golf-wild-axe", 730, 719, 164, 42, "MINI GOLF"),
   entertainmentArea("great-escape-mini-golf", "Great Escape Mini Golf", "mini-golf", "mini-golf-great-escape", 622, 818, 164, 41, "MINI GOLF"),
-  entertainmentArea("vip-1", "VIP 1", "room", "private-room-vip-1", 1072, 544, 120, 80, "VIP 1", 20),
-  entertainmentArea("vip-2", "VIP 2", "room", "private-room-vip-2", 1197, 544, 136, 80, "VIP 2", 20),
-  rectangleTable("vip1-extra-front-1", "VIP 1 Extra Table 1", "vip-1", 1047, 392, 19, 48),
-  rectangleTable("vip1-extra-front-2", "VIP 1 Extra Table 2", "vip-1", 1094, 392, 18, 48),
-  rectangleTable("vip1-extra-front-3", "VIP 1 Extra Table 3", "vip-1", 1050, 454, 19, 48),
-  rectangleTable("vip1-extra-front-4", "VIP 1 Extra Table 4", "vip-1", 1096, 454, 18, 48),
-  area({ id: "vip1-conversation-wall", name: "VIP Shared Conversation Wall", shortLabel: "CONVO", type: "seating-section", capacity: 10, parentAreaId: "vip-1", x: 1163, y: 397, width: 88, height: 44 }),
-  area({ id: "vip1-extra-convo", name: "VIP 1 Lower Conversation Wall", shortLabel: "CONVO", type: "seating-section", parentAreaId: "vip-1", x: 1164, y: 448, width: 87, height: 52 }),
+  entertainmentArea("vip-1", "VIP 1", "room", "private-room-vip-1", 1072, 544, 120, 80, "VIP 1", 16),
+  entertainmentArea("vip-2", "VIP 2", "room", "private-room-vip-2", 1197, 544, 136, 80, "VIP 2", 16),
+  rectangleTable("vip1-extra-front-1", "VIP 1 Extra Table 1", "vip-1", 1047, 392, 19, 48, "", 6),
+  rectangleTable("vip1-extra-front-2", "VIP 1 Extra Table 2", "vip-1", 1094, 392, 18, 48, "", 6),
+  rectangleTable("vip1-extra-front-3", "VIP 1 Extra Table 3", "vip-1", 1050, 454, 19, 48, "", 6),
+  rectangleTable("vip1-extra-front-4", "VIP 1 Extra Table 4", "vip-1", 1096, 454, 18, 48, "", 6),
+  area({ id: "vip1-conversation-wall", name: "VIP Shared Conversation Wall", shortLabel: "CONVO", type: "seating-section", capacity: 12, parentAreaId: "vip-1", x: 1163, y: 397, width: 88, height: 44 }),
+  area({ id: "vip1-extra-convo", name: "VIP 1 Lower Conversation Wall", shortLabel: "CONVO", type: "seating-section", capacity: 12, parentAreaId: "vip-1", x: 1164, y: 448, width: 87, height: 52 }),
   foodTable("vip1-food-table", "VIP 1 ADA Food Table", "vip-1", 1118, 506, 73, 28),
   foodTable("vip2-food-table", "VIP 2 ADA Food Table", "vip-2", 1214, 505, 73, 28),
   rectangleTable("vip2-extra-bowling-table", "VIP 2 Extra Table", "vip-2", 1320, 488, 56, 21),
@@ -165,8 +166,8 @@ const baseAreas: FloorPlanArea[] = [
   rectangleTable("main-rect-right-1", "Main Dining Table R1", "main-dining", 1296, 791, 55, 19),
   rectangleTable("main-rect-right-2", "Main Dining Table R2", "main-dining", 1296, 830, 55, 19),
   area({ ...rectangleTable("main-rect-right-3", "Main Dining Table R3", "main-dining", 1294, 867, 59, 23), canBeFoodTable: true, isAda: true }),
-  area({ id: "main-convo-1", name: "Main Dining Conversation Wall 1", shortLabel: "CONVO", type: "seating-section", capacity: 10, parentAreaId: "main-dining", x: 1187, y: 833, width: 75, height: 33 }),
-  area({ id: "main-convo-2", name: "Main Dining Conversation Wall 2", shortLabel: "CONVO", type: "seating-section", capacity: 10, parentAreaId: "main-dining", x: 1186, y: 874, width: 74, height: 33 }),
+  area({ id: "main-convo-1", name: "Main Dining Conversation Wall 1", shortLabel: "CONVO", type: "seating-section", capacity: 12, parentAreaId: "main-dining", x: 1187, y: 833, width: 75, height: 33 }),
+  area({ id: "main-convo-2", name: "Main Dining Conversation Wall 2", shortLabel: "CONVO", type: "seating-section", capacity: 12, parentAreaId: "main-dining", x: 1186, y: 874, width: 74, height: 33 }),
   squareTable("main-round-left", "Main Dining Square Table 1", "main-dining", 1148, 737, 28, 26),
   squareTable("main-round-center", "Main Dining Square Table 2", "main-dining", 1292, 737, 28, 26),
   squareTable("main-round-right", "Main Dining Square Table 3", "main-dining", 1337, 740, 27, 26),
@@ -180,7 +181,7 @@ const baseAreas: FloorPlanArea[] = [
   squareTable("level-up-square-4", "Clubhouse Square Table 4", "clubhouse-seating", 836, 355, 20, 20),
   squareTable("level-up-square-5", "Clubhouse Square Table 5", "clubhouse-seating", 886, 355, 19, 18),
   squareTable("level-up-square-6", "Level Up Square Table 6", "level-up-seating", 937, 377, 20, 18),
-  area({ id: "darts-convo", name: "Main Dining Conversation Seating by Darts", shortLabel: "DARTS", type: "seating-section", parentAreaId: "main-dining", x: 1382, y: 904, width: 54, height: 36 }),
+  area({ id: "darts-convo", name: "Main Dining Conversation Seating by Darts", shortLabel: "DARTS", type: "seating-section", capacity: 18, parentAreaId: "main-dining", x: 1382, y: 904, width: 54, height: 36 }),
   foodTable("karaoke-food", "Big Show ADA Food Table 1", "big-show-karaoke", 1138, 184, 48, 30),
   foodTable("karaoke-food-2", "Big Show ADA Food Table 2", "big-show-karaoke", 1188, 184, 48, 30),
   area({ id: "patio-reserved", name: "Patio", shortLabel: "PATIO", type: "room", x: 1010, y: 965, width: 460, height: 110 }),
@@ -190,6 +191,8 @@ const baseAreas: FloorPlanArea[] = [
   rectangleTable("wat-table-1", "WAT Table 1", "wat-tables", 919, 423, 56, 22, "WAT"),
   rectangleTable("wat-table-2", "WAT Table 2", "wat-tables", 919, 476, 56, 22, "WAT"),
   rectangleTable("wat-table-3", "WAT Table 3", "wat-tables", 919, 523, 55, 22, "WAT"),
+  area({ id: "map-wat-square", name: "Square Table Below WAT", shortLabel: "", type: "square-table", capacity: 4, x: 934, y: 569, width: 18, height: 18 }),
+  area({ id: "map-lane-rail", name: "Counter Below Lane 12", shortLabel: "", type: "rectangle-table", capacity: 6, x: 1466, y: 858, width: 89, height: 11 }),
 ];
 
 const bowlingRows: Record<number, [number, number, number, number]> = {
@@ -251,7 +254,7 @@ export function getAreaForEntertainmentResource(resourceId: string) {
   return AREA_BY_ENTERTAINMENT_RESOURCE.get(resourceId) ?? null;
 }
 
-export const VIP1_BASE_SEATING_CAPACITY = 40;
+export const VIP1_BASE_SEATING_CAPACITY = 52;
 export const VIP1_OVERFLOW_SECTIONS = ["level-up-seating", "clubhouse-seating"] as const;
 export const VIP1_CONVERSATION_WALL_AREA_ID = "vip1-extra-convo";
 export const VIP1_LEVEL_UP_OVERFLOW_ORDER = ["level-up-square-6", "wat-table-1", "wat-table-2", "wat-table-3"] as const;
@@ -287,7 +290,7 @@ export function seatingTablesForArea(areaId: string) {
 
 export function seatingInventoryForArea(areaId: string) {
   return AREAS.filter(
-    (item) => item.id !== areaId && floorPlanAreaBelongsToSection(item.id, areaId) && item.capacity > 0 &&
+    (item) => floorPlanAreaBelongsToSection(item.id, areaId) && item.capacity > 0 &&
       // VIP 1 no longer automatically claims the upper, karaoke-side wall.
       !(areaId === "vip-1" && item.id === "vip1-conversation-wall") &&
       item.isReservable &&

@@ -91,7 +91,7 @@ export function detectFloorPlanConflicts(plan: FloorPlanDocument) {
     }
   }
 
-  const buyoutEvents = plan.events.filter((event) => event.fullBuyout);
+  const buyoutEvents = plan.events.filter((event) => event.fullBuyout || event.contractedAreaIds.includes("facility"));
   for (const buyout of buyoutEvents) {
     const buyoutReservation = plan.reservations.find(
       (reservation) =>

@@ -7,7 +7,6 @@ import type {
 } from "@/lib/entertainment/types";
 import { AREA_PREFERENCES, selectEntertainmentResources } from "./configuration/adjacency";
 import {
-  floorPlanSeatingAreaEligible,
   getAreaForEntertainmentResource,
   getFloorPlanArea,
   requiredFoodTableCount,
@@ -17,7 +16,7 @@ import { entertainmentReservationMatchesFloorPlanEvent } from "./identity";
 import { timeRangesOverlap } from "./conflicts";
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
 import { isVipOnlyFloorPlanEvent } from "./generator";
-import { seatingCoverageMessage, summarizeEventSeating } from "./seating-summary";
+import { eventSeatingAreaEligible, seatingCoverageMessage, summarizeEventSeating } from "./seating-summary";
 import type {
   FloorPlanConflict,
   FloorPlanDocument,
@@ -151,7 +150,7 @@ export function validateFloorPlan(
       ),
     );
     const seatingInsideContract = seating.every((reservation) =>
-      floorPlanSeatingAreaEligible(reservation.areaId, event.contractedAreaIds, event.guestCount));
+      eventSeatingAreaEligible(event, reservation.areaId));
     result.push(
       item(
         "SEATING_LOCATION",

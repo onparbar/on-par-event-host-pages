@@ -4,7 +4,7 @@ import type {
   SourceRefreshResult,
 } from "@/lib/entertainment/types";
 
-export const FLOOR_PLAN_RULE_VERSION = "floor-plan-v1.6.0" as const;
+export const FLOOR_PLAN_RULE_VERSION = "floor-plan-v1.7.0" as const;
 export const FLOOR_PLAN_BASE_WIDTH = 1920;
 export const FLOOR_PLAN_BASE_HEIGHT = 1080;
 

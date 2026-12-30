@@ -71,6 +71,7 @@ const floorPlan: FloorPlanDocument = {
   events: [{ id: "training-floor-event", floorPlanId: "training-floor-plan", tripleseatEventId: "123", name: plan.name, status: "DEFINITE", guestCount: 20, startAt: "2026-10-21T22:00:00Z", endAt: "2026-10-22T00:00:00Z", contractedAreaIds: ["vip-1"], unresolvedAreaNames: [], color: "#297025", beoLastModifiedAt: sourceUpdatedAt, fullBuyout: false, source: { rooms: ["VIP 1"], food: plan.food, entertainment: plan.entertainment, operationalNotes: [], reviewReasons: [] } }],
   reservations: [
     { id: "training-seating", floorPlanEventId: "training-floor-event", areaId: "vip-1", reservationType: "room", startAt: "2026-10-21T22:00:00Z", endAt: "2026-10-22T00:00:00Z", label: "VIP 1", source: "generated", lockedByUser: false },
+    { id: "training-front", floorPlanEventId: "training-floor-event", areaId: "vip1-extra-front-4", reservationType: "seating", startAt: "2026-10-21T22:00:00Z", endAt: "2026-10-22T00:00:00Z", label: "", source: "generated", lockedByUser: false },
     { id: "training-food", floorPlanEventId: "training-floor-event", areaId: "vip1-food-table", reservationType: "food-table", startAt: "2026-10-21T22:00:00Z", endAt: "2026-10-22T00:00:00Z", label: "F", source: "generated", lockedByUser: false },
   ],
 };

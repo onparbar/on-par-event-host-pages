@@ -23,6 +23,8 @@ export const AREA_ALIASES: Readonly<Record<string, string>> = {
   "main dining room": "main-dining",
   "main dining area": "main-dining",
   "wat tables": "wat-tables",
+  "square table below wat": "map-wat-square",
+  "counter below lane 12": "map-lane-rail",
   "wild axe tables": "wat-tables",
   "wild axe throwing tables": "wat-tables",
   "geg tables": "geg-tables",
@@ -52,6 +54,7 @@ export const AREA_ALIASES: Readonly<Record<string, string>> = {
   "full building buyout": "facility",
   "full facility buyout": "facility",
   "entire building": "facility",
+  "entire facility": "facility",
 };
 
 export const ENTERTAINMENT_ALIASES: Readonly<Record<string, string>> = {

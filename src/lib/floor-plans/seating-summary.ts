@@ -1,6 +1,6 @@
 import { formatClock, localDateForIso } from "@/lib/entertainment/time";
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
-import { floorPlanAreaBelongsToSection, floorPlanSeatingAreaEligible, getFloorPlanArea, getPhysicalFloorPlanAreaId, requiredFoodTableCount, VIP1_BASE_SEATING_CAPACITY } from "./configuration/areas";
+import { bigShowSharedFootprint, floorPlanAreaBelongsToSection, floorPlanSeatingAreaEligible, getFloorPlanArea, getPhysicalFloorPlanAreaId, requiredFoodTableCount, VIP1_BASE_SEATING_CAPACITY } from "./configuration/areas";
 import { floorPlanAreaTimeOverlap, timeRangesOverlap } from "./conflicts";
 import type { FloorPlanEvent, FloorPlanReservation } from "./types";
 
@@ -26,6 +26,31 @@ function isFoodOverlap(seating: FloorPlanReservation, food: FloorPlanReservation
     (!interval(food) || !interval(seating) || timeRangesOverlap(seating.startAt, seating.endAt, food.startAt, food.endAt));
 }
 
+/** Buyout and Big Show capacities already include their constituent spaces. */
+function totalSeats(capacities: ReadonlyMap<string, number>) {
+  if (capacities.has("facility")) return capacities.get("facility")!;
+  const bigShow = capacities.has("big-show-karaoke");
+  let total = 0;
+  for (const [id, capacity] of capacities) {
+    if (bigShow && bigShowSharedFootprint("big-show-karaoke", id)) continue;
+    total += capacity;
+  }
+  return total;
+}
+
+function occupancyAreaId(id: string, other: FloorPlanReservation, otherParty: boolean) {
+  const otherId = getPhysicalFloorPlanAreaId(other.areaId);
+  if (id === otherId) return id;
+  if (!otherParty) return null;
+  if (id === "facility") return otherId;
+  if (otherId === "facility") return id;
+  return bigShowSharedFootprint(id, otherId) ? "big-show-karaoke" : null;
+}
+
+export function eventSeatingAreaEligible(event: FloorPlanEvent, areaId: string) {
+  return event.fullBuyout || floorPlanSeatingAreaEligible(areaId, event.contractedAreaIds, event.guestCount);
+}
+
 /** Physical identities are counted once; a food-use alias never creates seats. */
 export function distinctPhysicalSeatingCapacity(reservations: readonly FloorPlanReservation[]) {
   const capacities = new Map<string, number>();
@@ -34,7 +59,7 @@ export function distinctPhysicalSeatingCapacity(reservations: readonly FloorPlan
     if (!area || reservations.some((food) => isFoodOverlap(reservation, food))) continue;
     capacities.set(area.id, area.capacity);
   }
-  return [...capacities.values()].reduce((sum, capacity) => sum + capacity, 0);
+  return totalSeats(capacities);
 }
 
 function covers(intervals: readonly Interval[], start: number, end: number) {
@@ -67,7 +92,7 @@ export function summarizeEventSeating(
       if (row.reservationType === "seating") issues.push(`${getFloorPlanArea(row.areaId)?.name ?? row.areaId} has no verified capacity for this seating purpose.`);
       continue;
     }
-    if (!floorPlanSeatingAreaEligible(area.id, event.contractedAreaIds, event.guestCount)) {
+    if (!eventSeatingAreaEligible(event, area.id)) {
       issues.push(`${area.name} is outside the contracted area and its seats are not counted.`);
       continue;
     }
@@ -82,31 +107,32 @@ export function summarizeEventSeating(
     else issues.push(`${area.name} has no valid seating interval.`);
     if (requiredInterval && all.some((other) => {
       if (other.id === row.id && other.floorPlanEventId === event.id) return false;
-      const samePhysical = getPhysicalFloorPlanAreaId(other.areaId) === id;
       const otherParty = other.floorPlanEventId !== event.id;
-      if (!samePhysical && !(otherParty && other.areaId === "facility")) return false;
+      const occupancyId = occupancyAreaId(id, other, otherParty);
+      if (!occupancyId) return false;
       if (!otherParty && other.reservationType !== "food-table") return false;
       if (!interval(other)) return true;
-      return Boolean(floorPlanAreaTimeOverlap(id, requiredInterval.startAt, requiredInterval.endAt, other.startAt, other.endAt));
+      return Boolean(floorPlanAreaTimeOverlap(occupancyId, requiredInterval.startAt, requiredInterval.endAt, other.startAt, other.endAt));
     })) {
       group.available = false;
       issues.push(`${area.name} is unavailable during the required seating occupancy, including applicable setup and cleanup.`);
     }
     physical.set(id, group);
   }
-  const assignedCapacity = [...physical.values()].reduce((sum, group) => sum + (group.foodUse ? 0 : group.capacity), 0);
   const start = requiredInterval ? Date.parse(requiredInterval.startAt) : 0;
   const end = requiredInterval ? Date.parse(requiredInterval.endAt) : 0;
   const groups = [...physical.entries()];
-  const vip1Overflow = event.guestCount > VIP1_BASE_SEATING_CAPACITY && event.contractedAreaIds.length === 1 && event.contractedAreaIds[0] === "vip-1";
+  const assignedCapacity = totalSeats(new Map(groups.filter(([, group]) => !group.foodUse).map(([id, group]) => [id, group.capacity])));
+  const vip1Overflow = !event.fullBuyout && event.guestCount > VIP1_BASE_SEATING_CAPACITY && event.contractedAreaIds.length === 1 && event.contractedAreaIds[0] === "vip-1";
   const coveredSeats = (from: number, to: number) => {
-    let base = 0;
+    const baseSeats = new Map<string, number>();
     let overflow = 0;
     for (const [areaId, group] of groups) {
       if (!group.available || !covers(group.intervals, from, to)) continue;
       if (vip1Overflow && !floorPlanAreaBelongsToSection(areaId, "vip-1")) overflow += group.capacity;
-      else base += group.capacity;
+      else baseSeats.set(areaId, group.capacity);
     }
+    const base = totalSeats(baseSeats);
     return { base, total: vip1Overflow ? Math.min(base, VIP1_BASE_SEATING_CAPACITY) + overflow : base };
   };
   const covered = requiredInterval ? coveredSeats(start, end) : { base: 0, total: 0 };
@@ -127,7 +153,7 @@ export function summarizeEventSeating(
   }
   const vip1BaseComplete = !vip1Overflow || covered.base >= VIP1_BASE_SEATING_CAPACITY;
   if (!requiredInterval) issues.push("The required event seating interval is missing or invalid.");
-  else if (!vip1BaseComplete) issues.push("VIP 1 needs verified seating for its first 40 guests; overflow is reserved for additional guests.");
+  else if (!vip1BaseComplete) issues.push(`VIP 1 needs verified seating for its first ${VIP1_BASE_SEATING_CAPACITY} guests; overflow is reserved for additional guests.`);
   else if (coveredCapacity < event.guestCount && gaps.length === 0) {
     issues.push("The same physical tables do not cover the whole event. Automatic guest reseating or table sharing is not permitted.");
   }
@@ -145,12 +171,12 @@ export function summarizeEventSeating(
   const foodAssigned = requiredInterval ? [...foodGroups].filter(([id, ranges]) => {
     if (!covers(ranges, start, end)) return false;
     return !all.some((other) => {
-      const samePhysical = getPhysicalFloorPlanAreaId(other.areaId) === id;
       const otherParty = other.floorPlanEventId !== event.id;
-      if (!samePhysical && !(otherParty && other.areaId === "facility")) return false;
+      const occupancyId = occupancyAreaId(id, other, otherParty);
+      if (!occupancyId) return false;
       if (!otherParty && other.reservationType === "food-table") return false;
       if (!otherParty && !seatingArea(other)) return false;
-      return !interval(other) || Boolean(floorPlanAreaTimeOverlap(id, requiredInterval.startAt, requiredInterval.endAt, other.startAt, other.endAt));
+      return !interval(other) || Boolean(floorPlanAreaTimeOverlap(occupancyId, requiredInterval.startAt, requiredInterval.endAt, other.startAt, other.endAt));
     });
   }).length : 0;
   if (foodAssigned < foodGroups.size) issues.push("One or more food tables do not cover the full event interval or are unavailable during the required occupancy.");

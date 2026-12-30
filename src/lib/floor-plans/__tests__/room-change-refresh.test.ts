@@ -6,7 +6,7 @@ import { createMemoryKitchenStorage, setKitchenStorageForTests } from "@/lib/kit
 import { setTripleseatAdapterForTests } from "@/lib/kitchen/tripleseat";
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
 import { VipPrepClient } from "@/lib/vip-prep/client";
-import { floorPlanSeatingAreaEligible, getFloorPlanArea } from "../configuration/areas";
+import { floorPlanAreaBelongsToSection, floorPlanSeatingAreaEligible, getFloorPlanArea } from "../configuration/areas";
 import { floorPlanAreaTimeOverlap } from "../conflicts";
 import { generateFloorPlan, getFloorPlanDay, refreshFloorPlanEvent, refreshFloorPlanSources, saveFloorPlanEdits } from "../service";
 import { summarizeEventSeating } from "../seating-summary";
@@ -93,7 +93,7 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
   });
 
   it("releases VIP 1 Level Up overflow after a same-room headcount reduction to forty", async () => {
-    const { storage, update } = setup([source(undefined, { rooms: ["VIP 1"], guestCount: 50 })]);
+    const { storage, update } = setup([source(undefined, { rooms: ["VIP 1"], guestCount: 53 })]);
     const initial = await generateFloorPlan(DATE, "fill-missing", storage);
     const overflow = (row: FloorPlanDocument["reservations"][number]) => row.reservationType === "seating" &&
       !floorPlanSeatingAreaEligible(row.areaId, ["vip-1"], 40);
@@ -101,7 +101,23 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     update([source(undefined, { rooms: ["VIP 1"], guestCount: 40, sourceUpdatedAt: `${DATE}T13:00:00Z` })]);
     const reduced = await refreshFloorPlanSources(DATE, storage, initial.plan.version);
     expect(reduced.plan.reservations.some(overflow)).toBe(false);
-    expect(summarizeEventSeating(reduced.plan.events[0], reduced.plan.reservations).fullEventCoverage).toBe(true);
+    expect(reduced.plan.reservations.some((row) => row.areaId === "vip1-extra-convo")).toBe(false);
+    expect(summarizeEventSeating(reduced.plan.events[0], reduced.plan.reservations)).toMatchObject({ fullEventCoverage: true, coveredCapacity: 40 });
+  });
+
+  it("counts The Big Show once when a refreshed contract also lists all five rooms", async () => {
+    const { storage, update } = setup([source()]);
+    const initial = await generateFloorPlan(DATE, "fill-missing", storage);
+    const rooms = ["The Big Show", "Disco Inferno", "Prime Room", "Royal Room", "Gem Room", "Ocean Room"];
+    update([source(undefined, { rooms, guestCount: 100, sourceUpdatedAt: `${DATE}T13:00:00Z` })]);
+    const refreshed = await refreshFloorPlanSources(DATE, storage, initial.plan.version);
+    expect(refreshed.plan.reservations).toContainEqual(expect.objectContaining({ areaId: "big-show-karaoke" }));
+    expect(summarizeEventSeating(refreshed.plan.events[0], refreshed.plan.reservations)).toMatchObject({ coveredCapacity: 100, fullEventCoverage: true });
+
+    update([source(undefined, { rooms, guestCount: 101, sourceUpdatedAt: `${DATE}T14:00:00Z` })]);
+    const over = await refreshFloorPlanSources(DATE, storage, refreshed.plan.version);
+    expect(over.plan.reservations).toEqual(refreshed.plan.reservations);
+    expect(over.validation).toContainEqual(expect.objectContaining({ code: "SEATING_CAPACITY", status: "Failed", blocking: true }));
   });
 
   it("reconciles simultaneous room swaps without treating the other obsolete holds as occupied", async () => {
@@ -305,7 +321,8 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     const assignments = reservationsFor(refreshed.plan);
     expect(assignments).toContainEqual(expect.objectContaining({ areaId: "vip-2", reservationType: "room" }));
     expect(assignments).toContainEqual(expect.objectContaining({ areaId: "vip2-food-table", reservationType: "food-table" }));
-    expect(assignments.every((row) => getFloorPlanArea(row.areaId)?.id === "vip-2" || getFloorPlanArea(row.areaId)?.parentAreaId === "vip-2")).toBe(true);
+    expect(assignments).toContainEqual(expect.objectContaining({ areaId: "vip1-conversation-wall" }));
+    expect(assignments.every((row) => floorPlanAreaBelongsToSection(row.areaId, "vip-2"))).toBe(true);
     expect(refreshed.sourceChanges).toContainEqual(expect.objectContaining({ field: "contractedArea", assignmentsReconciled: true }));
     const repeated = await refreshFloorPlanSources(DATE, storage, refreshed.plan.version);
     expect(repeated.plan.reservations).toEqual(assignments);
@@ -371,10 +388,7 @@ describe("Tripleseat contracted-room changes during Refresh", () => {
     const assignments = reservationsFor(refreshed.plan);
 
     expect(event.contractedAreaIds).toEqual([areaId]);
-    expect(assignments.every((row) => {
-      const area = getFloorPlanArea(row.areaId);
-      return area?.id === areaId || area?.parentAreaId === areaId;
-    })).toBe(true);
+    expect(assignments.every((row) => floorPlanAreaBelongsToSection(row.areaId, areaId))).toBe(true);
     expect(assignments.some((row) => row.reservationType === "food-table" && row.label === "F")).toBe(true);
     expect(previousAssignments.every((old) => !assignments.some((row) => row.id === old.id))).toBe(true);
     expect(summarizeEventSeating(event, assignments, { allReservations: refreshed.plan.reservations })).toMatchObject({

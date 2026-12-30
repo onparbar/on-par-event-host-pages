@@ -163,7 +163,8 @@ describe("Floor Plan Tripleseat source enforcement", () => {
       source: "manual", lockedByUser: true,
     });
     const reservations = [
-      row("legacy-section", "vip1-extra-convo", "seating", "Reserved conversation seating"),
+      row("legacy-section", "main-dining", "seating", "Reserved dining section"),
+      row("lower-wall", "vip1-extra-convo", "seating", "Reserved conversation seating"),
       row("valid-food", "vip1-food-table", "food-table", "F"),
       row("valid-seat", "vip1-extra-front-1", "seating", "Reserved table"),
       row("valid-wall", "vip1-conversation-wall", "seating", "CONVO"),
@@ -195,8 +196,8 @@ describe("Floor Plan Tripleseat source enforcement", () => {
     const initial = await generateFloorPlan("2026-08-06", "fill-missing", storage);
     const event = initial.plan.events[0];
     const legacy = await storage.save({ ...initial.plan, reservations: [{
-      id: "legacy-section", floorPlanEventId: event.id, areaId: "vip1-extra-convo", reservationType: "seating",
-      startAt: event.startAt, endAt: event.endAt, label: "VIP 1", source: "manual", lockedByUser: true,
+      id: "legacy-section", floorPlanEventId: event.id, areaId: "main-dining", reservationType: "seating",
+      startAt: event.startAt, endAt: event.endAt, label: "Main Dining", source: "manual", lockedByUser: true,
     }] }, "Seed redacted legacy seating section.");
     const newer = await storage.save(legacy, "Another staff member saved first.");
 

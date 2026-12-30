@@ -9,6 +9,7 @@ import { generateKitchenChecklist } from "@/lib/kitchen/rules";
 import { setTripleseatAdapterForTests } from "@/lib/kitchen/tripleseat";
 import { VipPrepClient, vipPrepKitchenEvents } from "@/lib/vip-prep/client";
 import { vipPrepPayload } from "@/lib/vip-prep/__tests__/fixtures";
+import { summarizeEventSeating } from "../seating-summary";
 import { approveFloorPlan, generateFloorPlan, getFloorPlanDay, maintainTwoWeekFloorPlanHorizon, projectVipFloorPlanReservations, refreshFloorPlanSources, saveFloorPlanEdits } from "../service";
 import { MemoryFloorPlanStorage, SupabaseFloorPlanStorage } from "../storage";
 import type { FloorPlanDocument } from "../types";
@@ -42,6 +43,31 @@ afterEach(() => {
 });
 
 describe("saved Admin layout ownership", () => {
+  it.each([
+    { room: "VIP 1", guests: 52, wall: "vip1-extra-convo" },
+    { room: "VIP 2", guests: 38, wall: "vip1-conversation-wall" },
+  ])("uses the confirmed $room combination on refresh but never restores a wall removed by staff", async ({ room, guests, wall }) => {
+    const { storage, update } = setup();
+    const initial = await generateFloorPlan(DATE, "fill-missing", storage);
+    update([source({ rooms: [room], guestCount: guests, sourceUpdatedAt: `${DATE}T13:00:00Z` })]);
+    const { plan } = await refreshFloorPlanSources(DATE, storage, initial.plan.version);
+    expect(plan.reservations.some((row) => row.areaId === wall)).toBe(true);
+    expect(summarizeEventSeating(plan.events[0], plan.reservations)).toMatchObject({ coveredCapacity: guests, fullEventCoverage: true });
+
+    const saved = await saveFloorPlanEdits(DATE, {
+      ...plan,
+      reservations: plan.reservations.filter((row) => row.areaId !== wall).map((row) =>
+        row.reservationType === "seating" ? { ...row, lockedByUser: true, label: "Staff choice" } : row),
+    }, storage);
+    update([source({ rooms: [room], guestCount: guests - 1, sourceUpdatedAt: `${DATE}T14:00:00Z` })]);
+    const refreshed = await refreshFloorPlanSources(DATE, storage, saved.plan.version, { recordRollingSync: false });
+    expect(refreshed.plan.events[0].guestCount).toBe(guests - 1);
+    expect(refreshed.plan.reservations).toEqual(saved.plan.reservations);
+    expect(refreshed.validation).toContainEqual(expect.objectContaining({ code: "SEATING_CAPACITY", status: "Failed", blocking: true }));
+    await maintainTwoWeekFloorPlanHorizon(new Date(`${DATE}T15:00:00Z`), storage);
+    expect((await storage.get(DATE))?.reservations).toEqual(saved.plan.reservations);
+  });
+
   it("keeps VIP overflow blocked through automatic maintenance and pre-event refresh until staff remove it", async () => {
     const { storage, update } = setup();
     const initial = await generateFloorPlan(DATE, "fill-missing", storage);

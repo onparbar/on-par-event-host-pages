@@ -235,7 +235,7 @@ describe("floor-plan capacities and generation", () => {
     expect(reservedSeatingCapacity(generated)).toBe(10);
   });
 
-  it("counts venue rectangle tables as 10 seats", () => {
+  it("counts Main Dining rectangle tables as 10 seats", () => {
     expect(getFloorPlanArea("main-rect-left-1")?.capacity).toBe(10);
   });
 
@@ -243,14 +243,15 @@ describe("floor-plan capacities and generation", () => {
     expect(getFloorPlanArea("level-up-square-1")?.capacity).toBe(4);
   });
 
-  it("counts only documented VIP and conversation capacities, not unknown furniture", () => {
-    expect(getFloorPlanArea("vip-1")?.capacity).toBe(20);
-    expect(getFloorPlanArea("vip-2")?.capacity).toBe(20);
-    expect(getFloorPlanArea("vip1-conversation-wall")?.capacity).toBe(10);
-    expect(getFloorPlanArea("main-convo-1")?.capacity).toBe(10);
-    expect(getFloorPlanArea("main-convo-2")?.capacity).toBe(10);
-    expect(getFloorPlanArea("vip1-extra-convo")?.capacity).toBe(0);
-    expect(getFloorPlanArea("big-show-karaoke")?.capacity).toBe(0);
+  it("counts documented VIP and conversation capacities, not unknown furniture", () => {
+    expect(getFloorPlanArea("vip-1")?.capacity).toBe(16);
+    expect(getFloorPlanArea("vip-2")?.capacity).toBe(16);
+    expect(getFloorPlanArea("vip1-conversation-wall")?.capacity).toBe(12);
+    expect(getFloorPlanArea("main-convo-1")?.capacity).toBe(12);
+    expect(getFloorPlanArea("main-convo-2")?.capacity).toBe(12);
+    expect(getFloorPlanArea("vip1-extra-convo")?.capacity).toBe(12);
+    expect(getFloorPlanArea("big-show-karaoke")?.capacity).toBe(100);
+    expect(getFloorPlanArea("patio-reserved")?.capacity).toBe(0);
   });
 
   it.each([[0, 0], [1, 1], [10, 1], [11, 2], [20, 2], [21, 3], [30, 3], [31, 0]])(
@@ -368,12 +369,13 @@ describe("floor-plan capacities and generation", () => {
     }));
   });
 
-  it("does not invent dining tables for The Big Show or borrow Main Dining", () => {
-    const document = plan([floorPlanEvent({ contractedAreaIds: ["big-show-karaoke"], guestCount: 50 })]);
+  it.each([[100, "Passed"], [101, "Failed"]])("uses only The Big Show's seats for %i guests without borrowing Main Dining", (guestCount, status) => {
+    const document = plan([floorPlanEvent({ contractedAreaIds: ["big-show-karaoke"], guestCount })]);
     document.reservations = generateFloorPlanReservations(document, "fill-missing");
     expect(document.reservations).toContainEqual(expect.objectContaining({ areaId: "big-show-karaoke", reservationType: "room" }));
     expect(document.reservations.some((item) => item.areaId.startsWith("main-"))).toBe(false);
-    expect(validateFloorPlan(document, [], [], [])).toContainEqual(expect.objectContaining({ code: "SEATING_CAPACITY", status: "Failed" }));
+    expect(reservedSeatingCapacity(document.reservations)).toBe(100);
+    expect(validateFloorPlan(document, [], [], [])).toContainEqual(expect.objectContaining({ code: "SEATING_CAPACITY", status }));
   });
 
   it("never counts the same saved seating object twice", () => {
@@ -402,11 +404,11 @@ describe("floor-plan capacities and generation", () => {
     ).toBe(true);
   });
 
-  it("highlights every contracted room and combines their seating inventory", () => {
+  it.each([[32, 0, 32], [40, 2, 44], [66, 5, 66]])("combines both VIP rooms and their tables before using either wall for %i guests", (guestCount, tableCount, capacity) => {
     const source = plan([
       floorPlanEvent({
         contractedAreaIds: ["vip-1", "vip-2"],
-        guestCount: 40,
+        guestCount,
         source: {
           rooms: ["VIP 1", "VIP 2"],
           food: [],
@@ -425,11 +427,11 @@ describe("floor-plan capacities and generation", () => {
       .map((item) => getFloorPlanArea(item.areaId)!)
       .filter(Boolean);
 
-    expect(rooms).toEqual(["vip-1", "vip-2", "vip1-extra-convo"]);
-    expect(reservedSeatingCapacity(generated)).toBe(40);
-    expect(tables).toHaveLength(0);
+    expect(rooms).toEqual(["vip-1", "vip-2"]);
+    expect(reservedSeatingCapacity(generated)).toBe(capacity);
+    expect(tables).toHaveLength(tableCount);
     expect(
-      tables.every((item) => ["vip-1", "vip-2"].includes(item.parentAreaId ?? "")),
+      tables.every((item) => item.type === "rectangle-table" && ["vip-1", "vip-2"].includes(item.parentAreaId ?? "")),
     ).toBe(true);
   });
 
@@ -457,7 +459,7 @@ describe("floor-plan capacities and generation", () => {
     ]);
   });
 
-  it.each([[20, "Passed"], [21, "Failed"]])("validates the VIP-only couch limit for %i guests", (guestCount, status) => {
+  it.each([[16, "Passed"], [17, "Failed"]])("validates the VIP-only couch limit for %i guests", (guestCount, status) => {
     const document = plan([floorPlanEvent({ tripleseatEventId: "vip-test", contractedAreaIds: ["vip-1"], guestCount })]);
     document.reservations = generateFloorPlanReservations(document, "fill-missing");
     const validation = validateFloorPlan(document, [], [], []);
@@ -502,12 +504,12 @@ describe("floor-plan capacities and generation", () => {
         .filter((item) => item.reservationType === "room")
         .map((item) => item.areaId),
     ).toEqual(["vip-1", "vip-2"]);
-    expect(reservedSeatingCapacity(generated)).toBe(60);
+    expect(reservedSeatingCapacity(generated)).toBe(62);
     expect(
       generated
         .filter((item) => item.reservationType === "seating")
         .map((item) => item.areaId),
-    ).toEqual(["main-rect-left-2", "main-rect-left-3"]);
+    ).toEqual(["main-rect-left-1", "main-rect-left-2", "main-rect-left-3"]);
     expect(
       generated.some((item) => item.areaId.startsWith("vip1-extra")),
     ).toBe(false);
@@ -612,9 +614,9 @@ describe("floor-plan capacities and generation", () => {
     expect(seatingIds).toEqual(existing.map((item) => item.areaId));
   });
 
-  it("uses the verified VIP 2 couch capacity without unnecessary extra tables", () => {
+  it.each([[11, 16], [16, 16], [17, 26], [26, 26], [27, 38], [30, 38], [38, 38]])("uses VIP 2 couches, table and karaoke-side wall as needed for %i guests", (guestCount, expectedCapacity) => {
     const event = floorPlanEvent({
-      guestCount: 11,
+      guestCount,
       contractedAreaIds: ["vip-2"],
       source: {
         rooms: ["VIP 2"],
@@ -627,11 +629,16 @@ describe("floor-plan capacities and generation", () => {
 
     const generated = generateFloorPlanReservations(plan([event]), "fill-missing");
 
-    expect(generated.some((item) => item.areaId === "vip2-extra-bowling-table")).toBe(false);
-    expect(reservedSeatingCapacity(generated)).toBe(20);
+    expect(generated.some((item) => item.areaId === "vip2-extra-bowling-table")).toBe(guestCount > 16);
+    expect(generated.some((item) => item.areaId === "vip1-conversation-wall")).toBe(guestCount > 26);
+    expect(reservedSeatingCapacity(generated)).toBe(expectedCapacity);
   });
 
-  it.each([[20, 0, 20], [21, 1, 30], [30, 1, 30], [31, 2, 40], [70, 6, 74], [95, 2, 40]])(
+  it.each([
+    [16, 0, 16], [17, 1, 22], [22, 1, 22], [23, 2, 28], [28, 2, 28], [29, 3, 34],
+    [34, 3, 34], [35, 4, 40], [40, 4, 40], [41, 4, 52], [52, 4, 52], [53, 5, 56],
+    [70, 7, 76], [95, 11, 98], [106, 13, 106], [107, 4, 52],
+  ])(
     "uses VIP 1 couches and the nearest additional food-side seating for %i guests",
     (guestCount, extraCount, expectedCapacity) => {
       const document = plan([floorPlanEvent({ contractedAreaIds: ["vip-1"], guestCount })]);
@@ -639,10 +646,11 @@ describe("floor-plan capacities and generation", () => {
       const seating = document.reservations.filter((item) => item.reservationType === "seating");
       expect(seating).toHaveLength(extraCount);
       expect(reservedSeatingCapacity(document.reservations)).toBe(expectedCapacity);
-      if (guestCount === 21 || guestCount === 30) expect(seating.map((item) => item.areaId)).toEqual(["vip1-extra-front-4"]);
-      if (guestCount === 31) expect(seating.map((item) => item.areaId)).toEqual(["vip1-extra-front-3", "vip1-extra-front-4"]);
-      expect(seating.some((item) => item.areaId === "vip1-extra-convo")).toBe(false);
-      if (guestCount === 95) expect(validateFloorPlan(document, [], [], [])).toContainEqual(expect.objectContaining({ code: "SEATING_CAPACITY", status: "Failed", blocking: true }));
+      if (extraCount === 1) expect(seating.map((item) => item.areaId)).toEqual(["vip1-extra-front-4"]);
+      if (extraCount === 2) expect(seating.map((item) => item.areaId)).toEqual(["vip1-extra-front-3", "vip1-extra-front-4"]);
+      expect(document.reservations.some((item) => item.areaId === "vip1-extra-convo" && item.reservationType === "room")).toBe(guestCount > 40);
+      expect(document.reservations.some((item) => item.areaId === "vip1-conversation-wall")).toBe(false);
+      if (guestCount === 107) expect(validateFloorPlan(document, [], [], [])).toContainEqual(expect.objectContaining({ code: "SEATING_CAPACITY", status: "Failed", blocking: true }));
     },
   );
 
@@ -653,18 +661,17 @@ describe("floor-plan capacities and generation", () => {
     const generated = generateFloorPlanReservations(plan([event]), "replace-generated");
     const seating = generated.filter((item) => item.reservationType === "seating");
 
-    expect(reservedSeatingCapacity(generated)).toBe(54);
-    expect(seating.filter((item) => getFloorPlanArea(item.areaId)?.parentAreaId === "vip-1")).toHaveLength(2);
-    expect(seating.filter((item) => seatingTablesForArea("level-up-seating").some((area) => area.id === item.areaId)).map((item) => item.areaId)).toEqual([
-      "level-up-square-6", "wat-table-1",
-    ]);
+    expect(reservedSeatingCapacity(generated)).toBe(52);
+    expect(seating.filter((item) => getFloorPlanArea(item.areaId)?.parentAreaId === "vip-1")).toHaveLength(4);
+    expect(generated).toContainEqual(expect.objectContaining({ areaId: "vip1-extra-convo", reservationType: "room" }));
+    expect(seating.some((item) => seatingTablesForArea("level-up-seating").some((area) => area.id === item.areaId))).toBe(false);
     expect(seating.some((item) => getFloorPlanArea(item.areaId)?.parentAreaId === "clubhouse-seating")).toBe(false);
     expect(selectEntertainmentResources(event.contractedAreaIds, "bowling", 5)).toEqual([
       "bowling-1", "bowling-2", "bowling-3", "bowling-4", "bowling-5",
     ]);
   });
 
-  it.each([[10, 1, 10], [11, 2, 20], [90, 10, 94], [91, 10, 94], [102, 12, 102], [103, 0, 0], [110, 0, 0], [122, 0, 0], [123, 0, 0]])(
+  it.each([[10, 1, 10], [11, 2, 20], [90, 10, 98], [91, 10, 98], [102, 11, 102], [103, 12, 106], [106, 12, 106], [107, 0, 0], [110, 0, 0], [122, 0, 0], [123, 0, 0]])(
     "uses sufficient Main Dining seating nearest food for %i guests",
     (guestCount, count, expectedCapacity) => {
       const generated = generateFloorPlanReservations(plan([floorPlanEvent({ guestCount })]), "fill-missing");

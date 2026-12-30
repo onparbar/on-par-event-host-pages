@@ -23,7 +23,9 @@ function* seatingGroups(tables: readonly FloorPlanArea[]) {
       const left = center(table);
       for (const other of unseen) {
         const right = center(other);
-        if (Math.hypot(left.x - right.x, left.y - right.y) <= 90 ||
+        const adjacentVips = (table.id === "vip-1" && other.id === "vip-2") ||
+          (table.id === "vip-2" && other.id === "vip-1");
+        if (adjacentVips || Math.hypot(left.x - right.x, left.y - right.y) <= 90 ||
           (table.type === "room" && floorPlanAreaBelongsToSection(other.id, table.id)) ||
           (other.type === "room" && floorPlanAreaBelongsToSection(table.id, other.id))) {
           unseen.delete(other);
