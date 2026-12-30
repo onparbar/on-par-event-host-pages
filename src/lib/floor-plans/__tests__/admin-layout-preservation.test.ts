@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bookingSchedule } from "@/lib/entertainment/booking-schedule";
+import { deterministicEventColor } from "@/lib/entertainment/resources";
 import { createMemoryEntertainmentStorage, setEntertainmentStorageForTests } from "@/lib/entertainment/storage";
 import { createMemoryEventPlanStorage, setEventPlanStorageForTests } from "@/lib/event-plans/storage";
 import { syncEventPlanWindow } from "@/lib/event-plans/sync";
@@ -10,6 +11,9 @@ import { setTripleseatAdapterForTests } from "@/lib/kitchen/tripleseat";
 import { VipPrepClient, vipPrepKitchenEvents } from "@/lib/vip-prep/client";
 import { vipPrepPayload } from "@/lib/vip-prep/__tests__/fixtures";
 import { summarizeEventSeating } from "../seating-summary";
+import { getFloorPlanArea } from "../configuration/areas";
+import { floorPlanEventColorsAreDistinct } from "../configuration/colors";
+import { assignLocalFloorPlanArea } from "../presentation";
 import { approveFloorPlan, generateFloorPlan, getFloorPlanDay, maintainTwoWeekFloorPlanHorizon, projectVipFloorPlanReservations, refreshFloorPlanSources, saveFloorPlanEdits } from "../service";
 import { MemoryFloorPlanStorage, SupabaseFloorPlanStorage } from "../storage";
 import type { FloorPlanDocument } from "../types";
@@ -113,6 +117,25 @@ describe("saved Admin layout ownership", () => {
     expect(await storage.get(DATE)).toEqual(before);
     expect(await storage.revisions(saved.plan.id)).toEqual(revisionsBefore);
     expect((await getFloorPlanDay(DATE, storage, { readOnly: true })).plan.reservations).toEqual(saved.plan.reservations);
+  });
+
+  it("keeps the saved four-top and party color when an earlier booking arrives with that color", async () => {
+    const { storage, update } = setup();
+    const { plan } = await refreshFloorPlanSources(DATE, storage);
+    const earlier = source({ eventId: "99000022", bookingId: "earlier", eventName: "Earlier booking",
+      eventStartAt: `${DATE}T12:00:00-04:00`, eventEndAt: `${DATE}T14:00:00-04:00` });
+    const color = deterministicEventColor(earlier.eventId);
+    const party = { ...plan.events[0], color };
+    const assigned = assignLocalFloorPlanArea({ ...plan, events: [party] }, party, getFloorPlanArea("map-wat-square")!, "seating");
+    const saved = await saveFloorPlanEdits(DATE, assigned, storage);
+    update([earlier, source()]);
+    await refreshFloorPlanSources(DATE, storage, saved.plan.version, { recordRollingSync: false });
+    const refreshed = (await storage.get(DATE))!;
+    expect(refreshed.events.map((e) => e.tripleseatEventId)).toEqual([earlier.eventId, party.tripleseatEventId]);
+    expect(refreshed.events[1].color).toBe(color);
+    expect(floorPlanEventColorsAreDistinct(refreshed.events[0].color, color)).toBe(true);
+    expect(refreshed.reservations).toEqual(saved.plan.reservations);
+    expect(summarizeEventSeating(refreshed.events[1], refreshed.reservations, { includeManualSeating: true }).coveredCapacity).toBe(4);
   });
 
   it("protects a legacy deletion recorded in the Admin revision history", async () => {

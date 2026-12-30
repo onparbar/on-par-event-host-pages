@@ -306,6 +306,25 @@ describe("Admin floor-plan unsaved navigation protection", () => {
   });
 });
 
+it("selects the four-top below WAT and saves only that table as a manual seating highlight", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(payload(FIRST)))
+    .mockResolvedValueOnce(Response.json({ date: FIRST, reservations: [], conflicts: [] }))
+    .mockResolvedValueOnce(Response.json(payload(FIRST)));
+  vi.stubGlobal("fetch", fetch);
+  render(); effects();
+  const table = (await settle()).find((item) => item.props["aria-label"] === "Square Table Below WAT, unassigned")!;
+  (table.props.onClick as (event: { shiftKey: boolean }) => void)({ shiftKey: false });
+  render(); effects();
+  render().find((item) => item.type === "button" && text(item.props.children).replace(/\s+/g, " ").trim() === `Add highlight for Party ${FIRST}`)!.props.onClick!();
+  const nodes = await settle();
+  expect(nodes.find((item) => item.props["aria-label"] === `Square Table Below WAT assigned to Party ${FIRST}`)?.props.className).toContain("is-assigned");
+  nodes.find((item) => item.type === "button" && text(item.props.children) === "Save floor plan")!.props.onClick!();
+  await settle();
+  expect(JSON.parse(fetch.mock.calls.at(-1)![1].body).plan.reservations).toEqual([
+    expect.objectContaining({ areaId: "map-wat-square", reservationType: "seating", source: "manual", lockedByUser: true }),
+  ]);
+});
+
 describe("shared entertainment floor-plan response isolation", () => {
   it.each(["assign", "remove"].flatMap((action) => ["success", "failure"].map((result) => ({ action, result }))))(
     "ignores a late shared $action $result after a context date switch", async ({ action, result }) => {

@@ -191,7 +191,7 @@ const baseAreas: FloorPlanArea[] = [
   rectangleTable("wat-table-1", "WAT Table 1", "wat-tables", 919, 423, 56, 22, "WAT"),
   rectangleTable("wat-table-2", "WAT Table 2", "wat-tables", 919, 476, 56, 22, "WAT"),
   rectangleTable("wat-table-3", "WAT Table 3", "wat-tables", 919, 523, 55, 22, "WAT"),
-  area({ id: "map-wat-square", name: "Square Table Below WAT", shortLabel: "", type: "square-table", capacity: 4, x: 934, y: 569, width: 18, height: 18 }),
+  area({ id: "map-wat-square", name: "Square Table Below WAT", shortLabel: "", type: "square-table", capacity: 4, x: 925, y: 562, width: 36, height: 32 }),
   area({ id: "map-lane-rail", name: "Counter Below Lane 12", shortLabel: "", type: "rectangle-table", capacity: 6, x: 1466, y: 858, width: 89, height: 11 }),
 ];
 

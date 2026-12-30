@@ -576,13 +576,18 @@ export function floorPlanEventsWithSavedIdentity(
     previousByCurrentIndex.set(currentIndex, savedEvents[savedIndex]);
   }
 
+  // A new booking can sort ahead of a saved party. Reserve staff colors first,
+  // including for temporarily unconfirmed parties retained for review.
+  const staffColors = savedEvents.filter((event) => event.source.staffLayoutSavedAt && isHexColor(event.color))
+    .map((event) => event.color);
   const reconciled: FloorPlanEvent[] = [];
   for (const [index, current] of currentEvents.entries()) {
     const previous = previousByCurrentIndex.get(index);
+    const used = reconciled.map((event) => event.color);
     const color = distinctFloorPlanEventColor(
       previous && isHexColor(previous.color) ? previous.color : current.color,
       index,
-      reconciled.map((event) => event.color),
+      previous?.source.staffLayoutSavedAt ? used : [...used, ...staffColors],
     );
     reconciled.push(
       previous ? { ...current, id: previous.id, color } : { ...current, color },
