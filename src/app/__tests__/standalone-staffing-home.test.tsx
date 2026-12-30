@@ -47,7 +47,7 @@ describe("standalone home staffing privacy", () => {
     expect(command.props.events).toHaveLength(1);
     expect(command.props.events[0].event).toMatchObject({ eventId: "41", eventName: corporate.name, area: "VIP 1 · VIP 2" });
     expect(command.props.events[0]).not.toHaveProperty("attention");
-    expect(loadStaffFloorReadiness).toHaveBeenCalledExactlyOnceWith("2026-11-13", ["41"]);
+    expect(loadStaffFloorReadiness).toHaveBeenCalledExactlyOnceWith("2026-11-13", [{ eventId: "41", guestCount: 10 }]);
   });
 
   it("allows the public team projection without an Admin session only when explicitly enabled", async () => {

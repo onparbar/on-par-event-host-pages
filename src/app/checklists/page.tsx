@@ -65,7 +65,8 @@ export default async function ChecklistsPage({
     staffingEvents.length && (allowPublicAssignments || allowAdminPreview)
       ? loadStaffingCards(staffingEvents, allowPublicAssignments ? { allowPublicAssignments: true } : { allowAdminPreview: true })
         .catch((): Record<string, StaffingCard> => ({})) : {} as Record<string, StaffingCard>,
-    selected && eventId ? loadStaffFloorReadiness(selected.date, [eventId]).then((plans) => plans[eventId]).catch(() => undefined) : undefined,
+    selected && eventId ? loadStaffFloorReadiness(selected.date, [{ eventId, guestCount: selected.guest_count }])
+      .then((plans) => plans[eventId]).catch(() => undefined) : undefined,
     selected && eventId && view === "overview" ? loadStaffContract(eventId, selected.date).catch(() => null) : null,
   ]);
   const staffingPrefills = Object.fromEntries(staffingEvents.flatMap((event) => {

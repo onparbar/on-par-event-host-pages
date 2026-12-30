@@ -42,6 +42,33 @@ describe("staff floor readiness", () => {
     expect((await loadStaffFloorReadiness(date))["501"].status).toBe("draft");
   });
 
+  it("compares a saved VIP layout with the latest guest count without changing the saved approval", async () => {
+    const saved = {
+      ...plan, status: "Approved" as const, approvedAt: "2027-01-07T12:00:00Z",
+      events: [{ ...event, contractedAreaIds: ["vip-1"], guestCount: 40 }],
+      reservations: ["vip-1", "vip1-extra-convo", ...[1, 2, 3, 4].map((n) => `vip1-extra-front-${n}`)]
+        .map((areaId) => ({ ...seats, id: areaId, areaId })),
+    };
+    get.mockResolvedValue(saved);
+    const result = await loadStaffFloorReadiness(date, [{ eventId: "linked", guestCount: 55 }]);
+    expect(result.linked).toMatchObject({ status: "seating-review", coveredSeats: 52, message: "52 of 55 seats covered. See manager." });
+    expect((await loadStaffFloorReadiness(date, [{ eventId: "501", guestCount: 52 }]))["501"].status).toBe("draft");
+    expect((await loadStaffFloorReadiness(date, [{ eventId: "501", guestCount: 40 }]))["501"].status).toBe("approved");
+    expect(saved.events[0].guestCount).toBe(40);
+  });
+
+  it("clears stale shortages for smaller parties and does not fall back to an old count for invalid current counts", async () => {
+    get.mockResolvedValue({ ...plan, events: [{ ...event, guestCount: 15 }] });
+    const result = await loadStaffFloorReadiness(date, [{ eventId: "42", guestCount: 10 }, { eventId: "999", guestCount: 10 }]);
+    expect(result["42"]).toMatchObject({ status: "draft", coveredSeats: 10 });
+    expect(result["999"].status).toBe("missing");
+    for (const guestCount of [undefined, 0, -1, 1.5]) {
+      expect((await loadStaffFloorReadiness(date, [{ eventId: "501", guestCount }]))["501"].status).toBe("unavailable");
+    }
+    const conflict = await loadStaffFloorReadiness(date, [{ eventId: "501", guestCount: 15 }, { eventId: "501", guestCount: 10 }]);
+    expect(conflict["501"].status).toBe("unavailable");
+  });
+
   it("does not count serving tables as seats, or partial coverage as sufficient", async () => {
     get.mockResolvedValueOnce({ ...plan, reservations: [{ ...seats, areaId: "main-food-1", reservationType: "food-table" }] })
       .mockResolvedValueOnce({ ...plan, events: [{ ...event, guestCount: 11 }] })
@@ -78,6 +105,24 @@ describe("staff floor readiness", () => {
       expect((await loadStaffFloorReadiness(date))["501"]).toMatchObject({
         status: "seating-review", coveredSeats: 10, message: expect.stringContaining("10 of 16"),
       });
+    }
+  });
+
+  it("only counts deliberate, available overflow seating once for the entire event", async () => {
+    const party = { ...event, contractedAreaIds: ["vip-1", "vip-2"] };
+    const saved = { ...plan, events: [party] };
+    for (const placement of [seats, { ...seats, source: "generated" as const, placementOverride: true }]) {
+      get.mockResolvedValueOnce({ ...saved, reservations: [placement, { ...placement, id: "duplicate" }] });
+      expect((await loadStaffFloorReadiness(date))["501"]).toMatchObject({ status: "draft", coveredSeats: 10 });
+    }
+    for (const reservations of [
+      [{ ...seats, source: "generated" as const }],
+      [{ ...seats, endAt: "2027-01-10T01:30:00Z" }],
+      [seats, { ...seats, id: "other", floorPlanEventId: "another", startAt: "2027-01-10T03:00:00Z", endAt: "2027-01-10T04:00:00Z" }],
+      [{ ...seats, areaId: "main-rect-left-4" }, { ...seats, id: "food", areaId: "main-food-1", reservationType: "food-table" as const }],
+    ]) {
+      get.mockResolvedValueOnce({ ...saved, reservations });
+      expect((await loadStaffFloorReadiness(date))["501"]).toMatchObject({ status: "seating-review", coveredSeats: 0 });
     }
   });
 

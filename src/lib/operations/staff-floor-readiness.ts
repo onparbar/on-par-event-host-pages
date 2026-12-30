@@ -18,7 +18,8 @@ export type StaffFloorReadiness = {
 const missing: StaffFloorReadiness = { status: "missing", coveredSeats: null, message: "No saved floor plan. See manager." };
 const unavailable: StaffFloorReadiness = { status: "unavailable", coveredSeats: null, message: "Floor plan not verified. See manager." };
 
-function readiness(plan: FloorPlanDocument, event: FloorPlanEvent): StaffFloorReadiness {
+function readiness(plan: FloorPlanDocument, saved: FloorPlanEvent, guestCount = saved.guestCount): StaffFloorReadiness {
+  const event = guestCount === saved.guestCount ? saved : { ...saved, guestCount };
   if (event.source.staffLayoutSourceUnconfirmed || event.unresolvedAreaNames.length || !event.contractedAreaIds.length ||
     event.contractedAreaIds.some((id) => !getFloorPlanArea(id))) return unavailable;
 
@@ -26,7 +27,7 @@ function readiness(plan: FloorPlanDocument, event: FloorPlanEvent): StaffFloorRe
     id === "facility" || getFloorPlanArea(id)!.capacity > 0 || seatingInventoryForArea(id).length > 0);
   let coveredSeats: number | null = null;
   if (seatingExpected) {
-    const summary = summarizeEventSeating(event, plan.reservations, { includeManualVipWall: true });
+    const summary = summarizeEventSeating(event, plan.reservations, { includeManualSeating: true });
     if (!summary.requiredInterval || localDateForIso(summary.requiredInterval.startAt) !== plan.eventDate ||
       !Number.isInteger(event.guestCount) || event.guestCount <= 0) return unavailable;
     coveredSeats = summary.coveredCapacity;
@@ -39,7 +40,7 @@ function readiness(plan: FloorPlanDocument, event: FloorPlanEvent): StaffFloorRe
       return { status: "seating-review", coveredSeats, message };
     }
   }
-  const approved = plan.status === "Approved" && plan.approvedAt &&
+  const approved = guestCount === saved.guestCount && plan.status === "Approved" && plan.approvedAt &&
     !event.source.floorPlanChanges?.some((change) => change.assignmentsReconciled === false) &&
     !event.source.seatingGenerationIssues?.some((issue) => issue.blocking);
   return approved
@@ -48,7 +49,18 @@ function readiness(plan: FloorPlanDocument, event: FloorPlanEvent): StaffFloorRe
 }
 
 /** One saved document for the day. Never generate, reconcile or refresh live bookings on the dashboard. */
-export async function loadStaffFloorReadiness(date: string, eventIds?: readonly string[]): Promise<Record<string, StaffFloorReadiness>> {
+export async function loadStaffFloorReadiness(
+  date: string, requests?: readonly (string | { eventId: string; guestCount?: number })[],
+): Promise<Record<string, StaffFloorReadiness>> {
+  const currentCounts = new Map<string, number>();
+  const eventIds = requests?.map((request) => {
+    if (typeof request === "string") return request;
+    const { eventId, guestCount } = request;
+    const previous = currentCounts.get(eventId);
+    // A missing or conflicting current count must not fall back to the saved headcount.
+    currentCounts.set(eventId, previous !== undefined && previous !== guestCount ? 0 : guestCount ?? 0);
+    return eventId;
+  });
   const fallback = (value: StaffFloorReadiness) => Object.fromEntries((eventIds ?? []).map((id) => [id, value]));
   if (!isValidEntertainmentDate(date) || eventIds?.length === 0) return fallback(unavailable);
   try {
@@ -59,7 +71,7 @@ export async function loadStaffFloorReadiness(date: string, eventIds?: readonly 
     const ids = eventIds ?? plan.events.flatMap((event) => [...floorPlanEventSourceIds(event), operationalFloorPlanEventId(event)]);
     return Object.fromEntries([...new Set(ids)].map((id) => {
       const event = findOperationalFloorPlanEvent(plan.events, id);
-      if (event) return [id, readiness(plan, event)];
+      if (event) return [id, readiness(plan, event, currentCounts.get(id))];
       const ambiguous = plan.events.some((candidate) => findOperationalFloorPlanEvent([candidate], id));
       return [id, ambiguous ? unavailable : missing];
     }));

@@ -195,7 +195,7 @@ export function FloorPlanSeatingSummary({ plan, event, dirty, saveConflict, disa
   disabled: boolean;
   onGenerate: (mode: FloorPlanGenerationMode) => void;
 }) {
-  const summary = summarizeEventSeating(event, plan.reservations.filter((reservation) => reservation.floorPlanEventId === event.id), { allReservations: plan.reservations });
+  const summary = summarizeEventSeating(event, plan.reservations, { includeManualSeating: true });
   return <section className="floor-plan-seating-summary" aria-label={`Seating summary for ${event.name}`}>
     <h3>Seating for {event.name}</h3>
     <dl className="floor-plan-detail-list">

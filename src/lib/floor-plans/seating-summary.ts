@@ -1,6 +1,6 @@
 import { formatClock, localDateForIso } from "@/lib/entertainment/time";
 import { reservationOccupancy } from "@/lib/operations/reservation-buffer";
-import { bigShowSharedFootprint, floorPlanAreaBelongsToSection, floorPlanSeatingAreaEligible, getFloorPlanArea, getPhysicalFloorPlanAreaId, requiredFoodTableCount, VIP1_BASE_SEATING_CAPACITY, VIP1_CONVERSATION_WALL_AREA_ID } from "./configuration/areas";
+import { bigShowSharedFootprint, floorPlanAreaBelongsToSection, floorPlanSeatingAreaEligible, getFloorPlanArea, getPhysicalFloorPlanAreaId, requiredFoodTableCount, VIP1_BASE_SEATING_CAPACITY } from "./configuration/areas";
 import { floorPlanAreaTimeOverlap, timeRangesOverlap } from "./conflicts";
 import type { FloorPlanEvent, FloorPlanReservation } from "./types";
 
@@ -76,7 +76,7 @@ function covers(intervals: readonly Interval[], start: number, end: number) {
 export function summarizeEventSeating(
   event: FloorPlanEvent,
   reservations: readonly FloorPlanReservation[],
-  options: { allReservations?: readonly FloorPlanReservation[]; includeManualVipWall?: boolean } = {},
+  options: { allReservations?: readonly FloorPlanReservation[]; includeManualSeating?: boolean } = {},
 ) {
   const own = reservations.filter((row) => row.floorPlanEventId === event.id);
   const all = options.allReservations ?? reservations;
@@ -92,10 +92,11 @@ export function summarizeEventSeating(
       if (row.reservationType === "seating") issues.push(`${getFloorPlanArea(row.areaId)?.name ?? row.areaId} has no verified capacity for this seating purpose.`);
       continue;
     }
-    // A manager can place the lower wall with VIP 2 without making it automatic VIP 2 inventory.
-    const manualVipWall = options.includeManualVipWall && event.contractedAreaIds.includes("vip-2") &&
-      area.id === VIP1_CONVERSATION_WALL_AREA_ID && (row.source === "manual" || row.placementOverride);
-    if (!manualVipWall && !eventSeatingAreaEligible(event, area.id)) {
+    // Physical coverage may include staff-placed tables and walls. Room eligibility,
+    // contract location validation and automatic inventory remain independent.
+    const manualSeating = options.includeManualSeating && (row.source === "manual" || row.placementOverride) &&
+      ["rectangle-table", "square-table", "seating-section"].includes(area.type);
+    if (!manualSeating && !eventSeatingAreaEligible(event, area.id)) {
       issues.push(`${area.name} is outside the contracted area and its seats are not counted.`);
       continue;
     }

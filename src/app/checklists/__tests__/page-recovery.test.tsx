@@ -41,7 +41,7 @@ describe("event overview selection", () => {
     vi.mocked(loadStaffFloorReadiness).mockResolvedValueOnce({ "77": floor });
     const tree = await Page({ searchParams: Promise.resolve({ date: plan.date, eventId: "77", view: "overview" }) });
     expect(loadStaffContract).toHaveBeenCalledExactlyOnceWith("77", plan.date);
-    expect(loadStaffFloorReadiness).toHaveBeenCalledExactlyOnceWith(plan.date, ["77"]);
+    expect(loadStaffFloorReadiness).toHaveBeenCalledExactlyOnceWith(plan.date, [{ eventId: "77", guestCount: 20 }]);
     expect(tree.props.workspace).toBe("overview");
     expect(tree.props.selectedDetails).toEqual({
       eventId: "77", date: plan.date, partyContact: "Pat Example", food: ["Taco Bar"], entertainment: ["Bowling"], floor, needsReview: false,

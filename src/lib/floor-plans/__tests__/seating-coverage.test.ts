@@ -26,6 +26,15 @@ const plan = (reservations: FloorPlanReservation[]): FloorPlanDocument => ({
 });
 
 describe("full-event seating coverage", () => {
+  it("separates physical overflow capacity from the contract location check and automatic inventory", () => {
+    const party = { ...event, contractedAreaIds: ["vip-1", "vip-2"] };
+    const placed = seats().map((seat) => ({ ...seat, source: "manual" as const, lockedByUser: true }));
+    const checks = validateFloorPlan({ ...plan(placed), events: [party] }, [], [], []);
+    expect(checks).toContainEqual(expect.objectContaining({ code: "SEATING_CAPACITY", status: "Passed" }));
+    expect(checks).toContainEqual(expect.objectContaining({ code: "SEATING_LOCATION", status: "Failed" }));
+    expect(summarizeEventSeating(party, placed).coveredCapacity).toBe(0);
+  });
+
   it("fails sufficient head-count when the reserved tables end early, with the uncovered clocks", () => {
     const reservations = seats().map((seat) => ({ ...seat, endAt: EARLY }));
     const summary = summarizeEventSeating(event, reservations);

@@ -72,7 +72,7 @@ export function validateFloorPlan(
         (reservation.reservationType === "room" &&
           (getFloorPlanArea(reservation.areaId)?.capacity ?? 0) > 0),
     );
-    const seatingSummary = summarizeEventSeating(event, reservations, { allReservations: plan.reservations });
+    const seatingSummary = summarizeEventSeating(event, reservations, { allReservations: plan.reservations, includeManualSeating: true });
     const vipOnly = isVipOnlyFloorPlanEvent(event);
     const food = reservations.filter(
       (reservation) => reservation.reservationType === "food-table",

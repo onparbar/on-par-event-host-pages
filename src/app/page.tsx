@@ -49,7 +49,9 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const staffingByEvent: Record<string, StaffingCard> = staffingEnabled ? Object.fromEntries(selectedEvents
     .map(({ event }) => [`${event.date}:${event.eventId}`, { names: [], status: "unverified" as const }])) : {};
   const [floorReadiness, staffing] = await Promise.all([
-    selectedEvents.length ? loadStaffFloorReadiness(date, selectedEvents.map(({ event }) => event.eventId)) : {},
+    selectedEvents.length ? loadStaffFloorReadiness(date, selectedEvents.map(({ event }) => ({
+      eventId: event.eventId, guestCount: event.guestCount,
+    }))) : {},
     staffingEnabled && staffingEvents.length ? loadStaffingCards(staffingEvents, {
       now, ...(allowPublicAssignments ? { allowPublicAssignments: true } : hasAdminSession(await cookies()) ? { allowAdminPreview: true } : { allowPublicStatus: true }),
     }).catch(() => ({})) : {},
