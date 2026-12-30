@@ -57,6 +57,30 @@ describe("staff floor readiness", () => {
     });
   });
 
+  it("counts a manually assigned lower wall with the VIP 2 table for the whole event", async () => {
+    const party = { ...event, guestCount: 16, contractedAreaIds: ["vip-2"] };
+    const table = { ...seats, areaId: "vip2-extra-bowling-table" };
+    const wall = { ...seats, id: "wall", areaId: "vip1-extra-convo", reservationType: "room" as const };
+    const food = { ...seats, id: "food", areaId: "vip2-food-table", reservationType: "food-table" as const };
+    const saved = { ...plan, events: [party], reservations: [table, wall, food] };
+    for (const placement of [wall, { ...wall, source: "generated" as const, placementOverride: true }]) {
+      get.mockResolvedValueOnce({ ...saved, reservations: [table, placement, food] });
+      expect((await loadStaffFloorReadiness(date))["501"]).toMatchObject({ status: "draft", coveredSeats: 22 });
+    }
+
+    for (const rows of [
+      [{ ...wall, source: "generated" as const }],
+      [{ ...wall, areaId: "vip-1" }],
+      [{ ...wall, endAt: "2027-01-10T01:00:00Z" }],
+      [wall, { ...wall, id: "conflict", floorPlanEventId: "other" }],
+    ]) {
+      get.mockResolvedValueOnce({ ...saved, reservations: [table, food, ...rows] });
+      expect((await loadStaffFloorReadiness(date))["501"]).toMatchObject({
+        status: "seating-review", coveredSeats: 10, message: expect.stringContaining("10 of 16"),
+      });
+    }
+  });
+
   it("accounts for another party's overlapping assignment, without matching an ambiguous alias", async () => {
     const other = { ...event, id: "other", tripleseatEventId: "502" };
     get.mockResolvedValueOnce({ ...plan, events: [event, other], reservations: [seats, { ...seats, id: "conflict", floorPlanEventId: other.id }] });

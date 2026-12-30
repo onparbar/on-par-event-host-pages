@@ -26,7 +26,7 @@ function readiness(plan: FloorPlanDocument, event: FloorPlanEvent): StaffFloorRe
     id === "facility" || getFloorPlanArea(id)!.capacity > 0 || seatingInventoryForArea(id).length > 0);
   let coveredSeats: number | null = null;
   if (seatingExpected) {
-    const summary = summarizeEventSeating(event, plan.reservations);
+    const summary = summarizeEventSeating(event, plan.reservations, { includeManualVipWall: true });
     if (!summary.requiredInterval || localDateForIso(summary.requiredInterval.startAt) !== plan.eventDate ||
       !Number.isInteger(event.guestCount) || event.guestCount <= 0) return unavailable;
     coveredSeats = summary.coveredCapacity;
